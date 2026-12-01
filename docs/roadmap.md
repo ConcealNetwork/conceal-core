@@ -4,7 +4,7 @@ Every planned piece of work, in order, as slices small enough to finish and veri
 
 Consensus rule changes share one future upgrade height (slices 3 and 4). The lookup bug ships before that height. Storage migration ships after it.
 
-Last updated: 2026-11-30, because interest v4 became slice 4 on the same upgrade height as slice 3, and MDBX moved to slice 5.
+Last updated: 2026-11-30. Slice 0 lookup returns an empty index list when the stored transaction has no outputs. A transaction that has outputs and an empty index list still fails the call.
 
 ## Goals
 
@@ -29,11 +29,13 @@ Last updated: 2026-11-30, because interest v4 became slice 4 on the same upgrade
 - **Goal:** `getTransactionOutputGlobalIndexes` and `getTransactionsWithOutputGlobalIndexes` no longer fail the whole request when a stored transaction has an empty index vector. The cited transaction is `b4b7540df0fd425fbb12e0ac4acbe6c8d1ca211d51f0dca5dab17095c826b00a`.
 - **Depends on:** none.
 - **Fork:** no. This slice only changes how an already stored transaction is read.
-- **Done so far:** the error is raised in `Blockchain::getTransactionsWithOutputGlobalIndexes` and `Blockchain::getTransactionOutputGlobalIndexes` when `m_global_output_indexes` is empty. Indexes are filled in `pushTransaction` to `outputs.size()`, so an empty vector means the output list was empty when the transaction was pushed, or the stored entry lost its indexes.
+- **Done so far:** the cited hash is classified in [progress.md](progress.md): output count 0, stored index count 0, height 2207851. Both lookup functions return that empty index list and continue. They still return false when the index list is empty and `outputs` is not. `/get_o_indexes.bin` and `getrawtransactionsbyheights` use those functions unchanged, so a zero-output transaction gets status `OK` and an empty `o_indexes`. A build of this change has not been run.
+- **Callers:** `conceal-walletd` is built here (`src/PaymentGate`, `src/NodeRpcProxy`, `src/Transfers`). The conceal-core include in `.repo-kit/tools/py-indexer/repos.json` is `*.cpp` and `*.h`, which matches those basenames under `src/`. The snapshot from `py-indexer index --all` at 2026-12-01T01:06:53Z (commit `309466bb`) still has 0 files, 0 chunks, and `structural_status` unavailable, because it was built from the previous include. Awareness stays empty until `py-indexer index --repo conceal-core`. The wallet behavior below is from reading those sources.
+- **Wallet read path:** sync calls `/get_o_indexes.bin` only after `findMyOutputs` finds outputs (`TransfersConsumer::preprocessOutputs` returns before `getGlobalIndices` when that list is empty). `NodeRpcProxy::interpretResponseStatus` maps any status other than `OK` to `INTERNAL_NODE_ERROR`. `createTransfers` reads `globalIdxs[idx]` with no size check. `TransfersContainer::markTransactionConfirmed` throws `"Not enough elements in globalIndices"` when `outputInTransaction >= globalIndices.size()`. An `OK` response with an empty `o_indexes` matches a zero-output transaction. The same response for a transaction that has outputs makes the wallet throw or read past the vector. Block sync uses `/getblocks.bin` and `/queryblockslite.bin`. Leave those response shapes alone.
 - **Done when:**
   - That hash is classified in [progress.md](progress.md): output count and stored index count.
-  - A transaction with zero outputs is returned with an empty index list, and the rest of the batch continues.
-  - A transaction that has outputs but an empty index list is not reported as success with invented indexes. Repair or a hard error stays a node-local cache problem.
+  - A transaction with zero outputs is returned with an empty index list, and the rest of the batch continues. `/get_o_indexes.bin` returns status `OK` and an empty `o_indexes`. Field names and types stay the same.
+  - A transaction that has outputs but an empty index list is not reported as success with invented indexes. Its status stays non-`OK`, so walletd still treats it as a node error. Repair or a hard error stays a node-local cache problem.
   - Rejecting a new zero-output transaction is left to slice 3.
 
 ### 1. Mempool assessment

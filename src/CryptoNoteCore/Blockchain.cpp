@@ -1897,8 +1897,8 @@ namespace cn
       }
       else {
         const TransactionEntry& tx = transactionByIndex(it->second);
-        if (!(tx.m_global_output_indexes.size())) { 
-          logger(ERROR, BRIGHT_RED) << "Internal error: global indexes for transaction " << tx_id << " is empty"; 
+        if (tx.m_global_output_indexes.empty() && !tx.tx.outputs.empty()) {
+          logger(ERROR, BRIGHT_RED) << "Internal error: global indexes for transaction " << tx_id << " is empty";
           return false;
         }
         txs.emplace_back(tx.tx, tx.m_global_output_indexes);
@@ -2150,7 +2150,7 @@ namespace cn
     }
 
     const TransactionEntry &tx = transactionByIndex(it->second);
-    if (!(tx.m_global_output_indexes.size()))
+    if (tx.m_global_output_indexes.empty() && !tx.tx.outputs.empty())
     {
       logger(ERROR, BRIGHT_RED) << "internal error: global indexes for transaction " << tx_id << " is empty";
       return false;

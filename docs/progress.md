@@ -52,3 +52,92 @@ Slice 4 is the interest v4 formula from `ack/interest-v4-standalone`. It is a co
 ### Next
 
 Slice 0, unchanged.
+
+## 2026-11-30 — Slice 0 classification
+
+Transaction `b4b7540df0fd425fbb12e0ac4acbe6c8d1ca211d51f0dca5dab17095c826b00a` is in the chain with an empty output list. The lookup still treats that empty index vector as a hard error. No lookup code changed.
+
+### What changed
+
+- Nothing in code.
+
+### Checks
+
+Public `f_transaction_json` for that hash:
+
+- Block height 2207851, block `dfbae7a107a3a0e4b6c320b5012fb783dae197bca35f4cab27e9cbbc8a7227fe`, timestamp 2026-11-26 03:04:21 UTC.
+- One multisignature input: amount 100000, `outputIndex` 0, `signatures` 2, `term` 0.
+- `vout` is `[]`. `amount_out` is 0. Fee is 100000 (the whole input). Size 173, version 2.
+- Output count is 0. `pushTransaction` sizes `m_global_output_indexes` to `outputs.size()`, so the stored index count is 0. The daemon log is that empty vector, from `getTransactionsWithOutputGlobalIndexes` (the capitalised "Internal error" line).
+
+### Live result
+
+A node that has this block logs the error whenever `getrawtransactionsbyheights` includes the transaction. The call returns false and the RPC rejects the whole height batch.
+
+### Next
+
+Change the two lookup functions. A stored transaction with zero outputs returns an empty index list and the batch continues. A transaction that has outputs but an empty index list stays a hard error. Rejecting a new zero-output transaction stays slice 3.
+
+## 2026-11-30 — Slice 0 wallet read path
+
+`conceal-walletd` is the PaymentGate binary in this repository. An empty index list is a success only when that transaction's output list is empty. The lookup code is unchanged.
+
+### What changed
+
+- Slice 0 names the `/get_o_indexes.bin` success rule and the non-`OK` rule for a transaction that still has outputs.
+- Corrected the earlier note that asked for another index run. `py-indexer index --all` had already finished. conceal-core stored 0 files.
+
+### Checks
+
+`py-indexer index --all` for conceal-core: git `309466bbc5efa5049423c042e3bd70484266f8c6`, indexed at 2026-12-01T01:06:53Z, added 0, files 0, chunks 0, relationships 0, `structural_status` unavailable. Awareness on `Blockchain.cpp` lines 1890 and 2142 returned no relationships because that index is empty.
+
+Wallet source in this repository:
+
+- `TransfersConsumer::preprocessOutputs` skips `getGlobalIndices` when `findMyOutputs` is empty, so a normal sync of the cited transaction does not call `/get_o_indexes.bin`.
+- `NodeRpcProxy::interpretResponseStatus` treats a non-`OK` status as `INTERNAL_NODE_ERROR`.
+- `createTransfers` indexes `globalIdxs[idx]` with no size check. `TransfersContainer::markTransactionConfirmed` throws when the index vector is shorter than `outputInTransaction`.
+
+### Next
+
+Same lookup change, with the wallet status rule above.
+
+## 2026-11-30 — Slice 0 indexer include
+
+The conceal-core include is `*.cpp` and `*.h`. That matches `Blockchain.cpp` and the wallet sources by basename. The on-disk index is still the 0-file snapshot from 2026-12-01T01:06:53Z.
+
+### What changed
+
+- `.repo-kit/tools/py-indexer/repos.json` include for conceal-core (local config, not a code change).
+
+### Next
+
+```bash
+py-indexer index --repo conceal-core
+```
+
+Then awareness on the two lookup functions can see callers in this repository.
+
+## 2026-11-30 — Slice 0 lookup
+
+A stored transaction with no outputs is returned with an empty global-index list. A transaction that has outputs and an empty index list still fails the lookup. No consensus rule changed.
+
+### What changed
+
+- `Blockchain::getTransactionsWithOutputGlobalIndexes` and `Blockchain::getTransactionOutputGlobalIndexes` log and return false only when `m_global_output_indexes` is empty and `tx.outputs` is not.
+- `/get_o_indexes.bin` and `getrawtransactionsbyheights` keep their fields. A zero-output hit follows the existing success path: status `OK`, empty `o_indexes`, and the height batch continues.
+
+### Checks
+
+Not run.
+
+```bash
+cmake --build . --target ConcealDaemon -j$(nproc)
+```
+
+### Live result
+
+Not checked against a node that has height 2207851. After the daemon is rebuilt, a `getrawtransactionsbyheights` request covering that height should omit the "global indexes for transaction ... is empty" error.
+
+### Next
+
+Rebuild and confirm the log line is gone for `b4b7540df0fd425fbb12e0ac4acbe6c8d1ca211d51f0dca5dab17095c826b00a`. Slice 0 stays open until that check. Rejecting a new zero-output transaction stays slice 3.
