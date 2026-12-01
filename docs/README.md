@@ -31,5 +31,6 @@ These notes are for conceal-core development. They are separate from the wiki te
 - [[DECISIONS.md|Decisions]]
 - [[quic-transport-evaluation.md|QUIC transport evaluation]] — DEC-0004. Not a production transport. The proof of concept is not started, and QUIC is unmeasured.
 - [[p2p-naming-align.md|P2P naming alignment]]
+- [[progress.md|Progress]]
 
-Last updated: 2026-11-17, because the discovery note now includes the address binding and the other v1 field changes.
+Last updated: 2026-11-30, because the roadmap link was removed. The roadmap stays a developer plan in `docs/roadmap.md`.
