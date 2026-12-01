@@ -35,6 +35,7 @@ DaemonCommandsHandler::DaemonCommandsHandler(cn::core &core, cn::NodeServer &srv
   m_consoleHandler.setHandler("print_pl", boost::bind(&DaemonCommandsHandler::print_pl, this, boost::arg<1>()), "Print peer list");
   m_consoleHandler.setHandler("rollback_chain", boost::bind(&DaemonCommandsHandler::rollback_chain, this, boost::arg<1>()), "Rollback chain to specific height, rollback_chain <height>");
   m_consoleHandler.setHandler("print_cn", boost::bind(&DaemonCommandsHandler::print_cn, this, boost::arg<1>()), "Print connections");
+  m_consoleHandler.setHandler("print_ai", boost::bind(&DaemonCommandsHandler::print_ai, this, boost::arg<1>()), "Print AI providers");
   m_consoleHandler.setHandler("print_bci", boost::bind(&DaemonCommandsHandler::print_bci, this, boost::arg<1>()), "Print blockchain current height");
   m_consoleHandler.setHandler("print_bc", boost::bind(&DaemonCommandsHandler::print_bc, this, boost::arg<1>()), "Print blockchain info in a given blocks range, print_bc <begin_height> [<end_height>]");
   m_consoleHandler.setHandler("print_block", boost::bind(&DaemonCommandsHandler::print_block, this, boost::arg<1>()), "Print block, print_block <block_hash> | <block_height>");
@@ -171,6 +172,21 @@ bool DaemonCommandsHandler::print_cn(const std::vector<std::string> &args)
   m_srv.getPayloadObject().log_connections();
 
   logger(logging::DEBUGGING) << "Finished: print_cn";
+  return true;
+}
+
+bool DaemonCommandsHandler::print_ai(const std::vector<std::string> &args)
+{
+  if (!args.empty())
+  {
+    logger(logging::ERROR) << "Usage: \"print_ai\"";
+    return true;
+  }
+  logger(logging::DEBUGGING) << "Attempting: print_ai";
+
+  m_srv.logAiProviders();
+
+  logger(logging::DEBUGGING) << "Finished: print_ai";
   return true;
 }
 

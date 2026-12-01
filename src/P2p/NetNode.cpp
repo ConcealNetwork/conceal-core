@@ -10,7 +10,10 @@
 #include "NetNode.h"
 
 #include <algorithm>
+#include <condition_variable>
 #include <fstream>
+#include <mutex>
+#include <sstream>
 
 #include <boost/foreach.hpp>
 #include <boost/uuid/random_generator.hpp>
@@ -104,6 +107,60 @@ void addPortMapping(const logging::LoggerRef& logger, uint32_t port) {
 
 bool parse_peer_from_string(NetworkAddress& pe, const std::string& node_addr) {
   return common::parseIpAddressAndPort(pe.ip, pe.port, node_addr);
+}
+
+const char* aiProviderStatusLabel(uint8_t status) {
+  switch (status) {
+  case AI_STATUS_AVAILABLE:
+    return "available";
+  case AI_STATUS_BUSY:
+    return "busy";
+  case AI_STATUS_OFFLINE:
+    return "offline";
+  default:
+    return "unknown";
+  }
+}
+
+std::string oneLineField(const std::string& value) {
+  std::string out;
+  out.reserve(value.size());
+  for (size_t i = 0; i < value.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(value[i]);
+    if (c < 0x20 || c == 0x7f) {
+      out.push_back('?');
+    } else {
+      out.push_back(static_cast<char>(c));
+    }
+  }
+  return out;
+}
+
+std::string formatAiProviderLine(const AiProviderListing& listing) {
+  const AiProviderAdvertisement& ad = listing.advertisement;
+  std::string key = common::podToHex(ad.providerPublicKey);
+  if (key.size() > 8) {
+    key.resize(8);
+    key.append("...");
+  }
+
+  std::ostringstream line;
+  line << "ai key=" << key << " seq=" << ad.sequence << " status=" << static_cast<unsigned>(ad.status)
+       << ":" << aiProviderStatusLabel(ad.status) << " slots=" << ad.availableSlots
+       << " contact=" << static_cast<unsigned>(ad.contactType) << ":" << oneLineField(ad.contactValue)
+       << " models=";
+  if (ad.models.empty()) {
+    line << "-";
+  } else {
+    for (size_t i = 0; i < ad.models.size(); ++i) {
+      if (i != 0) {
+        line << ",";
+      }
+      line << oneLineField(ad.models[i].modelId);
+    }
+  }
+  line << " issued=" << ad.issuedAt << " expires=" << ad.expiresAt;
+  return line.str();
 }
 
 }
@@ -1437,6 +1494,60 @@ namespace cn
                  << "Peerlist gray:\n"
                  << print_peerlist_to_string(pl_gray);
     return true;
+  }
+
+  void NodeServer::logAiProviders() const
+  {
+    if (!isAiDiscoveryEnabled()) {
+      logger(INFO) << "AI discovery is disabled";
+      return;
+    }
+
+    // getAiProviders reads the registry only on the dispatcher thread.
+    auto printDirectory = [this]() {
+      AiProviderQuery query;
+      bool any = false;
+      const uint32_t maxPages = 256;
+      for (uint32_t pageIndex = 0; pageIndex < maxPages; ++pageIndex) {
+        const uint64_t cursor = query.cursor;
+        const AiProviderPage page = getAiProviders(query);
+        for (size_t i = 0; i < page.providers.size(); ++i) {
+          any = true;
+          logger(INFO) << formatAiProviderLine(page.providers[i]);
+        }
+        if (page.done || page.nextCursor == cursor) {
+          break;
+        }
+        query.cursor = page.nextCursor;
+      }
+      if (!any) {
+        logger(INFO) << "AI providers: (none)";
+      }
+    };
+
+    if (m_dispatcher.isOwnerThread()) {
+      printDirectory();
+      return;
+    }
+
+    std::mutex mutex;
+    std::condition_variable finished;
+    bool done = false;
+    m_dispatcher.remoteSpawn([&]() {
+      try {
+        printDirectory();
+      } catch (const std::exception& ex) {
+        logger(ERROR) << "print_ai failed: " << ex.what();
+      } catch (...) {
+        logger(ERROR) << "print_ai failed";
+      }
+      std::lock_guard<std::mutex> lock(mutex);
+      done = true;
+      finished.notify_one();
+    });
+
+    std::unique_lock<std::mutex> lock(mutex);
+    finished.wait(lock, [&done]() { return done; });
   }
   //-----------------------------------------------------------------------------------
 

@@ -123,6 +123,7 @@ namespace cn
 
     // debug functions
     bool logPeerlist() const;
+    void logAiProviders() const;
     bool logConnections() const;
     uint64_t getConnectionsCount() override;
     size_t getOutgoingConnectionsCount() const;

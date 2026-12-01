@@ -1,7 +1,7 @@
 # AI provider discovery
 
 Status: First implementation, disabled by default. Proposed as [DEC-0005](DECISIONS.md).
-Last updated: 2026-11-17, because protocol v1 was redefined in place before any release tag contained it: CCX address contact with an offline spend-key binding, per-second billing, a model digest, sync cursor continuation, reserved local registry slots, and a second capability probe after timeout.
+Last updated: 2026-11-30, `--enable-ai-discovery` is a presence switch (no value). The same day, stdin `print_ai` lists the local directory. Previous (2026-11-17): protocol v1 was redefined in place before any release tag contained it: CCX address contact with an offline spend-key binding, per-second billing, a model digest, sync cursor continuation, reserved local registry slots, and a second capability probe after timeout.
 Audience: Conceal Core, conceal-ai-miner, and concealed-ai.
 
 This is discovery only. It does not negotiate contracts, move prompts, stream inference, schedule GPUs, or talk to llama.cpp. It does not open a second listener and it does not use QUIC. [DEC-0004](DECISIONS.md) still holds: discovery stays on production TCP/Levin, QUIC performance is unmeasured, and the transport proof of concept is proposed, not approved, and not started.
@@ -23,7 +23,9 @@ Discovery stays off unless one of these is set:
 - Command line: `--enable-ai-discovery`
 - Daemon config file (`--config-file`, default `conceal.conf`): `enable-ai-discovery=TRUE`
 
-`TRUE`, `true`, and `1` enable it. `false` and `0` leave it off. The command line wins when both are present. The file is `name=value` lines. A JSON object is not read, including a file that happens to be named `config.json`. Point `--config-file` at that file only when it contains the line above.
+The command-line flag takes no value. Present turns discovery on. Absent leaves it off. `--enable-ai-discovery=1` is rejected.
+
+In the config file, `TRUE`, `true`, and `1` enable it. `false` and `0` leave it off. The command line wins when both are present. The file is `name=value` lines. A JSON object is not read, including a file that happens to be named `config.json`. Point `--config-file` at that file only when it contains the line above.
 
 With discovery off:
 
@@ -142,6 +144,16 @@ Directory sync keeps at most one outstanding request per connection and at most 
 
 Separate command ids do not remove head-of-line blocking. Discovery and blockchain traffic share the connection read loop, the dispatcher, and the write queue. A slow blockchain handler still stalls the connection.
 
+## Operator console
+
+`print_ai` is a daemon stdin command, registered next to `print_pl` and `print_cn`. The stdin `help` command lists it. It is not a second JSON API.
+
+- Discovery off: one line, `AI discovery is disabled`.
+- Discovery on: the same default directory query as `POST /getaiproviders` with empty filters (`status` 0, so offline records stay hidden). The command follows `nextCursor` until the page is done.
+- Each provider is one line: 8-hex public-key prefix, sequence, status, slots, contact type and value, model ids, `issuedAt`, and `expiresAt`. Full signature hex is omitted.
+
+The registry is read on the dispatcher thread. A console `print_ai` waits for that read to finish.
+
 ## RPC
 
 | Path | Behavior |
@@ -243,3 +255,5 @@ On 2026-11-17 that filter passed 14 tests, and `conceal-daemon` linked. The whol
 - `src/P2p/AiDiscoveryProtocolDefinitions.h` — wire commands
 - `src/P2p/AiDiscoveryService.h` / `.cpp` — dispatcher-thread session logic
 - `src/Rpc/AiProviderRpcCommands.h` — RPC bodies
+- `src/Daemon/DaemonCommandsHandler.cpp` — stdin `print_ai`
+- `src/P2p/NetNode.cpp` — `NodeServer::logAiProviders`

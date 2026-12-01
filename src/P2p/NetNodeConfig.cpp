@@ -30,7 +30,7 @@ const command_line::arg_descriptor<std::vector<std::string> > arg_p2p_seed_node 
 const command_line::arg_descriptor<bool> arg_p2p_hide_my_port   =    {"hide-my-port", "Do not announce yourself as peerlist candidate", false, true};
 const command_line::arg_descriptor<bool> arg_enable_ai_discovery = {
     "enable-ai-discovery",
-    "Enable AI provider discovery on the existing P2P port. Off unless set with --enable-ai-discovery or enable-ai-discovery=TRUE in the config file. Registration stays loopback-only.",
+    "Enable AI provider discovery on the existing P2P port. When enabled, stdin print_ai lists registered miners reporting an inference service.",
     false};
 
 bool parsePeerFromString(NetworkAddress& pe, const std::string& node_addr) {
@@ -65,11 +65,7 @@ void NetNodeConfig::initOptions(boost::program_options::options_description& des
   command_line::add_arg(desc, arg_p2p_add_exclusive_node);
   command_line::add_arg(desc, arg_p2p_seed_node);
   command_line::add_arg(desc, arg_p2p_hide_my_port);
-  // value<bool> accepts the bare CLI flag and enable-ai-discovery=TRUE in the config file.
-  // add_arg for bool is a switch and rejects a config-file value.
-  desc.add_options()(arg_enable_ai_discovery.name,
-                     boost::program_options::value<bool>()->default_value(false)->implicit_value(true),
-                     arg_enable_ai_discovery.description);
+  command_line::add_arg(desc, arg_enable_ai_discovery);
 }
 
 NetNodeConfig::NetNodeConfig() {
