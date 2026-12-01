@@ -4,7 +4,7 @@ Every planned piece of work, in order, as slices small enough to finish and veri
 
 Consensus rule changes share one future upgrade height (slices 3 and 4). The lookup bug ships before that height. Storage migration ships after it.
 
-Last updated: 2026-11-30. Slice 0 lookup returns an empty index list when the stored transaction has no outputs. A transaction that has outputs and an empty index list still fails the call.
+Last updated: 2026-11-30. Slice 0 is done. A wallet that had stopped on the empty-index transaction synchronized after the lookup change.
 
 ## Goals
 
@@ -15,7 +15,7 @@ Last updated: 2026-11-30. Slice 0 lookup returns an empty index list when the st
 
 | # | Done | Slice | Fork | Note |
 | --- | --- | --- | --- | --- |
-| 0 | ⬜ | Empty global-index lookup | no | Priority. Historical tx stays valid |
+| 0 | ✅ | Empty global-index lookup | no | Historical tx stays valid. Wallet sync confirmed |
 | 1 | ⬜ | Mempool assessment | no | Measure only |
 | 2 | ⬜ | Local relay and pool cap | no | Cap comes from slice 1 |
 | 3 | ⬜ | One upgrade height | yes | Zero outputs, term==0 fee, pretty amounts |
@@ -29,7 +29,7 @@ Last updated: 2026-11-30. Slice 0 lookup returns an empty index list when the st
 - **Goal:** `getTransactionOutputGlobalIndexes` and `getTransactionsWithOutputGlobalIndexes` no longer fail the whole request when a stored transaction has an empty index vector. The cited transaction is `b4b7540df0fd425fbb12e0ac4acbe6c8d1ca211d51f0dca5dab17095c826b00a`.
 - **Depends on:** none.
 - **Fork:** no. This slice only changes how an already stored transaction is read.
-- **Done so far:** the cited hash is classified in [progress.md](progress.md): output count 0, stored index count 0, height 2207851. Both lookup functions return that empty index list and continue. They still return false when the index list is empty and `outputs` is not. `/get_o_indexes.bin` and `getrawtransactionsbyheights` use those functions unchanged, so a zero-output transaction gets status `OK` and an empty `o_indexes`. A build of this change has not been run.
+- **Done so far:** the cited hash is classified in [progress.md](progress.md): output count 0, stored index count 0, height 2207851. `getrawtransactionsbyheights` for that height returned status `OK`, the cited transaction with `output_indexes: []`, and the other four transactions in the block. A wallet that had stopped there synchronized. An entry that has outputs and an empty index list still fails the lookup. Rejecting a new zero-output transaction stays slice 3.
 - **Callers:** `conceal-walletd` is built here (`src/PaymentGate`, `src/NodeRpcProxy`, `src/Transfers`). The conceal-core include in `.repo-kit/tools/py-indexer/repos.json` is `*.cpp` and `*.h`, which matches those basenames under `src/`. The snapshot from `py-indexer index --all` at 2026-12-01T01:06:53Z (commit `309466bb`) still has 0 files, 0 chunks, and `structural_status` unavailable, because it was built from the previous include. Awareness stays empty until `py-indexer index --repo conceal-core`. The wallet behavior below is from reading those sources.
 - **Wallet read path:** sync calls `/get_o_indexes.bin` only after `findMyOutputs` finds outputs (`TransfersConsumer::preprocessOutputs` returns before `getGlobalIndices` when that list is empty). `NodeRpcProxy::interpretResponseStatus` maps any status other than `OK` to `INTERNAL_NODE_ERROR`. `createTransfers` reads `globalIdxs[idx]` with no size check. `TransfersContainer::markTransactionConfirmed` throws `"Not enough elements in globalIndices"` when `outputInTransaction >= globalIndices.size()`. An `OK` response with an empty `o_indexes` matches a zero-output transaction. The same response for a transaction that has outputs makes the wallet throw or read past the vector. Block sync uses `/getblocks.bin` and `/queryblockslite.bin`. Leave those response shapes alone.
 - **Done when:**

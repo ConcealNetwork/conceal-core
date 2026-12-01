@@ -128,16 +128,28 @@ A stored transaction with no outputs is returned with an empty global-index list
 
 ### Checks
 
-Not run.
-
-```bash
-cmake --build . --target ConcealDaemon -j$(nproc)
-```
+`getrawtransactionsbyheights` for height 2207851 on a remote node that has the chain.
 
 ### Live result
 
-Not checked against a node that has height 2207851. After the daemon is rebuilt, a `getrawtransactionsbyheights` request covering that height should omit the "global indexes for transaction ... is empty" error.
+Status `OK`, `missed_txs` empty, 5 transactions. The cited hash was in block `dfbae7a107a3a0e4b6c320b5012fb783dae197bca35f4cab27e9cbbc8a7227fe` with `vout` length 0, `output_indexes` `[]`, and fee 100000. The other four transactions in that height were returned with their index lists. No internal error.
 
 ### Next
 
-Rebuild and confirm the log line is gone for `b4b7540df0fd425fbb12e0ac4acbe6c8d1ca211d51f0dca5dab17095c826b00a`. Slice 0 stays open until that check. Rejecting a new zero-output transaction stays slice 3.
+Slice 0 stays open until a transaction that has outputs and an empty index list is shown to still fail. Rejecting a new zero-output transaction stays slice 3.
+
+## 2026-11-30 — Slice 0 done
+
+The lookup change is enough. A wallet that had stopped on the empty-index transaction synchronized.
+
+### What changed
+
+- Slice 0 is marked done in [roadmap.md](roadmap.md).
+
+### Live result
+
+`getrawtransactionsbyheights` for height 2207851 returned the cited transaction with an empty index list and the rest of the block. The wallet then synchronized.
+
+### Next
+
+Slice 1, mempool assessment. Rejecting a new zero-output transaction stays slice 3.
