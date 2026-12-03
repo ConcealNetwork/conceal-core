@@ -218,6 +218,10 @@ size_t core::addChain(const std::vector<const IBlock*>& chain) {
 
     block_verification_context bvc = boost::value_initialized<block_verification_context>();
     m_blockchain.addNewBlock(block->getBlock(), bvc);
+    if (bvc.m_added_to_main_chain) {
+      m_mempool.on_blockchain_inc(m_blockchain.getCurrentBlockchainHeight(),
+                                  m_blockchain.getTailId());
+    }
     if (bvc.m_marked_as_orphaned || bvc.m_verification_failed) {
       logger(ERROR, BRIGHT_RED) << "core::addChain() failed to handle incoming block " << get_block_hash(block->getBlock()) <<
         ", " << blocksCounter << "/" << chain.size();
@@ -587,6 +591,10 @@ bool core::handle_incoming_block(const Block& b, block_verification_context& bvc
   }
 
   m_blockchain.addNewBlock(b, bvc);
+  if (bvc.m_added_to_main_chain) {
+    m_mempool.on_blockchain_inc(m_blockchain.getCurrentBlockchainHeight(),
+                                m_blockchain.getTailId());
+  }
 
   if (control_miner) {
     update_block_template_and_resume_mining();

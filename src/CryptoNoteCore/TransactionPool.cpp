@@ -395,9 +395,47 @@ namespace cn
     deleted_tx_ids.assign(known_set.begin(), known_set.end());
   }
   //---------------------------------------------------------------------------------
-  bool tx_memory_pool::on_blockchain_inc(uint64_t new_block_height, const crypto::Hash &top_block_id)
+  bool tx_memory_pool::removeChainSpentTransactions()
   {
+    bool somethingRemoved = false;
+    {
+      std::lock_guard<std::recursive_mutex> lock(m_transactions_lock);
+
+      std::vector<crypto::Hash> spentIds;
+      spentIds.reserve(m_transactions.size());
+      for (const auto &txd : m_transactions)
+      {
+        if (m_validator.haveSpentKeyImages(txd.tx))
+        {
+          spentIds.push_back(txd.id);
+        }
+      }
+
+      for (const crypto::Hash &id : spentIds)
+      {
+        auto it = m_transactions.find(id);
+        if (it == m_transactions.end())
+        {
+          continue;
+        }
+
+        logger(INFO) << "Tx " << id << " removed from tx pool: key image already spent";
+        removeTransaction(it);
+        somethingRemoved = true;
+      }
+    }
+
+    if (somethingRemoved)
+    {
+      m_observerManager.notify(&ITxPoolObserver::txDeletedFromPool);
+    }
+
     return true;
+  }
+  //---------------------------------------------------------------------------------
+  bool tx_memory_pool::on_blockchain_inc(uint64_t /*new_block_height*/, const crypto::Hash & /*top_block_id*/)
+  {
+    return removeChainSpentTransactions();
   }
   //---------------------------------------------------------------------------------
   bool tx_memory_pool::on_blockchain_dec(uint64_t new_block_height, const crypto::Hash &top_block_id)
@@ -485,6 +523,8 @@ namespace cn
       uint64_t &fee,
       uint32_t &height)
   {
+    removeChainSpentTransactions();
+
     std::lock_guard<std::recursive_mutex> lock(m_transactions_lock);
     total_size = 0;
     fee = 0;

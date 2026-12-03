@@ -186,6 +186,7 @@ namespace cn {
 
     tx_container_t::iterator removeTransaction(tx_container_t::iterator i);
     bool removeExpiredTransactions();
+    bool removeChainSpentTransactions();
     bool is_transaction_ready_to_go(const Transaction& tx, TransactionCheckInfo& txd) const;
     void buildIndices();
     void recountPoolBlobBytes();
