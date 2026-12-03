@@ -153,3 +153,215 @@ The lookup change is enough. A wallet that had stopped on the empty-index transa
 ### Next
 
 Slice 1, mempool assessment. Rejecting a new zero-output transaction stays slice 3.
+
+## 2026-12-02 — Slice 1 cold-start RSS at 100, 1000, and 3000
+
+Three cold starts of the same fee-0 transaction (100 atomic units, 249-character message, TTL 300 seconds) on an isolated private daemon. RSS is VmRSS. The empty-pool baseline is about 262 MiB and is not included in the deltas below.
+
+### Live result
+
+| Count | RSS added | Pool bytes | Largest | Fee 0 |
+| --- | --- | --- | --- | --- |
+| 100 | 59.887 MiB and 94.449 MiB | 91397 and 87841 | 955 and 910 | 100 |
+| 1000 | 303.027 MiB | 791289 | 955 | 1000 |
+| 3000 | 305.004 MiB | 2330834 | 955 | 3000 |
+
+The 100-count row is two cold starts (61324 KB and 96716 KB). The fit uses their mean, 77.168 MiB. The 1000-count run added 310300 KB. The 3000-count run added 312324 KB and the process ended at 580476 KB (566.9 MiB). In that run RSS had already stopped rising at about 1525 transactions (305 MiB above empty) and stayed there through 3000. Bodies at 3000 were 2.22 MiB.
+
+### Checks
+
+The three runs are the table above. Fee was 0 on every transaction.
+
+### Next
+
+Slice 1 stays open. The 12-hour pool lifetime was not re-checked, and no local cap is chosen. Slice 2 still waits on that choice. Rejecting a new zero-output transaction stays slice 3.
+
+## 2026-12-02 — Slice 1 logarithmic RSS fit
+
+Least squares on the three cold-start deltas, with the natural log of the count:
+
+\[
+R(n) = -238.481 + 71.757 \ln(n)
+\]
+
+\(R\) is MiB above the empty pool. \(R^{2}\) is 0.90. The fit does not pass through the points: 92 MiB against 77 at 100, 257 against 303 at 1000, and 336 against 305 at 3000. It is still rising at 3000. At 10000 transactions the formula gives 422.4 MiB. Solving \(R(n) = 1786\) (2048 MiB minus the 262 MiB empty baseline) gives about \(1.8 \times 10^{12}\) transactions. The 3000-count run was already flat at +305 MiB from about 1525 transactions, so that count is the log formula extended past the measurements.
+
+### Next
+
+Slice 1 stays open. No local cap is chosen.
+
+## 2026-12-02 — Slice 1 cap locked
+
+The local pool cap is 10000 transactions and 1,994,000,000 bytes (1.86 GiB). That byte budget is 10000 times the practical per-transaction gate: `Blockchain::checkTransactionSize` rejects a blob at or above `getCurrentCumulativeBlocksizeLimit() - 600`, and when the block-size median is at the 100000-byte floor the limit is 200000, so the gate is 199400. [DEC-0006](DECISIONS.md) records the cap. No admission code changed.
+
+### What changed
+
+- Slice 1 is marked done in [roadmap.md](roadmap.md).
+- Slice 1.5 is the JSON-RPC memory catalog. Slice 2.5 fixes the methods that catalog marks.
+- Slice 2 implements the two bounds above.
+
+### Checks
+
+The cold-start table earlier in this file is the count and byte evidence. At 3000 fee-0 transactions, RSS had stopped rising at about +305 MiB. The log fit at 10000 is +422.4 MiB for that small transaction shape. The byte cap is there because each transaction is already size-capped and the sum is not: 10000 blobs at the 199400-byte gate are 1.86 GiB before indexes.
+
+A public pool sample was not obtained. `conceal.nodesandbits.tech:16000` accepted TCP and reset the HTTP request. The local mainnet daemon at `127.0.0.1:16000` answered `getblockcount` with height 2209191 and answered `f_on_transactions_pool_json` with error `-9` (`Core is busy`) because it was not synchronized. That error returns before the pool copy.
+
+### Live result
+
+Fee-0 transactions with a 300-second TTL left the private pool when the TTL expired. A normal fee-paying transaction was not left in the pool for 12 hours. `CRYPTONOTE_MEMPOOL_TX_LIVETIME` stays `60 * 60 * 12`. The 12-hour eviction was not re-proven.
+
+### Next
+
+Slice 1.5, catalog the JSON-RPC methods by RAM. Slice 2 implements the cap. A per-peer rate limit was discussed and is not part of this lock.
+
+## 2026-12-02 — Slice 1.5 three candidates for slice 2.5
+
+Three JSON-RPC handlers are candidates for slice 2.5. No handler changed. Slice 2.5 is done with no code change if none of the three is worth improving.
+
+### What changed
+
+- [roadmap.md](roadmap.md) slice 2.5 names the three calls, a weakness, and an improvement for each.
+- The calls, largest extra allocation first, are `getrawtransactionspool`, `f_on_transactions_pool_json`, and `getrawtransactionsbyheights`.
+- For `getrawtransactionsbyheights`, today's default stays: the request still returns every transaction for the heights it asks for, up to 1000.
+- The earlier note that slice 2.5 always changes the marked methods is superseded by that decision gate.
+
+### Checks
+
+Read `RpcServer::on_get_transactions_pool_raw`, `RpcServer::f_on_transactions_pool_json`, and `RpcServer::on_get_txs_with_output_global_indexes`, plus `tx_memory_pool::getMemoryPool`, `core::getPoolTransactions`, and `Blockchain::getTransactionsWithOutputGlobalIndexes`. No daemon run for this note.
+
+### Next
+
+Slice 1.5 stays open until this file has the full JSON-RPC list, ordered by extra allocation. Slice 2.5 decides the three candidates. Slice 2 still implements the cap.
+
+## 2026-12-02 — Slice 1.5 done
+
+The JSON-RPC catalog is closed. Twenty names were read. Three are slice 2.5 candidates. The other seventeen were evaluated and left as they are. No handler changed.
+
+### What changed
+
+- Slice 1.5 is marked done in [roadmap.md](roadmap.md).
+- The seventeen calls are listed on slice 1.5, largest extra allocation first.
+- Slice 2.6 removes the duplicate name. `getblockhash` and `on_getblockhash` both call `RpcServer::on_getblockhash`. `on_getblockhash` returns `-9` while the node is synchronizing. `getblockhash` does not.
+
+### Checks
+
+The handler map in `RpcServer::processJsonRpcRequest`. No daemon run for this note.
+
+### Next
+
+Slice 2 implements the cap. Slice 2.5 decides the three candidates. Slice 2.6 leaves one `getblockhash` name.
+
+## 2026-12-02 — Slice 2.5 height-call measurement
+
+`getrawtransactionsbyheights` on a local mainnet daemon (`127.0.0.1:16000`, pid 201351, height 2212579) raised RSS by about 261 MiB for a 1000-block request and kept it. No handler changed. The two pool candidates were not measured here: the same daemon's pool was empty earlier the same day, so those calls returned 0 transactions and a 0.1 KiB body.
+
+The height range is half-open. Blocks 2207351 through 2208350 are 1000 blocks, the handler cap (`BLOCK_LIST_MAX_COUNT`). Blocks 2207351 through 2208151 are the 801-block window inside that range. RSS is VmRSS, printed to 0.1 MiB. The script is `tmp/slice15-jsonrpc/measure_slice25.py`.
+
+Wallets that use this method ask for 100 blocks by default, 250 in the usual sync setting, and 1000 at the highest setting. WalletGreen does not call it. Its block fetch comes back with at most 128 full blocks (`BLOCKS_SYNCHRONIZING_DEFAULT_COUNT`).
+
+### Live result
+
+| Blocks | Txs | Body | Wall | CPU | RSS before | Peak | After | Delta |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2207351..2208350 (1000) | 1734 | 14.1 MiB | 1.737 s | 1.510 s, 87% of one core | 2004.7 MiB | 2265.5 MiB | 2265.5 MiB | +260.8 MiB |
+| 2207351..2208151 (801) | 1400 | 11.4 MiB | 1.336 s | 1.220 s, 91% of one core | 2265.5 MiB | 2265.6 MiB | 2265.6 MiB | +0.1 MiB |
+
+The second call is inside the first range, so it did not load new blocks. The node block cache holds 1024 entries, and a freed allocation can stay in the process heap, so this run does not split cache residency from allocator retention. Smaller windows the same day (1 block, 30 blocks, and block 2207851 alone) stayed under 0.5 MiB and did not move RSS at 0.1 MiB.
+
+### What this leaves open
+
+- `getrawtransactionsbyheights` at the cap, on this part of the chain, cost a few hundred megabytes and under two seconds for a 14 MiB body. That is the largest batch a wallet sends. It is not a second copy of a pool at the 1.86 GiB cap. Today's default, the full answer up to 1000 blocks, stays unless slice 2.5 decides otherwise.
+- `getrawtransactionspool` and `f_on_transactions_pool_json` still need a non-empty pool. An empty pool does not exercise their copies.
+
+### Next
+
+Slice 2.5 decides the three candidates with this measurement in hand. Slice 2 still implements the cap. Slice 2.6 leaves one `getblockhash` name.
+
+## 2026-12-03 — Slice 2.1 drop spent pool leftovers
+
+A pooled transaction whose key image is already spent on chain is removed when a main-chain block is added, and again when a block template is built. It is not left until the 12-hour age. A transaction that only shares a key image with another pooled transaction stays.
+
+### What changed
+
+- `tx_memory_pool::removeChainSpentTransactions` walks the pool and drops each transaction for which `haveSpentKeyImages` is true. `keptByBlock` does not keep it. The id is not added to `m_recentlyDeletedTransactions`.
+- `fill_block_template` runs that sweep before choosing transactions. `on_blockchain_inc` runs it too.
+- `core::handle_incoming_block` and `core::addChain` call `on_blockchain_inc` after `addNewBlock` returns, and only when the block was added to the main chain. The call stays outside `addNewBlock` because `resetAndSetGenesisBlock` invokes it while the chain lock is already held. The sweep takes the pool lock and then the chain lock.
+- `is_transaction_ready_to_go` and `get_difference` stay const. `get_difference` still skips a spent entry and does not delete it. The next main-chain block or the next template build does.
+- `take_tx` still removes only the transaction id inside the new block. Block validation is unchanged.
+- `CRYPTONOTE_MEMPOOL_TX_LIVETIME` and `CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME` stay `60 * 60 * 12`.
+
+### Checks
+
+On 2026-12-03 both `tx_pool` cases passed in 20 ms. `chainSpentRemovedOnBlockAndTemplate` removed the relay transaction from `on_blockchain_inc` and the `keptByBlock` transaction from `fill_block_template`, then placed the remaining transaction in the template. `poolOnlyKeyImageConflictStays` left both transactions in the pool, put the higher-fee one in the template, and removed both once that key image was spent. No daemon run. No CLI, default, path, or output change, so no `DECISIONS.md` entry.
+
+```bash
+./build/tests/unit_tests --gtest_filter='tx_pool.chainSpentRemovedOnBlockAndTemplate:tx_pool.poolOnlyKeyImageConflictStays'
+```
+
+### Next
+
+Slice 2.5 decides the three JSON-RPC candidates. Slice 2.6 leaves one `getblockhash` name. Slice 2.9 sends a full block to older peers.
+
+## 2026-12-02 — Slice 2.2 TTL cap is 12 hours
+
+Pool admission of a TTL transaction now rejects an expiry more than `max(mempoolTxLiveTime(), blockFutureTimeLimit())` ahead of now. With the current constants that window is 12 hours. An expiry exactly 12 hours ahead is still accepted.
+
+### What changed
+
+- `tx_memory_pool::add_tx` in `src/CryptoNoteCore/TransactionPool.cpp` no longer adds the 2-hour block future-time limit on top of the 12-hour pool lifetime. The right-hand side is `std::max` of those two values, so a later lifetime shorter than the future-time limit still keeps that skew floor.
+- The check still runs only when the transaction carries a TTL and `keptByBlock` is false.
+- `removeExpiredTransactions` is unchanged.
+- `CRYPTONOTE_MEMPOOL_TX_LIVETIME`, `CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME`, and `CRYPTONOTE_BLOCK_FUTURE_TIME_LIMIT` are unchanged.
+- Block timestamp checks, block lookup, and the wallet scan still use the 2-hour future-time limit.
+- The desktop wallet message slider still allows a TTL up to 14 hours. A value in `(12h, 14h]` still builds there and is rejected by this node. Aligning that slider is outside this repository.
+
+### Checks
+
+Code read of the comparison and of the three future-time call sites (`Blockchain::check_block_timestamp_main`, `Blockchain::getLowerBound`, and the WalletGreen address-creation / scan adjustment). No daemon run for this note. No CLI, default, path, or output change, so no `DECISIONS.md` entry.
+
+### Next
+
+Slice 2 implements the pool cap. Slice 2.1 removes chain-spent leftovers. Slice 2.5 decides the three JSON-RPC candidates. Slice 2.6 leaves one `getblockhash` name.
+
+## 2026-12-02 — Slice 2 local pool cap
+
+A relay transaction is rejected when the pool already holds 10000 transactions, or when its stored blob size would push the pool past 44,784,000 bytes. A transaction that arrives with a block is still admitted.
+
+### What changed
+
+- `CRYPTONOTE_MEMPOOL_TX_COUNT_LIMIT` is 10000. `CRYPTONOTE_MEMPOOL_TX_BLOB_BYTES_LIMIT` is `360ull * 124400ull` (44,784,000). Both are in `src/CryptoNoteConfig.h`, next to the pool lifetime, and `Currency` forwards them.
+- `tx_memory_pool::add_tx` applies both checks under the pool lock, only when `keptByBlock` is false and the id is not already pooled. The running total is `m_poolBlobBytes`, the sum of stored `blobSize`. It is updated on insert and removal, and recomputed after a pool-file load or a failed load.
+- The first byte lock of 1,994,000,000 bytes is amended in [DEC-0006](DECISIONS.md). 10000 stays the spam bound.
+- The comments on `CRYPTONOTE_MEMPOOL_TX_LIVETIME` and `CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME` now say 12 hours. Both expressions were already `60 * 60 * 12`.
+- A fee-paying transaction still cannot carry a TTL. Removal is the existing age check against `mempoolTxLiveTime()`. That 12-hour path was not watched on a live daemon.
+
+### Checks
+
+Code read of `add_tx`, `removeTransaction`, pool load, and the lifetime comments. On 2026-12-02 the four `tx_pool` cases passed in 23 ms: the third relay transaction was rejected at count 2, the second was rejected at 178 stored bytes, a `keptByBlock` insert was accepted at the count cap, and a relay transaction was accepted after `take_tx`. No daemon run for this note.
+
+```bash
+./build/tests/unit_tests --gtest_filter='tx_pool.*Cap*:tx_pool.relayAdmittedAfterTakeTx'
+```
+
+### Next
+
+Slice 2.1 removes chain-spent leftovers. Slice 2.5 decides the three JSON-RPC candidates. Slice 2.6 leaves one `getblockhash` name.
+
+## 2026-12-03 — Slice 2.6 (keep both getblockhash names)
+
+Both `getblockhash` and `on_getblockhash` stay. They share one handler and differ only on busy-core admission. Documented in [DEC-0007](DECISIONS.md). No handler code change.
+
+### What changed
+
+- [DEC-0007](DECISIONS.md) keeps both JSON-RPC names. `getblockhash` answers while synchronizing. `on_getblockhash` returns `-9` (`Core is busy`) until `isCoreReady()`.
+- [`docs/rpc/openapi/getblockhash.yaml`](rpc/openapi/getblockhash.yaml) and [`docs/rpc/getblockhash.html`](rpc/getblockhash.html) state that busy-core difference.
+- [roadmap.md](roadmap.md) slice 2.6 is marked done. The earlier preference to drop `on_getblockhash` is superseded.
+- `src/Rpc/RpcServer.cpp` map rows are unchanged.
+
+### Checks
+
+Code read of the JSON-RPC map and `RpcServer::on_getblockhash`. Both names remain with `allowBusyCore` true and false respectively. No unit test run; no behavior change.
+
+### Next
+
+Slice 2.5 decides the three JSON-RPC candidates. Slice 2.9 sends a full block to older peers.

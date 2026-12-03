@@ -20,7 +20,11 @@ paths:
   /json_rpc:
     post:
       summary: Get Block Hash
-      description: Get the block hash using JSON-RPC.
+      description: >
+        Return the block hash for a height. getblockhash and on_getblockhash share
+        the same handler. getblockhash answers while the node is synchronizing.
+        on_getblockhash returns error -9 (Core is busy) until the core is ready.
+        See DEC-0007.
       operationId: getBlockHash
       tags: ["JSON-RPC"]
       requestBody:
@@ -47,6 +51,10 @@ components:
         method:
           type: string
           enum: ["getblockhash", "on_getblockhash"]
+          description: >
+            Both names return the block hash for one height. getblockhash answers
+            during sync. on_getblockhash returns -9 (Core is busy) until the core
+            is ready.
         params:
           $ref: "#/components/schemas/GetBlockHashParams"
         id:

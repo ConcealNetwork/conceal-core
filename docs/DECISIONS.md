@@ -527,3 +527,114 @@ Protocol v1 was still unreleased (`git tag --contains 68b39f8` printed nothing),
 - [`docs/quic-transport-evaluation.md`](quic-transport-evaluation.md) — pointer only. The evaluation conclusion is unchanged.
 
 ---
+
+### DEC-0006: Pool admission cap of 10000 transactions and 44,784,000 bytes
+
+- Date: 2026-12-02
+- Status: Accepted
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [roadmap.md](roadmap.md) slice 1 and slice 2, [progress.md](progress.md) 2026-12-02 entries
+- Supersedes: none
+- Superseded by: none
+- Tags: `daemon`, `security`, `rollout`
+
+#### Context
+
+An isolated private daemon accepted fee-0 TTL transactions with no pool-wide count or byte bound. RSS for the measured ~780-byte shape rose by about 305 MiB by 1525 transactions and stayed flat through 3000. A per-transaction size check does not limit the sum of the pool.
+
+#### Decision
+
+- Admit at most 10000 transactions into the pool. That count is the spam bound. 10000 of the measured ~955-byte fee-0 TTL shape is about 9.6 MB, under the byte cap.
+- Admit at most 44,784,000 bytes of stored transaction blob size. That is `360 * 124400`: 12 hours of blocks at a 120-second target, one template transaction per block. The template budget at the 100000-byte median floor is `(125 * 100000) / 100 - 600 = 124400`.
+- 2026-12-02 amendment: the first lock was 1,994,000,000 bytes (1.86 GiB), 10000 times the 199400-byte relay gate. That figure stays the sum of 10000 bodies at that gate. It is no longer the admission cap, because 44,784,000 is already below it.
+- The byte total is the `blobSize` stored on each pool entry. Relay passes the wire blob size. Block rollback passes the serialized object size. There is no second size check.
+- A relay transaction that would pass either bound is rejected. Landing exactly on a bound is admitted. A transaction that arrives with a block (`keptByBlock`) is still admitted, including a reorg rollback. Those inserts may leave the pool over a bound. Later relay transactions stay rejected until ordinary removal brings both totals back under the bounds. The node does not evict to make room.
+- A fee-paying transaction cannot carry a TTL. `removeExpiredTransactions` drops it when its age is greater than `CRYPTONOTE_MEMPOOL_TX_LIVETIME` (`60 * 60 * 12`). That lifetime was not watched live for 12 hours.
+- The constants are `CRYPTONOTE_MEMPOOL_TX_COUNT_LIMIT` and `CRYPTONOTE_MEMPOOL_TX_BLOB_BYTES_LIMIT` in `src/CryptoNoteConfig.h`. `Currency` forwards them the same way it forwards the pool lifetime. No CLI flag and no config file.
+- Do not add a per-peer rate limit in this decision.
+
+#### Rationale
+
+10000 of the measured small transactions stays near the observed RSS plateau (the log fit gives +422.4 MiB at 10000, on top of a ~262 MiB empty daemon). The same count of transactions at the 199400-byte gate is 1.86 GiB of payload before indexes, so a count cap alone does not bound RAM. That product was the first byte lock. The admission byte cap is now 44,784,000, the 12-hour template capacity, which is already under 1.86 GiB.
+
+#### Consequences
+
+- Slice 2 rejects new pool transactions past either bound.
+- Slice 1.5 catalogs JSON-RPC handlers by extra RAM. `f_on_transactions_pool_json` copies the pool twice and is the first known problem. Slice 2.5 changes the methods that catalog marks.
+- 2026-12-02: that last sentence is superseded. The three candidates, and the option to close slice 2.5 with no code change, are in [roadmap.md](roadmap.md) slice 2.5 and the progress entry of this date. `f_on_transactions_pool_json` keeps one pool vector. The by-value loop copies one transaction at a time. Slice 1.5 is closed. The other seventeen calls are listed on roadmap slice 1.5. Slice 2.6 was expected to remove the duplicate `on_getblockhash` name.
+- 2026-12-03: that slice 2.6 expectation is superseded by [DEC-0007](DECISIONS.md). Both `getblockhash` names stay.
+- The 12-hour pool lifetime is unchanged. It was not re-measured.
+
+#### Compatibility impact
+
+Slice 2 ships the cap. A peer can still relay a transaction that fits one gate today, and the node drops it when the pool is already at either bound. Blocks that validate today still validate.
+
+#### Evidence
+
+Private-daemon cold starts on 2026-12-02, recorded in [progress.md](progress.md): 100, 1000, and 3000 fee-0 transactions. RSS added 77.168 MiB (mean of two runs), 303.027 MiB, and 305.004 MiB. The 3000-count run was flat from about 1525 transactions. Log fit \(R(n) = -238.481 + 71.757 \ln(n)\) gives 422.4 MiB at 10000. No mainnet pool sample was collected.
+
+#### Open questions
+
+- 2026-12-02: the byte-measure question is closed. The cap sums the stored `blobSize`.
+- Whether a per-peer rate limit is warranted after the cap exists.
+- Whether 12-hour eviction runs for a fee-paying transaction on a live daemon. The code path is the age check above. Only a 300-second TTL expiry was observed.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2 done. The byte cap is 44,784,000.
+- [progress.md](progress.md) — 2026-12-02 lock entry, and the slice 2 entry of the same date.
+- This entry. Last updated 2026-12-03 because DEC-0007 superseded the slice 2.6 remove-name note in Consequences.
+
+---
+
+### DEC-0007: Keep both getblockhash JSON-RPC names
+
+- Date: 2026-12-03
+- Status: Accepted
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [roadmap.md](roadmap.md) slice 2.6, [progress.md](progress.md) 2026-12-03 entry, [`docs/rpc/openapi/getblockhash.yaml`](rpc/openapi/getblockhash.yaml)
+- Supersedes: the roadmap slice 2.6 preference to remove `on_getblockhash`
+- Superseded by: none
+- Tags: `daemon`, `rpc`, `compatibility`
+
+#### Context
+
+`getblockhash` and `on_getblockhash` both call `RpcServer::on_getblockhash`. Slice 1.5 and an earlier slice 2.6 draft treated them as a duplicate name to collapse. They differ only on the JSON-RPC map `allowBusyCore` flag: `getblockhash` answers while synchronizing; `on_getblockhash` returns `-9` (`Core is busy`) until `isCoreReady()`.
+
+#### Decision
+
+- Keep both JSON-RPC method names.
+- Do not change either `allowBusyCore` flag.
+- Leave the shared C++ handler name `on_getblockhash` as it is.
+- Document the busy-core difference in the OpenAPI and HTML RPC docs.
+
+#### Rationale
+
+The two names are not pure aliases. One caller may want a height-to-hash answer during sync; another may want the node to refuse until synchronized. Removing either name would drop a useful admission policy without a replacement control on a single method.
+
+#### Consequences
+
+- Slice 2.6 closes with no handler code change.
+- Callers that already use either name keep today's behavior.
+- Published RPC docs must state the busy difference so the dual name is not mistaken for dead duplication.
+
+#### Compatibility impact
+
+None. Both names and both busy policies remain.
+
+#### Evidence
+
+Map rows in `src/Rpc/RpcServer.cpp`: `getblockhash` with `allowBusyCore = true`, `on_getblockhash` with `allowBusyCore = false`. No in-tree JSON-RPC caller uses either name. Indexed related checkouts had no `on_getblockhash` string outside this tree.
+
+#### Open questions
+
+None for this decision.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.6 done; goal rewritten to document the dual busy policy.
+- [progress.md](progress.md) — 2026-12-03 slice 2.6 entry.
+- [`docs/rpc/openapi/getblockhash.yaml`](rpc/openapi/getblockhash.yaml) and [`docs/rpc/getblockhash.html`](rpc/getblockhash.html) — busy-core difference stated.
+- This entry.
+
+---

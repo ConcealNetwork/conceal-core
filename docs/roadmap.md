@@ -4,11 +4,11 @@ Every planned piece of work, in order, as slices small enough to finish and veri
 
 Consensus rule changes share one future upgrade height (slices 3 and 4). The lookup bug ships before that height. Storage migration ships after it.
 
-Last updated: 2026-11-30. Slice 0 is done. A wallet that had stopped on the empty-index transaction synchronized after the lookup change.
+Last updated: 2026-12-03. Slice 1, slice 1.5, slice 2, slice 2.1, slice 2.2, and slice 2.6 are done. The local pool cap is 10000 transactions and 44,784,000 bytes ([DEC-0006](DECISIONS.md)). Slice 2.1 removes a pooled transaction whose key image is already spent on chain when a main-chain block is added and when a block template is built. Slice 2.2 admits a TTL only up to `max(mempoolTxLiveTime(), blockFutureTimeLimit())`, which is 12 hours with the current constants. The desktop message slider still allows 14 hours; aligning it is outside this repository. Slice 2.5 looks at three JSON-RPC candidates and can close with no code change. Slice 2.6 keeps both `getblockhash` names and documents their busy-core difference ([DEC-0007](DECISIONS.md)). Slice 2.9 sends a full block to peers below the lite-block version. A lite-block peer that cannot rebuild asks that sender once. If the sender cannot supply the transactions, that connection closes and the receiver asks a different peer for the full block. It lands before `P2P_CURRENT_VERSION` is raised to 3.
 
 ## Goals
 
-- **Node fixes:** slices 0 to 2. Serve the stored transaction whose global index list is empty, measure the pool, then apply a local cap. No fork.
+- **Node fixes:** slices 0 to 2.9. Serve the stored transaction whose global index list is empty, measure the pool, apply the local cap, drop a pool entry whose key image is already spent, cap a TTL at the 12-hour lifetime, catalog JSON-RPC memory use, decide whether the three hungry methods are worth changing, keep both `getblockhash` names with their busy-core policies documented, then send a full block to older peers. A failed lite-block rebuild asks another peer for the full block. No fork.
 - **Upgrade and storage:** slices 3 to 5. One upgrade height for the transaction rules and the interest formula, then the MDBX migration.
 
 ## Status
@@ -16,8 +16,14 @@ Last updated: 2026-11-30. Slice 0 is done. A wallet that had stopped on the empt
 | # | Done | Slice | Fork | Note |
 | --- | --- | --- | --- | --- |
 | 0 | ✅ | Empty global-index lookup | no | Historical tx stays valid. Wallet sync confirmed |
-| 1 | ⬜ | Mempool assessment | no | Measure only |
-| 2 | ⬜ | Local relay and pool cap | no | Cap comes from slice 1 |
+| 1 | ✅ | Mempool assessment | no | Cap locked: 10000 tx and 1.86 GiB |
+| 1.5 | ✅ | JSON-RPC memory catalog | no | 3 candidates, 17 others evaluated |
+| 2 | ✅ | Local relay and pool cap | no | 10000 tx or 44,784,000 bytes. [DEC-0006](DECISIONS.md) |
+| 2.1 | ✅ | Drop spent pool leftovers | no | Remove when `haveSpentKeyImages` is true |
+| 2.2 | ✅ | TTL cap is 12 hours | no | `max(liveTime, futureLimit)`; today 12h |
+| 2.5 | ⬜ | Hungry JSON-RPC methods | no | Three candidates. Done with no change if none is worth it |
+| 2.6 | ✅ | Keep both getblockhash names | no | Busy-core difference documented. [DEC-0007](DECISIONS.md) |
+| 2.9 | ⬜ | Full block to older peers only | no | Failed rebuild asks another peer |
 | 3 | ⬜ | One upgrade height | yes | Zero outputs, term==0 fee, pretty amounts |
 | 4 | ⬜ | Interest v4 formula | yes | Same height as slice 3. From `ack/interest-v4-standalone` |
 | 5 | ⬜ | MDBX and migration tool | no | Port from `ack/wallet`, after the upgrade |
@@ -44,21 +50,124 @@ Last updated: 2026-11-30. Slice 0 is done. A wallet that had stopped on the empt
 - **Depends on:** none. It can run beside slice 0; the status order still lists slice 0 first.
 - **Fork:** no.
 - **Check these constants, then a live pool:**
-  - `CRYPTONOTE_MEMPOOL_TX_LIVETIME` is `60 * 60 * 12` (12 hours). The comment says 1 hour.
+  - `CRYPTONOTE_MEMPOOL_TX_LIVETIME` is `60 * 60 * 12` (12 hours). Slice 2 aligned the comment to 12 hours.
   - `CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME` is also 12 hours. The comment says 24 hours.
   - Relay admission uses `CRYPTONOTE_MAX_TX_SIZE` (1_000_000_000 bytes).
   - Block transaction limit is `CRYPTONOTE_MAX_TX_SIZE_LIMIT` (full reward zone 100_000 minus the 600-byte coinbase reserve).
 - **Done when:** [progress.md](progress.md) has pool count, total bytes, largest transaction, and age against the 12-hour lifetime, plus a yes or no on a local cap. Eviction at 12 hours is confirmed or the miss is described.
+- **Done so far:** the private-chain runs are in [progress.md](progress.md). The cap is yes: 10000 transactions and 1,994,000,000 bytes (1.86 GiB), recorded as [DEC-0006](DECISIONS.md). A fee-0 transaction with a 300-second TTL left the pool when that TTL expired. A normal fee-paying transaction was not watched for 12 hours, so `CRYPTONOTE_MEMPOOL_TX_LIVETIME` (`60 * 60 * 12`) was not re-proven. Slice 2 changed that comment from 1 hour to 12 hours, and the alt-block lifetime comment from 24 hours to 12 hours. The expressions were already `60 * 60 * 12`.
+
+### 1.5. JSON-RPC memory catalog
+
+- **Goal:** list every JSON-RPC method and order them by how much RAM the handler allocates. No behavior change in this slice.
+- **Depends on:** none. It can run beside slice 2.
+- **Fork:** no.
+- **Known first case:** `f_on_transactions_pool_json` copies every pooled `Transaction` into a vector through `getPoolTransactions()`. The by-value loop then copies one transaction at a time and builds a short JSON record (hash, fee, amount out, size). The vector is the full extra allocation. While the node is still synchronizing, the method returns error `-9` (`Core is busy`) and does not copy the pool.
+- **Done so far:** twenty JSON-RPC names were read. The three largest are the slice 2.5 candidates. The other seventeen, largest extra allocation first, are `check_reserve_proof`, `f_block_json`, `getblockbyheight`, `submitblock`, `getblocktemplate`, `check_tx_proof`, `f_transaction_json`, `getaltblockslist`, `f_blocks_list_json`, `getlastblockheader`, `getblockheaderbyhash`, `getblockheaderbyheight`, `getblockhash`, `on_getblockhash`, `getblockcount`, `getblocktimestamp`, and `getcurrencyid`. None of those seventeen is a slice 2.5 candidate. `getblockhash` and `on_getblockhash` share a handler and differ on busy-core. Slice 2.6 keeps both and documents that ([DEC-0007](DECISIONS.md)). No handler changed in slice 1.5.
+- **Done when:** met. The ordered names are in this section, the three candidates are on slice 2.5, and [progress.md](progress.md) marks the slice done.
 
 ### 2. Local relay and pool cap
 
-- **Goal:** the node refuses oversized relay transactions and bounds pool memory. A block that validates today still validates.
-- **Depends on:** slice 1. The numeric cap is the one the assessment justifies.
+- **Goal:** the node refuses a new relay transaction past 10000 transactions or past 44,784,000 bytes. A block that validates today still validates.
+- **Depends on:** slice 1. The numbers are [DEC-0006](DECISIONS.md). The first byte lock, 1,994,000,000, was amended there to `360 * 124400`.
 - **Fork:** no. Pool admission only.
-- **Done when:**
-  - An over-cap relay transaction is rejected from the pool.
+- **Done so far:** `CRYPTONOTE_MEMPOOL_TX_COUNT_LIMIT` and `CRYPTONOTE_MEMPOOL_TX_BLOB_BYTES_LIMIT` sit with the other mempool constants. `tx_memory_pool::add_tx` rejects a relay transaction that would pass either bound and still accepts `keptByBlock`. The lifetime comments now say 12 hours.
+- **Done when:** met.
+  - A relay transaction that would exceed either bound is rejected from the pool.
+  - A block that was valid before this slice still validates, because `keptByBlock` inserts are not capped.
+  - The constants that enforce the cap are the [DEC-0006](DECISIONS.md) entry.
+
+### 2.1. Drop spent pool leftovers
+
+- **Goal:** remove a pooled transaction once `haveSpentKeyImages` says one of its key images is already spent on chain. The 12-hour lifetime is not the removal path for that case.
+- **Depends on:** none. It can run beside slice 2.
+- **Fork:** no. Pool contents only. A block that validates today still validates.
+- **Done so far:** `tx_memory_pool::removeChainSpentTransactions` drops every pooled transaction for which `haveSpentKeyImages` is true, including one stored with `keptByBlock`. `fill_block_template` runs that sweep before it builds the template. `on_blockchain_inc` runs it as well. `core::handle_incoming_block` and `core::addChain` call `on_blockchain_inc` after `addNewBlock` returns, and only when the block was added to the main chain. The call stays outside `addNewBlock` because `resetAndSetGenesisBlock` invokes it while the chain lock is already held. The sweep takes the pool lock, then the chain lock. `is_transaction_ready_to_go` stays const and still only returns false. `get_difference` stays const and still does not delete; the next main-chain block or the next template build does. `take_tx` still removes only the transaction id inside the new block. A key image shared only with another pooled transaction is not a chain spend, so both entries stay and the template still picks one by fee per byte. The removed id is not stored in `m_recentlyDeletedTransactions`, so a later reorg can admit that transaction again once the image is unspent. `CRYPTONOTE_MEMPOOL_TX_LIVETIME` and `CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME` stay `60 * 60 * 12`.
+- **Done when:** met.
+  - A pooled transaction whose key image is already spent on chain is removed when a main-chain block is added and when a block template is built, not left until the 12-hour age.
+  - A pooled transaction that only conflicts with another pooled transaction stays in the pool while the key image is absent from the chain.
   - A block that was valid before this slice still validates.
-  - If the cap is a new flag, default, or file limit, add a `DEC-XXXX` entry and link it here.
+  - `CRYPTONOTE_MEMPOOL_TX_LIVETIME` and `CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME` are unchanged.
+
+### 2.2. TTL cap is 12 hours
+
+- **Goal:** TTL admission accepts an expiry at most `max(mempoolTxLiveTime(), blockFutureTimeLimit())` ahead of now. With the current constants that is 12 hours (`CRYPTONOTE_MEMPOOL_TX_LIVETIME`, `60 * 60 * 12`). The old check added those two values, so an expiry up to 14 hours ahead was accepted.
+- **Depends on:** none. It can run beside slice 2 or slice 2.1.
+- **Fork:** no. Pool admission only. A block that validates today still validates.
+- **Done so far:** the comparison in `tx_memory_pool::add_tx` (`src/CryptoNoteCore/TransactionPool.cpp`) is now:
+
+```cpp
+else if (ttl.ttl - now > std::max(m_currency.mempoolTxLiveTime(), m_currency.blockFutureTimeLimit()))
+```
+
+  It still runs only when the transaction carries a TTL and `keptByBlock` is false. The earlier draft of this slice used `mempoolTxLiveTime()` alone. The shipped form is `std::max` of the lifetime and the future-time limit, so a later lifetime shorter than that limit still keeps the skew floor. With the current constants `max(12h, 2h)` is 12 hours. The test stays `>`, so an expiry exactly 12 hours ahead is still accepted. One second past 12 hours is rejected. The comparison is `ttl - now`, not the pool age. Eviction in `removeExpiredTransactions` is unchanged and already uses the 12-hour lifetime without the 2 hours. The desktop wallet message slider still allows a TTL up to 14 hours. A value in `(12h, 14h]` still builds in that wallet and is rejected by this node's pool admission. Aligning that slider is outside this repository.
+- **Leave these uses of the 2-hour limit in place:**
+  - `Blockchain::check_block_timestamp_main` rejects a main-chain block timestamp more than `get_adjusted_time() + blockFutureTimeLimit()` ahead (`src/CryptoNoteCore/Blockchain.cpp`).
+  - `Blockchain::getLowerBound` starts its search at `timestamp - blockFutureTimeLimit()`.
+  - `WalletGreen::getCurrentTimestampAdjusted`, `doCreateAddress`, and `doCreateAddressList` use the same 2 hours so a scan includes blocks that were legally stamped ahead of the local clock (`src/Wallet/WalletGreen.cpp`).
+- **Out of scope:** `Currency::blockFutureTimeLimit(uint8_t)` would return `CRYPTONOTE_BLOCK_FUTURE_TIME_LIMIT_V1` (360 seconds) for major version 4 and above. No caller passes the version, so that path is never met. This slice does not wire it in.
+- **Done when:**
+  - A TTL more than 12 hours ahead is rejected. A TTL exactly 12 hours ahead is accepted.
+  - The three call sites above still add or subtract `blockFutureTimeLimit()`.
+  - `CRYPTONOTE_MEMPOOL_TX_LIVETIME`, `CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME`, and `CRYPTONOTE_BLOCK_FUTURE_TIME_LIMIT` are unchanged.
+  - A block that was valid before this slice still validates.
+
+### 2.5. Hungry JSON-RPC methods
+
+- **Goal:** look at the three candidates below. Change a method only when the improvement is worth it. Slice 2.5 is done with no code change when the decision is that none of them is worth improving.
+- **Depends on:** slice 1.5. The three names below are the candidates from that catalog. `getrawtransactionspool` and `getrawtransactionsbyheights` also serve `POST /getrawtransactionspool` and `POST /get_raw_transactions_by_heights`.
+- **Fork:** no. Response fields that callers already read stay the same unless a method cannot be made safe without a field change. Any such change gets a `DEC-XXXX` entry.
+- **Candidates,** in order of extra RAM. No handler has changed.
+
+  1. `getrawtransactionspool`
+     - **Weakness:** `getMemoryPool()` copies every `TransactionDetails` (full transaction, including signatures) under the pool lock. The handler then copies each `TransactionPrefix` into the response. Both stay alive until the handler returns. Empty params copy the whole pool. The handler runs while the node is synchronizing. It has no count or byte cap.
+     - **Improvement:** fill each response prefix from the pool entry in one pass, and drop the full-body list before the response is built. Same response fields.
+  2. `f_on_transactions_pool_json`
+     - **Weakness:** `getPoolTransactions()` copies every transaction body into a vector. The response stores only hash, fee, amount out, and size. The by-value loop copies one body at a time, and the hash and the size each serialize that body. Fee and blob size are already on the pool entry. While the node is synchronizing, the method returns `-9` and does not copy the pool.
+     - **Improvement:** read the hash, fee, and size from the pool entry, and compute amount out without keeping a vector of bodies. Iterate by reference. Same response fields.
+  3. `getrawtransactionsbyheights`
+     - **Weakness:** for each block, the handler copies the full transactions and their output indexes, then copies each `TransactionPrefix` into a response that accumulates for the whole request (up to 1000 blocks). During a block both copies are alive. JSON serialization then copies the response again. The handler runs while the node is synchronizing.
+     - **Improvement:** write each prefix into the response without a side vector of full transactions. Same response fields.
+     - **Default:** keep today's behavior. A request still returns every transaction for the heights it asks for, up to 1000. Do not add a page or byte cap that changes that default.
+     - **Measured:** [progress.md](progress.md) 2026-12-02 height-call measurement. On a local mainnet daemon, 1000 blocks (2207351..2208350) returned 14.1 MiB and left RSS about 261 MiB higher. The following 801-block call inside that range added about 0.1 MiB. The two pool methods were not measured on a non-empty pool. No decision yet.
+- **Done when:**
+  - Each candidate has a recorded decision: changed, or left as it is, with the reason.
+  - If none is worth improving, slice 2.5 is marked done and no handler changes.
+  - If one changes, that method answers without a second full copy of the data it reads, and a pool at the slice 2 cap is not killed by that request. `getrawtransactionsbyheights` still returns the full result it returns today.
+
+### 2.6. Keep both getblockhash names
+
+- **Goal:** keep both JSON-RPC names for `RpcServer::on_getblockhash` and document that they differ only on busy-core admission. `getblockhash` and `on_getblockhash` both call the same handler.
+- **Depends on:** slice 1.5. It can run beside slice 2 or slice 2.5.
+- **Fork:** no.
+- **Difference:** `getblockhash` answers while the node is synchronizing (`allowBusyCore = true`). `on_getblockhash` returns `-9` (`Core is busy`) until `isCoreReady()` (`allowBusyCore = false`). No in-tree caller uses either name.
+- **Decision:** keep both names and both busy policies. Do not remove either map row. Recorded as [DEC-0007](DECISIONS.md). An earlier draft preferred dropping `on_getblockhash`; that preference is superseded.
+- **Done when:** met.
+  - Both JSON-RPC names remain in the map with today's busy flags.
+  - [DEC-0007](DECISIONS.md) records that both stay and why.
+  - OpenAPI and HTML docs state the busy-core difference.
+  - No handler code change.
+
+### 2.9. Full block to older peers only
+
+- **Goal:** the first announcement stays split. A peer below `P2P_LITE_BLOCKS_PROPOGATION_VERSION` (3) receives `NOTIFY_NEW_BLOCK`. A peer at version 3 or higher receives `NOTIFY_NEW_LITE_BLOCK`. If that peer cannot rebuild the block, it asks the sender once for the missing transactions. If the sender does not have them, that connection closes, and the receiver asks a different peer for the full block. The same other-peer request is used when the rebuilt block hash differs. No further round trip with the sender that could not supply the block.
+- **Depends on:** none. It can run beside the other 2.x slices. It lands before `P2P_CURRENT_VERSION` is raised to 3. Today that constant is 1, so every peer built from this tree stays on the full-block list and the double send stays latent.
+- **Fork:** no. Relay fan-out only. This slice does not change `P2P_CURRENT_VERSION` and does not change block validation.
+- **Where:** `CryptoNoteProtocolHandler::relay_block`, `doPushLiteBlock`, and `handle_notify_missing_txs` in `src/CryptoNoteProtocol/CryptoNoteProtocolHandler.cpp`. The lite-block list already uses `externalRelayNotifyToList`. The full-block branch encodes `arg` again and passes that buffer to `externalRelayNotifyToAll`, so one older peer makes every peer receive the full block. A receiver that lacks transactions sends one `NOTIFY_MISSING_TXS` to that sender. `handle_notify_missing_txs` looks the hashes up with `getTransactions`. Any hash it cannot find shuts that connection down. The receiver does not then request the block from anyone else. A rebuilt hash that differs has no full-block request either.
+- **Done when:**
+  - The first send gives `NOTIFY_NEW_BLOCK` only to peers below version 3, and `NOTIFY_NEW_LITE_BLOCK` only to peers at version 3 or higher.
+  - A lite-block peer that already has every transaction, and whose rebuilt block hash matches, does not also receive the full block.
+  - One missing-transaction request goes to the sender of the lite block.
+  - If that sender cannot return every requested transaction, that connection closes, and the receiver requests the full block from a different peer.
+  - If the rebuilt block hash differs, the receiver requests the full block from a different peer.
+  - `P2P_CURRENT_VERSION` stays 1.
+- **Look at before writing it:**
+  - While one lite block is pending, `handle_notify_new_transactions` treats every `NOTIFY_NEW_TRANSACTIONS` on that connection as the missing-transaction reply. A loose transaction relay in that window has to keep its own path.
+  - The other peer asked for the full block may itself be version 3 or higher. The first-announcement split must not be the only way a full block can be sent.
+  - A block already on the chain, or finished by another peer while a request is pending, clears the pending lite block and does not start another missing-transaction request.
+  - A block whose parent is not here yet stays the existing orphan path (`stateSynchronizing` and `NOTIFY_REQUEST_CHAIN`). It is not the full-block fallback, and it is not a failed proof of work.
+  - Proof of work failure stays a rejected block. It does not start another rebuild. A sender that cannot return the bodies closes that connection and does not mark the block invalid.
+  - A body whose hash is not one of `transactionHashes` does not fill the pending request.
 
 ### 3. One upgrade height
 
@@ -102,4 +211,4 @@ Last updated: 2026-11-30. Slice 0 is done. A wallet that had stopped on the empt
 ## Later
 
 - Split slice 3 if the pretty-amount scan shows a class that cannot share the same height. Keep interest v4 on that same height unless the comparison test shows it cannot ship with the other rules.
-- Change the 12-hour lifetime only if slice 1 shows eviction does not run or the pool still grows after the slice 2 cap.
+- Change the 12-hour lifetime only if slice 1 shows eviction does not run or the pool still grows after the slice 2 cap. Slice 2.1 is done: chain-spent leftovers are removed without changing those two constants. Slice 2.2 is done: TTL admission uses `max(mempoolTxLiveTime(), blockFutureTimeLimit())` and leaves that limit on block timestamps, block lookup, and the wallet scan. The desktop message slider still allows 14 hours.
