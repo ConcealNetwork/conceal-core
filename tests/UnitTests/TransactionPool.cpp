@@ -263,6 +263,96 @@ TEST_F(tx_pool, double_spend_tx)
   ASSERT_TRUE(tvc.m_verification_failed);
 }
 
+TEST_F(tx_pool, relayRejectedAtCountCap)
+{
+  cn::Currency limited = cn::CurrencyBuilder(logger).mempoolTxCountLimit(2).currency();
+  TestPool<TransactionValidator, RealTimeProvider> pool(limited, logger);
+
+  for (int i = 0; i < 2; ++i) {
+    Transaction tx;
+    GenerateTransaction(limited, tx, limited.minimumFee(), 1);
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    ASSERT_TRUE(pool.add_tx(tx, tvc, false, 0));
+    ASSERT_FALSE(tvc.m_verification_failed);
+    ASSERT_TRUE(tvc.m_added_to_pool);
+  }
+
+  Transaction extra;
+  GenerateTransaction(limited, extra, limited.minimumFee(), 1);
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_FALSE(pool.add_tx(extra, tvc, false, 0));
+  ASSERT_TRUE(tvc.m_verification_failed);
+  ASSERT_FALSE(tvc.m_added_to_pool);
+  ASSERT_FALSE(tvc.m_should_be_relayed);
+  ASSERT_EQ(2u, pool.get_transactions_count());
+}
+
+TEST_F(tx_pool, relayRejectedAtByteCap)
+{
+  Transaction first;
+  GenerateTransaction(currency, first, currency.minimumFee(), 1);
+  size_t firstBytes = getObjectBinarySize(first);
+
+  cn::Currency limited = cn::CurrencyBuilder(logger).mempoolTxBlobBytesLimit(firstBytes).currency();
+  TestPool<TransactionValidator, RealTimeProvider> pool(limited, logger);
+
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(first, tvc, false, 0));
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  Transaction second;
+  GenerateTransaction(currency, second, currency.minimumFee(), 1);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_FALSE(pool.add_tx(second, tvc, false, 0));
+  ASSERT_TRUE(tvc.m_verification_failed);
+  ASSERT_FALSE(tvc.m_added_to_pool);
+  ASSERT_EQ(1u, pool.get_transactions_count());
+}
+
+TEST_F(tx_pool, keptByBlockAdmittedAtCountCap)
+{
+  cn::Currency limited = cn::CurrencyBuilder(logger).mempoolTxCountLimit(1).currency();
+  TestPool<TransactionValidator, RealTimeProvider> pool(limited, logger);
+
+  Transaction relayed;
+  GenerateTransaction(limited, relayed, limited.minimumFee(), 1);
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(relayed, tvc, false, 0));
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  Transaction fromBlock;
+  GenerateTransaction(limited, fromBlock, limited.minimumFee(), 1);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(fromBlock, tvc, true, 0));
+  ASSERT_TRUE(tvc.m_added_to_pool);
+  ASSERT_EQ(2u, pool.get_transactions_count());
+}
+
+TEST_F(tx_pool, relayAdmittedAfterTakeTx)
+{
+  cn::Currency limited = cn::CurrencyBuilder(logger).mempoolTxCountLimit(1).currency();
+  TestPool<TransactionValidator, RealTimeProvider> pool(limited, logger);
+
+  Transaction first;
+  GenerateTransaction(limited, first, limited.minimumFee(), 1);
+  crypto::Hash firstHash = getObjectHash(first);
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(first, tvc, false, 0));
+
+  Transaction taken;
+  size_t blobSize = 0;
+  uint64_t fee = 0;
+  ASSERT_TRUE(pool.take_tx(firstHash, taken, blobSize, fee));
+  ASSERT_EQ(0u, pool.get_transactions_count());
+
+  Transaction second;
+  GenerateTransaction(limited, second, limited.minimumFee(), 1);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(second, tvc, false, 0));
+  ASSERT_TRUE(tvc.m_added_to_pool);
+  ASSERT_EQ(1u, pool.get_transactions_count());
+}
+
 
 TEST_F(tx_pool, fillblock_same_fee)
 {

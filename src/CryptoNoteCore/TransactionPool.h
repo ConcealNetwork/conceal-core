@@ -188,6 +188,7 @@ namespace cn {
     bool removeExpiredTransactions();
     bool is_transaction_ready_to_go(const Transaction& tx, TransactionCheckInfo& txd) const;
     void buildIndices();
+    void recountPoolBlobBytes();
 
     tools::ObserverManager<ITxPoolObserver> m_observerManager;
     const cn::Currency& m_currency;
@@ -209,5 +210,6 @@ namespace cn {
     PaymentIdIndex m_paymentIdIndex;
     TimestampTransactionsIndex m_timestampIndex;
     std::unordered_map<crypto::Hash, uint64_t> m_ttlIndex;
+    uint64_t m_poolBlobBytes;
   };
 }

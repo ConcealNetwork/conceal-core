@@ -129,6 +129,8 @@ namespace cn
     uint64_t mempoolTxLiveTime() const { return m_mempoolTxLiveTime; }
     uint64_t mempoolTxFromAltBlockLiveTime() const { return m_mempoolTxFromAltBlockLiveTime; }
     uint64_t numberOfPeriodsToForgetTxDeletedFromPool() const { return m_numberOfPeriodsToForgetTxDeletedFromPool; }
+    uint64_t mempoolTxCountLimit() const { return m_mempoolTxCountLimit; }
+    uint64_t mempoolTxBlobBytesLimit() const { return m_mempoolTxBlobBytesLimit; }
 
     uint64_t upgradeHeight(uint8_t majorVersion) const;
     unsigned int upgradeVotingThreshold() const { return m_upgradeVotingThreshold; }
@@ -269,6 +271,8 @@ namespace cn
     uint64_t m_mempoolTxLiveTime;
     uint64_t m_mempoolTxFromAltBlockLiveTime;
     uint64_t m_numberOfPeriodsToForgetTxDeletedFromPool;
+    uint64_t m_mempoolTxCountLimit;
+    uint64_t m_mempoolTxBlobBytesLimit;
 
     uint64_t m_upgradeHeightV2;
     uint64_t m_upgradeHeightV3;
@@ -551,6 +555,16 @@ namespace cn
     CurrencyBuilder &numberOfPeriodsToForgetTxDeletedFromPool(uint64_t val)
     {
       m_currency.m_numberOfPeriodsToForgetTxDeletedFromPool = val;
+      return *this;
+    }
+    CurrencyBuilder &mempoolTxCountLimit(uint64_t val)
+    {
+      m_currency.m_mempoolTxCountLimit = val;
+      return *this;
+    }
+    CurrencyBuilder &mempoolTxBlobBytesLimit(uint64_t val)
+    {
+      m_currency.m_mempoolTxBlobBytesLimit = val;
       return *this;
     }
 

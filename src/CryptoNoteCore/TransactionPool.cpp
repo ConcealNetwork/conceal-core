@@ -115,6 +115,7 @@ namespace cn
                                m_txCheckInterval(60, timeProvider),
                                m_validator(validator),
                                m_fee_index(boost::get<1>(m_transactions)),
+                               m_poolBlobBytes(0),
                                logger(log, "txpool")
   {
   }
@@ -237,6 +238,19 @@ namespace cn
       return true;
     }
 
+    if (!keptByBlock && m_transactions.find(id) == m_transactions.end())
+    {
+      uint64_t nextBytes = m_poolBlobBytes + static_cast<uint64_t>(blobSize);
+      if (m_transactions.size() >= m_currency.mempoolTxCountLimit() || nextBytes < m_poolBlobBytes || nextBytes > m_currency.mempoolTxBlobBytesLimit())
+      {
+        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id << " rejected: pool cap, count " << m_transactions.size() << ", bytes " << m_poolBlobBytes;
+        tvc.m_verification_failed = true;
+        tvc.m_should_be_relayed = false;
+        tvc.m_added_to_pool = false;
+        return false;
+      }
+    }
+
     // add to pool
     {
       TransactionDetails txd;
@@ -257,6 +271,7 @@ namespace cn
         logger(WARNING, BRIGHT_YELLOW) << " Transaction already exists at inserting in memory pool";
         return false;
       }
+      m_poolBlobBytes += static_cast<uint64_t>(blobSize);
       m_paymentIdIndex.add(txd.tx);
       m_timestampIndex.add(txd.receiveTime, txd.id);
 
@@ -545,10 +560,12 @@ namespace cn
       m_paymentIdIndex.clear();
       m_timestampIndex.clear();
       m_ttlIndex.clear();
+      m_poolBlobBytes = 0;
     }
     else
     {
       buildIndices();
+      recountPoolBlobBytes();
     }
 
     removeExpiredTransactions();
@@ -612,7 +629,9 @@ namespace cn
     if (s.type() == ISerializer::INPUT)
     {
       m_transactions.clear();
+      m_poolBlobBytes = 0;
       readSequence<TransactionDetails>(std::inserter(m_transactions, m_transactions.end()), "transactions", s);
+      recountPoolBlobBytes();
     }
     else
     {
@@ -692,6 +711,16 @@ namespace cn
 
   tx_memory_pool::tx_container_t::iterator tx_memory_pool::removeTransaction(tx_memory_pool::tx_container_t::iterator i)
   {
+    uint64_t bytes = static_cast<uint64_t>(i->blobSize);
+    if (m_poolBlobBytes >= bytes)
+    {
+      m_poolBlobBytes -= bytes;
+    }
+    else
+    {
+      m_poolBlobBytes = 0;
+    }
+
     removeTransactionInputs(i->id, i->tx, i->keptByBlock);
     m_paymentIdIndex.remove(i->tx);
     m_timestampIndex.remove(i->receiveTime, i->id);
@@ -823,6 +852,15 @@ namespace cn
   bool tx_memory_pool::removeObserver(ITxPoolObserver *observer)
   {
     return m_observerManager.remove(observer);
+  }
+
+  void tx_memory_pool::recountPoolBlobBytes()
+  {
+    m_poolBlobBytes = 0;
+    for (const auto &tx : m_transactions)
+    {
+      m_poolBlobBytes += static_cast<uint64_t>(tx.blobSize);
+    }
   }
 
   void tx_memory_pool::buildIndices()
