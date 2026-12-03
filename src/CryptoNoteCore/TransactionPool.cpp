@@ -170,7 +170,7 @@ namespace cn
         tvc.m_verification_failed = true;
         return false;
       }
-      else if (ttl.ttl - now > m_currency.mempoolTxLiveTime() + m_currency.blockFutureTimeLimit())
+      else if (ttl.ttl - now > std::max(m_currency.mempoolTxLiveTime(), m_currency.blockFutureTimeLimit()))
       {
         logger(WARNING, BRIGHT_YELLOW) << "Transaction TTL is out of range: tx = " << id << ", ttl = " << ttl.ttl;
         tvc.m_verification_failed = true;
