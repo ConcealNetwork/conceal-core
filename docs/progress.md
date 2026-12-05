@@ -365,3 +365,23 @@ Code read of the JSON-RPC map and `RpcServer::on_getblockhash`. Both names remai
 ### Next
 
 Slice 2.5 decides the three JSON-RPC candidates. Slice 2.9 sends a full block to older peers.
+
+## 2026-12-05 — Slice 2.5 (hungry JSON-RPC methods left as they are)
+
+The three JSON-RPC candidates stay as they are. No handler changed. At the relay cap the extra copies are about 45 MiB of blobs, a few times that on the heap. That is not a reason to change a method.
+
+### What changed
+
+- [roadmap.md](roadmap.md) slice 2.5 is marked done. No `src/` change. No [DECISIONS.md](DECISIONS.md) entry: no CLI option, default, path, or output format changes.
+- `getrawtransactionspool` stays. `RpcServer::on_get_transactions_pool_raw` copies every `TransactionDetails` through `getMemoryPool`, then copies each `TransactionPrefix` into the response. Both lists live until the handler returns. The response must still hold every prefix. Dropping the details list removes the signature payload beside that prefix list. At the relay cap that extra payload is about 45 MiB of blobs, a few times that on the heap. `keptByBlock` inserts skip the count and byte checks in `tx_memory_pool::add_tx`, so a reorg can push the pool past 44,784,000 bytes. The fee in this response is the stored `txd.fee`.
+- `f_on_transactions_pool_json` stays. It copies every body through `getPoolTransactions`, then copies one body per loop, then serializes that body again for the hash and the size. The JSON record is only hash, fee, amount out, and size. While the node is synchronizing it returns `-9` and does not copy the pool. Hash and size could come from `txd.id` and `txd.blobSize`. Fee cannot. `Currency::getTransactionFee` sums input amounts at the height it is given. A `MultisignatureInput` with `term != 0` adds `getInterestForInput`, which uses `lockHeight = height - input.term` (or `height` on the missing-interest block) before `calculateInterest`. When outputs do not exceed inputs, fee is `amount_in - amount_out` and moves with that height. When outputs exceed inputs and a `term != 0` input is present, fee is `MINIMUM_FEE` at both heights. The handler passes `get_current_blockchain_height()`. `add_tx` stores `txd.fee` from `getTransactionFee` at the admission height. Substituting `txd.fee` would change the JSON fee for a pooled deposit withdrawal whose interest at the current height is not the admission interest. Amount out still has to read `outputs`. A one-pass fill would avoid the body vector. At the relay cap that vector is about 45 MiB of blobs, a few times that on the heap, and `keptByBlock` entries can make it larger. The method already refuses the call while the core is busy.
+- `getrawtransactionsbyheights` stays. The side vector in `getTransactionsWithOutputGlobalIndexes` is one block. The handler copies each prefix into the response, and that vector is destroyed before the next height. The 2026-12-02 measurement stands: 1000 blocks, 1734 transactions, 14.1 MiB body, RSS +260.8 MiB, and the following 801-block call inside that range added about 0.1 MiB. No profile separates causes. Allocator retention and the 1024-entry block cache are likely. The second call supports retention over a per-call leak. Today's default stays: every transaction for the requested heights, up to 1000. No page or byte cap.
+- Two notes that do not change the decision: the heights handler does not `reserve` `rsp.transactions`, and `e.output_indexes = txi.second` copies the index vector. A move would need a non-const loop variable.
+
+### Checks
+
+Code read of `RpcServer::on_get_transactions_pool_raw`, `RpcServer::f_on_transactions_pool_json`, `RpcServer::on_get_txs_with_output_global_indexes`, `tx_memory_pool::getMemoryPool`, `tx_memory_pool::add_tx`, `core::getPoolTransactions`, `Blockchain::getTransactionsWithOutputGlobalIndexes`, and `Currency::getTransactionFee` with `input_amount_visitor` and `getInterestForInput`. No daemon run. No handler diff.
+
+### Next
+
+Slice 2.9 sends a full block to older peers. Slice 2.95 is the read-only multisig output scan.
