@@ -388,6 +388,8 @@ Slice 2.9 sends a full block to older peers. Slice 2.95 is the read-only multisi
 
 ## 2026-12-05 — Slice 2.9 (full block to older peers only)
 
+Status: not done. Unit tests passed. The private-chain run below is still open, so the roadmap slice stays open.
+
 The first announcement is split by the peer's handshake version. Peers below version 3 get `NOTIFY_NEW_BLOCK`. Peers at version 3 or higher get `NOTIFY_NEW_LITE_BLOCK`. One older peer no longer makes every peer receive the full block. `P2P_CURRENT_VERSION` stays 1. The version bump is a later slice ([DEC-0008](DECISIONS.md)).
 
 ### What changed
@@ -429,4 +431,4 @@ Paste the log under this heading when that run is done.
 
 ### Next
 
-Slice 2.95 is the read-only multisig output scan. The P2P version bump waits until slice 2.9 is released and adopted.
+Slice 2.9 stays open until the private-chain run above is done. Slice 2.95 is the read-only multisig output scan. The P2P version bump waits until slice 2.9 is released and adopted.

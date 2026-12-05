@@ -682,7 +682,7 @@ None for this decision. The private-chain three-daemon run is recorded in progre
 
 #### Documentation impact
 
-- [roadmap.md](roadmap.md) — slice 2.9 done. Fork note says the version bump is a later slice.
+- [roadmap.md](roadmap.md) — slice 2.9 is not done. Code and unit tests are in. The private-chain run is still open. Fork note says the version bump is a later slice.
 - [progress.md](progress.md) — 2026-12-05 slice 2.9 entry.
 - This entry.
 
