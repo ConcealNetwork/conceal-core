@@ -106,6 +106,7 @@ int main(int argc, char* argv[])
 
     desc_cmd_sett.add_options()("enable-blockchain-indexes,i", po::bool_switch()->default_value(false), "Enable blockchain indexes");
     desc_cmd_sett.add_options()("enable-autosave,a", po::bool_switch()->default_value(false), "Enable blockchain autosave every 720 blocks");
+    desc_cmd_sett.add_options()("disable-lite-block-fallback", po::bool_switch()->default_value(false), "Disable asking another peer for a full block when a lite block cannot be rebuilt");
 
     command_line::add_arg(desc_cmd_only, command_line::arg_help);
     command_line::add_arg(desc_cmd_only, command_line::arg_version);
@@ -245,6 +246,10 @@ int main(int argc, char* argv[])
     platform_system::Dispatcher dispatcher;
 
     cn::CryptoNoteProtocolHandler cprotocol(currency, dispatcher, ccore, nullptr, logManager);
+    if (vm["disable-lite-block-fallback"].as<bool>())
+    {
+      cprotocol.setLiteBlockFallbackEnabled(false);
+    }
     cn::NodeServer p2psrv(dispatcher, cprotocol, logManager);
     cn::RpcServer rpcServer(dispatcher, logManager, ccore, p2psrv, cprotocol);
 

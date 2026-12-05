@@ -9,6 +9,8 @@
 
 #include "CryptoNoteProtocolHandler.h"
 
+#include <algorithm>
+#include <chrono>
 #include <future>
 #include <boost/scope_exit.hpp>
 #include <boost/uuid/uuid_io.hpp>
@@ -28,8 +30,21 @@ using namespace common;
 namespace cn
 {
 
+static_assert(P2P_CURRENT_VERSION == 1, "Slice 2.9 keeps the advertised P2P version at 1");
+
 namespace
 {
+
+const size_t kMaxAnnouncedHashes = 64;
+const size_t kMaxAnnouncersPerHash = 8;
+const int kAnnouncerTtlSeconds = 180;
+const int kFallbackTimeoutSeconds = 20;
+const uint8_t kMaxFullBlockAttempts = 2;
+const size_t kMaxConcurrentFallbacks = 8;
+const size_t kMaxMissingTxsPerRequest = 256;
+const size_t kMaxMissingTxNotifiesPerWindow = 3;
+const size_t kMaxLiteBlocksPerWindow = 6;
+const int kRateWindowSeconds = 60;
 
 template <class t_parametr>
 bool post_notify(IP2pEndpoint &p2p, typename t_parametr::request &arg, const CryptoNoteConnectionContext &context)
@@ -55,7 +70,10 @@ CryptoNoteProtocolHandler::CryptoNoteProtocolHandler(const Currency &currency, p
   m_peersCount(0),
   logger(log, "protocol"),
   m_dispatcher(dispatcher),
-  m_maxObjectCount(cn::COMMAND_RPC_GET_OBJECTS_MAX_COUNT)
+  m_maxObjectCount(cn::COMMAND_RPC_GET_OBJECTS_MAX_COUNT),
+  m_liteBlockFallbackEnabled(true),
+  m_liteBlockRelayStats(),
+  m_nextFallbackGeneration(1)
   {
     if (!m_p2p)
       m_p2p = &m_p2p_stub;
@@ -101,6 +119,53 @@ void CryptoNoteProtocolHandler::onConnectionClosed(CryptoNoteConnectionContext &
   {
     m_peersCount--;
     m_observerManager.notify(&ICryptoNoteProtocolObserver::peerCountUpdated, m_peersCount.load());
+  }
+
+  crypto::Hash pendingHash = NULL_HASH;
+  bool scheduleFallback = false;
+  const boost::uuids::uuid closedId = context.m_connectionId;
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    for (auto it = m_blockAnnouncers.begin(); it != m_blockAnnouncers.end();)
+    {
+      std::vector<boost::uuids::uuid> &peers = it->second.peers;
+      peers.erase(std::remove(peers.begin(), peers.end(), closedId), peers.end());
+      if (peers.empty())
+      {
+        it = m_blockAnnouncers.erase(it);
+      }
+      else
+      {
+        ++it;
+      }
+    }
+    m_peerRates.erase(closedId);
+    if (context.m_pendingLiteBlock)
+    {
+      scheduleFallback = true;
+      pendingHash = context.m_pendingLiteBlock->expectedBlockHash;
+      context.m_pendingLiteBlock = boost::none;
+    }
+    for (auto it = m_inflightBlockRequests.begin(); it != m_inflightBlockRequests.end();)
+    {
+      if (it->second.peerId == closedId)
+      {
+        if (!scheduleFallback)
+        {
+          scheduleFallback = true;
+          pendingHash = it->first;
+        }
+        it = m_inflightBlockRequests.erase(it);
+      }
+      else
+      {
+        ++it;
+      }
+    }
+  }
+  if (scheduleFallback && !m_stop)
+  {
+    startFullBlockFallback(pendingHash, closedId);
   }
 }
 
@@ -290,6 +355,19 @@ int CryptoNoteProtocolHandler::handle_notify_new_block(int command, NOTIFY_NEW_B
     return 1;
   }
 
+  Block announcedBlock;
+  crypto::Hash announcedHash = NULL_HASH;
+  if (fromBinaryArray(announcedBlock, asBinaryArray(arg.b.block)))
+  {
+    announcedHash = get_block_hash(announcedBlock);
+    recordBlockAnnouncer(announcedHash, context.m_connectionId);
+    if (m_core.have_block(announcedHash))
+    {
+      noteBlockAccepted(announcedHash);
+      return 1;
+    }
+  }
+
   for (auto tx_blob_it = arg.b.txs.begin(); tx_blob_it != arg.b.txs.end(); tx_blob_it++)
   {
     cn::tx_verification_context tvc = boost::value_initialized<decltype(tvc)>();
@@ -318,10 +396,8 @@ int CryptoNoteProtocolHandler::handle_notify_new_block(int command, NOTIFY_NEW_B
   if (bvc.m_added_to_main_chain)
   {
     ++arg.hop;
-    //TODO: Add here announce protocol usage
-    //relay_post_notify<NOTIFY_NEW_BLOCK>(*m_p2p, arg, &context.m_connectionId);
-    relay_block(arg);
-    // relay_block(arg, context);
+    noteBlockAccepted(announcedHash);
+    relayBlockSplit(arg, &context.m_connectionId);
 
     if (bvc.m_switched_to_alt_chain)
     {
@@ -335,6 +411,10 @@ int CryptoNoteProtocolHandler::handle_notify_new_block(int command, NOTIFY_NEW_B
     r.block_ids = m_core.buildSparseChain();
     logger(logging::TRACE) << context << "-->>NOTIFY_REQUEST_CHAIN: m_block_ids.size()=" << r.block_ids.size();
     post_notify<NOTIFY_REQUEST_CHAIN>(*m_p2p, r, context);
+  }
+  else if (bvc.m_already_exists)
+  {
+    noteBlockAccepted(announcedHash);
   }
 
   return 1;
@@ -350,15 +430,33 @@ int CryptoNoteProtocolHandler::handle_notify_new_transactions(int command, NOTIF
   if (context.m_pendingLiteBlock)
   {
     logger(logging::TRACE) << context
-                           << " Pending lite block detected, handling request as missing lite block transactions response";
-    std::vector<BinaryArray> _txs;
-    for (const auto& tx : arg.txs)
+                           << " Pending lite block detected, matching missing transaction hashes";
+    std::vector<BinaryArray> matchedTxs;
+    NOTIFY_NEW_TRANSACTIONS::request loose;
+    for (const auto &tx : arg.txs)
     {
-      _txs.push_back(asBinaryArray(tx));
+      BinaryArray txBinary = asBinaryArray(tx);
+      crypto::Hash txHash = getBinaryArrayHash(txBinary);
+      if (context.m_pendingLiteBlock->missed_transactions.count(txHash) != 0)
+      {
+        matchedTxs.push_back(std::move(txBinary));
+      }
+      else
+      {
+        loose.txs.push_back(tx);
+      }
     }
-    return doPushLiteBlock(context.m_pendingLiteBlock->request, context, std::move(_txs));
+    if (!matchedTxs.empty())
+    {
+      doPushLiteBlock(context.m_pendingLiteBlock->request, context, std::move(matchedTxs));
+    }
+    if (loose.txs.empty())
+    {
+      return 1;
+    }
+    arg.txs.swap(loose.txs);
   }
-  else
+
   {
     for (auto tx_blob_it = arg.txs.begin(); tx_blob_it != arg.txs.end();)
     {
@@ -425,6 +523,18 @@ int CryptoNoteProtocolHandler::handle_request_get_objects(int command, NOTIFY_RE
 
 int CryptoNoteProtocolHandler::handle_response_get_objects(int command, NOTIFY_RESPONSE_GET_OBJECTS::request& arg, CryptoNoteConnectionContext& context) {
   logger(logging::TRACE) << context << "NOTIFY_RESPONSE_GET_OBJECTS";
+
+  if (tryHandleFallbackGetObjects(arg, context))
+  {
+    return 1;
+  }
+  if (context.m_state != CryptoNoteConnectionContext::stateSynchronizing && context.m_requestedObjects.empty())
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    ++m_liteBlockRelayStats.staleResponseIgnored;
+    logger(logging::DEBUGGING) << context << "Ignoring GET_OBJECTS response outside sync and an active fallback";
+    return 1;
+  }
 
   if (context.m_lastResponseHeight > arg.current_blockchain_height) {
     logger(logging::ERROR) << context << "sent wrong NOTIFY_HAVE_OBJECTS: arg.m_current_blockchain_height=" << arg.current_blockchain_height
@@ -610,6 +720,7 @@ int CryptoNoteProtocolHandler::processObjects(CryptoNoteConnectionContext& conte
 
 bool CryptoNoteProtocolHandler::on_idle()
 {
+  expireFallbackAttempts();
   return m_core.on_idle();
 }
 
@@ -773,6 +884,11 @@ int CryptoNoteProtocolHandler::handle_notify_new_lite_block(int command, NOTIFY_
     return 1;
   }
 
+  if (!allowNotifyRate(context.m_connectionId, true))
+  {
+    return 1;
+  }
+
   return doPushLiteBlock(std::move(arg), context, {});
 }
 
@@ -780,6 +896,26 @@ int CryptoNoteProtocolHandler::handle_notify_missing_txs(int command, NOTIFY_MIS
                                                          CryptoNoteConnectionContext &context)
 {
   logger(logging::TRACE) << context << "NOTIFY_MISSING_TXS";
+
+  if (!allowNotifyRate(context.m_connectionId, false))
+  {
+    return 1;
+  }
+
+  static const size_t kMaxMissingTxs = 256;
+  if (arg.missing_txs.empty() || arg.missing_txs.size() > kMaxMissingTxs)
+  {
+    logger(logging::DEBUGGING) << context << "NOTIFY_MISSING_TXS rejected: bad missing_txs size";
+    context.m_state = CryptoNoteConnectionContext::stateShutdown;
+    return 1;
+  }
+  std::unordered_set<crypto::Hash> uniqueHashes(arg.missing_txs.begin(), arg.missing_txs.end());
+  if (uniqueHashes.size() != arg.missing_txs.size())
+  {
+    logger(logging::DEBUGGING) << context << "NOTIFY_MISSING_TXS rejected: duplicate hashes";
+    context.m_state = CryptoNoteConnectionContext::stateShutdown;
+    return 1;
+  }
 
   NOTIFY_NEW_TRANSACTIONS::request req;
 
@@ -790,6 +926,10 @@ int CryptoNoteProtocolHandler::handle_notify_missing_txs(int command, NOTIFY_MIS
   {
     logger(logging::DEBUGGING) << "Failed to Handle NOTIFY_MISSING_TXS, Unable to retrieve requested "
                                   "transactions, Dropping Connection";
+    {
+      std::lock_guard<std::mutex> lock(m_fallbackMutex);
+      ++m_liteBlockRelayStats.liteMissingTxClose;
+    }
     context.m_state = CryptoNoteConnectionContext::stateShutdown;
     return 1;
   }
@@ -845,38 +985,42 @@ int CryptoNoteProtocolHandler::handle_request_tx_pool(int command, NOTIFY_REQUES
 
 void CryptoNoteProtocolHandler::relay_block(NOTIFY_NEW_BLOCK::request &arg)
 {
-  // generate a lite block request from the received normal block
+  relayBlockSplit(arg, nullptr);
+}
+
+void CryptoNoteProtocolHandler::relayBlockSplit(NOTIFY_NEW_BLOCK::request &arg, const boost::uuids::uuid *excludeId)
+{
   NOTIFY_NEW_LITE_BLOCK::request lite_arg;
   lite_arg.current_blockchain_height = arg.current_blockchain_height;
   lite_arg.block = arg.b.block;
   lite_arg.hop = arg.hop;
 
-  // encoding the request for sending the blocks to peers
   auto buf = LevinProtocol::encode(arg);
   auto lite_buf = LevinProtocol::encode(lite_arg);
 
-  // logging the msg size to see the difference in payload size
   logger(logging::DEBUGGING) << "NOTIFY_NEW_BLOCK - MSG_SIZE = " << buf.size();
   logger(logging::DEBUGGING) << "NOTIFY_NEW_LITE_BLOCK - MSG_SIZE = " << lite_buf.size();
 
-  std::list<boost::uuids::uuid> liteBlockConnections, normalBlockConnections;
+  std::list<boost::uuids::uuid> liteBlockConnections;
+  std::list<boost::uuids::uuid> normalBlockConnections;
 
-  // sort the peers into their support categories
-  m_p2p->forEachConnection([this, &liteBlockConnections, &normalBlockConnections](
-                                 const CryptoNoteConnectionContext &ctx, uint64_t peerId) {
+  m_p2p->forEachConnection([&liteBlockConnections, &normalBlockConnections, excludeId](
+                               const CryptoNoteConnectionContext &ctx, uint64_t peerId) {
+    (void)peerId;
+    if (excludeId != nullptr && ctx.m_connectionId == *excludeId)
+    {
+      return;
+    }
     if (ctx.version >= P2P_LITE_BLOCKS_PROPOGATION_VERSION)
     {
-      logger(logging::DEBUGGING) << ctx << "Peer supports lite-blocks... adding peer to lite block list";
       liteBlockConnections.push_back(ctx.m_connectionId);
     }
     else
     {
-      logger(logging::DEBUGGING) << ctx << "Peer doesn't support lite-blocks... adding peer to normal block list";
       normalBlockConnections.push_back(ctx.m_connectionId);
     }
   });
 
-  // first send lite blocks as it's faster
   if (!liteBlockConnections.empty())
   {
     m_p2p->externalRelayNotifyToList(NOTIFY_NEW_LITE_BLOCK::ID, lite_buf, liteBlockConnections);
@@ -884,8 +1028,7 @@ void CryptoNoteProtocolHandler::relay_block(NOTIFY_NEW_BLOCK::request &arg)
 
   if (!normalBlockConnections.empty())
   {
-    auto buf = LevinProtocol::encode(arg);
-    m_p2p->externalRelayNotifyToAll(NOTIFY_NEW_BLOCK::ID, buf, nullptr);
+    m_p2p->externalRelayNotifyToList(NOTIFY_NEW_BLOCK::ID, buf, normalBlockConnections);
   }
 }
 
@@ -998,138 +1141,657 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
     return 1;
   }
 
-  std::unordered_map<crypto::Hash, BinaryArray> provided_txs;
-  provided_txs.reserve(missingTxs.size());
-  for (const auto &missingTx : missingTxs)
+  const crypto::Hash blockHash = get_block_hash(b);
+  recordBlockAnnouncer(blockHash, context.m_connectionId);
+
+  if (m_core.have_block(blockHash))
   {
-    provided_txs[getBinaryArrayHash(missingTx)] = missingTx;
+    context.m_pendingLiteBlock = boost::none;
+    noteBlockAccepted(blockHash);
+    return 1;
   }
 
-  std::vector<BinaryArray> have_txs;
-  std::vector<crypto::Hash> need_txs;
+  if (context.m_pendingLiteBlock && context.m_pendingLiteBlock->expectedBlockHash != blockHash)
+  {
+    if (!missingTxs.empty())
+    {
+      const boost::uuids::uuid sender = context.m_pendingLiteBlock->liteSenderId;
+      context.m_pendingLiteBlock = boost::none;
+      {
+        std::lock_guard<std::mutex> lock(m_fallbackMutex);
+        m_inflightBlockRequests.erase(blockHash);
+      }
+      logger(logging::DEBUGGING) << context << "Rebuilt lite block hash differs, requesting the full block elsewhere";
+      startFullBlockFallback(blockHash, sender);
+      return 1;
+    }
+    context.m_pendingLiteBlock = boost::none;
+  }
 
-  if (context.m_pendingLiteBlock)
+  std::unordered_map<crypto::Hash, BinaryArray> providedTxs;
+  providedTxs.reserve(missingTxs.size());
+  for (const auto &missingTx : missingTxs)
+  {
+    providedTxs[getBinaryArrayHash(missingTx)] = missingTx;
+  }
+
+  if (context.m_pendingLiteBlock && missingTxs.empty() && context.m_pendingLiteBlock->expectedBlockHash == blockHash)
+  {
+    return 1;
+  }
+
+  if (context.m_pendingLiteBlock && !missingTxs.empty())
   {
     for (const auto &requestedTxHash : context.m_pendingLiteBlock->missed_transactions)
     {
-      if (provided_txs.find(requestedTxHash) == provided_txs.end())
+      if (providedTxs.find(requestedTxHash) == providedTxs.end())
       {
-        logger(logging::DEBUGGING) << context
-                                   << "Peer didn't provide a missing transaction, previously "
-                                      "acquired for a lite block, dropping connection.";
-        context.m_pendingLiteBlock.reset();
+        const crypto::Hash expected = context.m_pendingLiteBlock->expectedBlockHash;
+        const boost::uuids::uuid sender = context.m_connectionId;
+        context.m_pendingLiteBlock = boost::none;
+        {
+          std::lock_guard<std::mutex> lock(m_fallbackMutex);
+          m_inflightBlockRequests.erase(expected);
+        }
+        logger(logging::DEBUGGING) << context << "Peer didn't provide every missing transaction, dropping connection";
         context.m_state = CryptoNoteConnectionContext::stateShutdown;
+        startFullBlockFallback(expected, sender);
         return 1;
       }
     }
   }
 
-  /*
-   * here we are finding out which txs are present in the pool and which are not
-   * further we check for transactions in the blockchain to accept alternative blocks
-   */
+  std::vector<BinaryArray> haveTxs;
+  std::vector<crypto::Hash> needTxs;
   for (const auto &transactionHash : b.transactionHashes)
   {
-    auto providedSearch = provided_txs.find(transactionHash);
-    if (providedSearch != provided_txs.end())
+    std::unordered_map<crypto::Hash, BinaryArray>::iterator provided = providedTxs.find(transactionHash);
+    if (provided != providedTxs.end())
     {
-      have_txs.push_back(providedSearch->second);
+      haveTxs.push_back(provided->second);
     }
     else
     {
       Transaction tx;
       if (m_core.getTransaction(transactionHash, tx, true))
       {
-        have_txs.push_back(toBinaryArray(tx));
+        haveTxs.push_back(toBinaryArray(tx));
       }
       else
       {
-        need_txs.push_back(transactionHash);
+        needTxs.push_back(transactionHash);
       }
     }
   }
 
-  /*
-   * if all txs are present then continue adding the block to
-   * blockchain storage and relaying the lite-block to other peers
-   *
-   * if not request the missing txs from the sender
-   * of the lite-block request
-   */
-  if (need_txs.empty())
-  {
-    context.m_pendingLiteBlock = boost::none;
-
-    for (auto transactionBinary : have_txs)
-    {
-      cn::tx_verification_context tvc = boost::value_initialized<decltype(tvc)>();
-
-      m_core.handle_incoming_tx(transactionBinary, tvc, true);
-      if (tvc.m_verification_failed)
-      {
-        logger(logging::INFO) << context << "Lite block verification failed: transaction verification failed, dropping connection";
-        m_p2p->dropConnection(context, true);
-        return 1;
-      }
-    }
-
-    block_verification_context bvc = boost::value_initialized<block_verification_context>();
-    m_core.handle_incoming_block_blob(asBinaryArray(arg.block), bvc, true, false);
-    if (bvc.m_verification_failed)
-    {
-      logger(logging::DEBUGGING) << context << "Lite block verification failed, dropping connection";
-      m_p2p->dropConnection(context, true);
-      return 1;
-    }
-    if (bvc.m_added_to_main_chain)
-    {
-      ++arg.hop;
-      //TODO: Add here announce protocol usage
-      relay_post_notify<NOTIFY_NEW_LITE_BLOCK>(*m_p2p, arg, &context.m_connectionId);
-
-      if (bvc.m_switched_to_alt_chain)
-      {
-        requestMissingPoolTransactions(context);
-      }
-    }
-    else if (bvc.m_marked_as_orphaned)
-    {
-      context.m_state = CryptoNoteConnectionContext::stateSynchronizing;
-      NOTIFY_REQUEST_CHAIN::request r = boost::value_initialized<NOTIFY_REQUEST_CHAIN::request>();
-      r.block_ids = m_core.buildSparseChain();
-      logger(logging::TRACE) << context << "-->>NOTIFY_REQUEST_CHAIN: m_block_ids.size()=" << r.block_ids.size();
-      post_notify<NOTIFY_REQUEST_CHAIN>(*m_p2p, r, context);
-    }
-  }
-  else
+  if (!needTxs.empty())
   {
     if (context.m_pendingLiteBlock)
     {
+      const crypto::Hash expected = context.m_pendingLiteBlock->expectedBlockHash;
+      const boost::uuids::uuid sender = context.m_connectionId;
       context.m_pendingLiteBlock = boost::none;
-      logger(logging::DEBUGGING) << context
-                                 << " Peer has a pending lite block but didn't provide all necessary "
-                                    "transactions, dropping the connection.";
       context.m_state = CryptoNoteConnectionContext::stateShutdown;
+      startFullBlockFallback(expected, sender);
+      return 1;
     }
-    else
-    {
-      NOTIFY_MISSING_TXS::request req;
-      req.current_blockchain_height = arg.current_blockchain_height;
-      req.blockHash = get_block_hash(b);
-      req.missing_txs = std::move(need_txs);
-      context.m_pendingLiteBlock = PendingLiteBlock{arg, {req.missing_txs.begin(), req.missing_txs.end()}};
 
-      if (!post_notify<NOTIFY_MISSING_TXS>(*m_p2p, req, context))
+    if (!m_liteBlockFallbackEnabled)
+    {
+      std::lock_guard<std::mutex> lock(m_fallbackMutex);
+      ++m_liteBlockRelayStats.fallbackDisabledByFlag;
+      return 1;
+    }
+    if (needTxs.size() > kMaxMissingTxsPerRequest)
+    {
+      logger(logging::DEBUGGING) << context << "Lite block asks for too many transactions";
+      return 1;
+    }
+
+    NOTIFY_MISSING_TXS::request req;
+    req.current_blockchain_height = arg.current_blockchain_height;
+    req.blockHash = blockHash;
+    req.missing_txs = needTxs;
+
+    bool alreadyWaiting = false;
+    {
+      std::lock_guard<std::mutex> lock(m_fallbackMutex);
+      if (m_inflightBlockRequests.find(blockHash) != m_inflightBlockRequests.end() || m_inflightBlockRequests.size() >= kMaxConcurrentFallbacks)
       {
-        logger(logging::DEBUGGING) << context
-                                   << "Lite block is missing transactions but the publisher is not "
-                                      "reachable, dropping connection.";
-        context.m_state = CryptoNoteConnectionContext::stateShutdown;
+        alreadyWaiting = true;
       }
+      else
+      {
+        InflightBlockRequest inflight;
+        inflight.kind = fallbackMissingTx;
+        inflight.peerId = context.m_connectionId;
+        inflight.generation = ++m_nextFallbackGeneration;
+        inflight.sentAt = fallbackNow();
+        inflight.missingTxAttempts = 1;
+        inflight.fullBlockAttempts = 0;
+        inflight.triedPeers.push_back(context.m_connectionId);
+        m_inflightBlockRequests[blockHash] = inflight;
+        AttemptMemory &memory = m_attemptMemory[blockHash];
+        memory.missingTxAttempts = 1;
+        memory.fullBlockAttempts = 0;
+        memory.triedPeers.push_back(context.m_connectionId);
+      }
+    }
+    if (alreadyWaiting)
+    {
+      return 1;
+    }
+
+    PendingLiteBlock pending;
+    pending.request = arg;
+    pending.missed_transactions.insert(req.missing_txs.begin(), req.missing_txs.end());
+    pending.expectedBlockHash = blockHash;
+    pending.startedAt = fallbackNow();
+    pending.liteSenderId = context.m_connectionId;
+    context.m_pendingLiteBlock = pending;
+
+    if (!post_notify<NOTIFY_MISSING_TXS>(*m_p2p, req, context))
+    {
+      context.m_pendingLiteBlock = boost::none;
+      {
+        std::lock_guard<std::mutex> lock(m_fallbackMutex);
+        m_inflightBlockRequests.erase(blockHash);
+      }
+      context.m_state = CryptoNoteConnectionContext::stateShutdown;
+      startFullBlockFallback(blockHash, context.m_connectionId);
+    }
+    return 1;
+  }
+
+  for (size_t i = 0; i < haveTxs.size(); ++i)
+  {
+    if (getBinaryArrayHash(haveTxs[i]) != b.transactionHashes[i])
+    {
+      const boost::uuids::uuid sender = context.m_connectionId;
+      context.m_pendingLiteBlock = boost::none;
+      {
+        std::lock_guard<std::mutex> lock(m_fallbackMutex);
+        m_inflightBlockRequests.erase(blockHash);
+      }
+      startFullBlockFallback(blockHash, sender);
+      return 1;
     }
   }
 
+  context.m_pendingLiteBlock = boost::none;
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    m_inflightBlockRequests.erase(blockHash);
+  }
+
+  for (const auto &transactionBinary : haveTxs)
+  {
+    cn::tx_verification_context tvc = boost::value_initialized<decltype(tvc)>();
+    m_core.handle_incoming_tx(transactionBinary, tvc, true);
+    if (tvc.m_verification_failed)
+    {
+      logger(logging::INFO) << context << "Lite block verification failed: transaction verification failed, dropping connection";
+      m_p2p->dropConnection(context, true);
+      return 1;
+    }
+  }
+
+  block_verification_context bvc = boost::value_initialized<block_verification_context>();
+  m_core.handle_incoming_block_blob(asBinaryArray(arg.block), bvc, true, false);
+  if (bvc.m_verification_failed)
+  {
+    logger(logging::DEBUGGING) << context << "Lite block verification failed, dropping connection";
+    m_p2p->dropConnection(context, false);
+    return 1;
+  }
+  if (bvc.m_added_to_main_chain)
+  {
+    ++arg.hop;
+    NOTIFY_NEW_BLOCK::request full;
+    full.current_blockchain_height = arg.current_blockchain_height;
+    full.hop = arg.hop;
+    full.b.block = arg.block;
+    full.b.txs.reserve(haveTxs.size());
+    for (const auto &txBlob : haveTxs)
+    {
+      full.b.txs.push_back(asString(txBlob));
+    }
+    noteBlockAccepted(blockHash);
+    relayBlockSplit(full, &context.m_connectionId);
+    if (bvc.m_switched_to_alt_chain)
+    {
+      requestMissingPoolTransactions(context);
+    }
+  }
+  else if (bvc.m_marked_as_orphaned)
+  {
+    retireInflight(blockHash);
+    context.m_state = CryptoNoteConnectionContext::stateSynchronizing;
+    NOTIFY_REQUEST_CHAIN::request r = boost::value_initialized<NOTIFY_REQUEST_CHAIN::request>();
+    r.block_ids = m_core.buildSparseChain();
+    logger(logging::TRACE) << context << "-->>NOTIFY_REQUEST_CHAIN: m_block_ids.size()=" << r.block_ids.size();
+    post_notify<NOTIFY_REQUEST_CHAIN>(*m_p2p, r, context);
+  }
+  else if (bvc.m_already_exists)
+  {
+    noteBlockAccepted(blockHash);
+  }
+
   return 1;
+}
+
+void CryptoNoteProtocolHandler::setLiteBlockFallbackEnabled(bool enabled)
+{
+  m_liteBlockFallbackEnabled = enabled;
+  if (enabled)
+  {
+    return;
+  }
+  std::vector<crypto::Hash> pendingHashes;
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    for (std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator it = m_inflightBlockRequests.begin();
+         it != m_inflightBlockRequests.end(); ++it)
+    {
+      pendingHashes.push_back(it->first);
+    }
+    m_inflightBlockRequests.clear();
+  }
+  for (size_t i = 0; i < pendingHashes.size(); ++i)
+  {
+    clearPendingLiteForHash(pendingHashes[i]);
+  }
+}
+
+CryptoNoteProtocolHandler::LiteBlockRelayStats CryptoNoteProtocolHandler::liteBlockRelayStats() const
+{
+  std::lock_guard<std::mutex> lock(m_fallbackMutex);
+  return m_liteBlockRelayStats;
+}
+
+void CryptoNoteProtocolHandler::setLiteBlockFallbackNowForTest(std::chrono::steady_clock::time_point now)
+{
+  std::lock_guard<std::mutex> lock(m_fallbackMutex);
+  m_fallbackNowOverride = now;
+}
+
+std::chrono::steady_clock::time_point CryptoNoteProtocolHandler::fallbackNow() const
+{
+  if (m_fallbackNowOverride)
+  {
+    return *m_fallbackNowOverride;
+  }
+  return std::chrono::steady_clock::now();
+}
+
+size_t CryptoNoteProtocolHandler::inflightCountUnlocked() const
+{
+  return m_inflightBlockRequests.size();
+}
+
+void CryptoNoteProtocolHandler::recordBlockAnnouncer(const crypto::Hash &blockHash, const boost::uuids::uuid &connectionId)
+{
+  std::lock_guard<std::mutex> lock(m_fallbackMutex);
+  const std::chrono::steady_clock::time_point now = fallbackNow();
+  for (std::unordered_map<crypto::Hash, AnnouncerSet, boost::hash<crypto::Hash>>::iterator it = m_blockAnnouncers.begin(); it != m_blockAnnouncers.end();)
+  {
+    const int age = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - it->second.firstSeen).count());
+    if (age > kAnnouncerTtlSeconds)
+    {
+      it = m_blockAnnouncers.erase(it);
+    }
+    else
+    {
+      ++it;
+    }
+  }
+
+  std::unordered_map<crypto::Hash, AnnouncerSet, boost::hash<crypto::Hash>>::iterator found = m_blockAnnouncers.find(blockHash);
+  if (found == m_blockAnnouncers.end())
+  {
+    if (m_blockAnnouncers.size() >= kMaxAnnouncedHashes)
+    {
+      std::unordered_map<crypto::Hash, AnnouncerSet, boost::hash<crypto::Hash>>::iterator oldest = m_blockAnnouncers.begin();
+      for (std::unordered_map<crypto::Hash, AnnouncerSet, boost::hash<crypto::Hash>>::iterator it = m_blockAnnouncers.begin(); it != m_blockAnnouncers.end(); ++it)
+      {
+        if (it->second.firstSeen < oldest->second.firstSeen)
+        {
+          oldest = it;
+        }
+      }
+      m_blockAnnouncers.erase(oldest);
+    }
+    AnnouncerSet created;
+    created.firstSeen = now;
+    created.peers.push_back(connectionId);
+    m_blockAnnouncers.insert(std::make_pair(blockHash, created));
+    return;
+  }
+  if (std::find(found->second.peers.begin(), found->second.peers.end(), connectionId) != found->second.peers.end())
+  {
+    return;
+  }
+  if (found->second.peers.size() >= kMaxAnnouncersPerHash)
+  {
+    return;
+  }
+  found->second.peers.push_back(connectionId);
+}
+
+void CryptoNoteProtocolHandler::noteBlockAccepted(const crypto::Hash &blockHash)
+{
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator inflight = m_inflightBlockRequests.find(blockHash);
+    if (inflight != m_inflightBlockRequests.end() && inflight->second.kind == fallbackFullBlock)
+    {
+      ++m_liteBlockRelayStats.fullBlockFallbackSuccess;
+    }
+    m_inflightBlockRequests.erase(blockHash);
+    m_attemptMemory.erase(blockHash);
+    m_blockAnnouncers.erase(blockHash);
+  }
+  clearPendingLiteForHash(blockHash);
+}
+
+void CryptoNoteProtocolHandler::clearPendingLiteForHash(const crypto::Hash &blockHash)
+{
+  m_p2p->forEachConnection([&blockHash](CryptoNoteConnectionContext &ctx, PeerIdType) {
+    if (ctx.m_pendingLiteBlock && ctx.m_pendingLiteBlock->expectedBlockHash == blockHash)
+    {
+      ctx.m_pendingLiteBlock = boost::none;
+    }
+  });
+}
+
+void CryptoNoteProtocolHandler::retireInflight(const crypto::Hash &blockHash)
+{
+  std::lock_guard<std::mutex> lock(m_fallbackMutex);
+  m_inflightBlockRequests.erase(blockHash);
+}
+
+void CryptoNoteProtocolHandler::startFullBlockFallback(const crypto::Hash &blockHash, const boost::uuids::uuid &excludeSender)
+{
+  if (!m_liteBlockFallbackEnabled)
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    ++m_liteBlockRelayStats.fallbackDisabledByFlag;
+    return;
+  }
+  if (m_core.have_block(blockHash))
+  {
+    noteBlockAccepted(blockHash);
+    return;
+  }
+
+  boost::uuids::uuid target = boost::value_initialized<boost::uuids::uuid>();
+  bool found = false;
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    if (m_inflightBlockRequests.find(blockHash) != m_inflightBlockRequests.end())
+    {
+      return;
+    }
+    AttemptMemory &memory = m_attemptMemory[blockHash];
+    if (std::find(memory.triedPeers.begin(), memory.triedPeers.end(), excludeSender) == memory.triedPeers.end())
+    {
+      memory.triedPeers.push_back(excludeSender);
+    }
+    if (memory.fullBlockAttempts >= kMaxFullBlockAttempts)
+    {
+      return;
+    }
+    if (m_inflightBlockRequests.size() >= kMaxConcurrentFallbacks)
+    {
+      return;
+    }
+    std::unordered_map<crypto::Hash, AnnouncerSet, boost::hash<crypto::Hash>>::iterator announced = m_blockAnnouncers.find(blockHash);
+    if (announced == m_blockAnnouncers.end())
+    {
+      return;
+    }
+    m_p2p->forEachConnection([&](CryptoNoteConnectionContext &ctx, PeerIdType) {
+      if (found)
+      {
+        return;
+      }
+      if (ctx.m_state != CryptoNoteConnectionContext::stateNormal)
+      {
+        return;
+      }
+      if (!ctx.m_requestedObjects.empty())
+      {
+        return;
+      }
+      if (std::find(memory.triedPeers.begin(), memory.triedPeers.end(), ctx.m_connectionId) != memory.triedPeers.end())
+      {
+        return;
+      }
+      if (std::find(announced->second.peers.begin(), announced->second.peers.end(), ctx.m_connectionId) == announced->second.peers.end())
+      {
+        return;
+      }
+      target = ctx.m_connectionId;
+      found = true;
+    });
+    if (!found)
+    {
+      return;
+    }
+    memory.triedPeers.push_back(target);
+    ++memory.fullBlockAttempts;
+    InflightBlockRequest inflight;
+    inflight.kind = fallbackFullBlock;
+    inflight.peerId = target;
+    inflight.generation = ++m_nextFallbackGeneration;
+    inflight.sentAt = fallbackNow();
+    inflight.missingTxAttempts = memory.missingTxAttempts;
+    inflight.fullBlockAttempts = memory.fullBlockAttempts;
+    inflight.triedPeers = memory.triedPeers;
+    m_inflightBlockRequests[blockHash] = inflight;
+    ++m_liteBlockRelayStats.fullBlockFallbackStart;
+  }
+
+  NOTIFY_REQUEST_GET_OBJECTS::request request;
+  request.blocks.push_back(blockHash);
+  m_p2p->forEachConnection([&](CryptoNoteConnectionContext &ctx, PeerIdType) {
+    if (ctx.m_connectionId == target)
+    {
+      post_notify<NOTIFY_REQUEST_GET_OBJECTS>(*m_p2p, request, ctx);
+    }
+  });
+}
+
+void CryptoNoteProtocolHandler::expireFallbackAttempts()
+{
+  struct ExpiredAttempt
+  {
+    crypto::Hash blockHash;
+    boost::uuids::uuid peerId;
+    FallbackKind kind;
+  };
+  std::vector<ExpiredAttempt> expired;
+  const std::chrono::steady_clock::time_point now = fallbackNow();
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    for (std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator it = m_inflightBlockRequests.begin();
+         it != m_inflightBlockRequests.end();)
+    {
+      const int age = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - it->second.sentAt).count());
+      if (age >= kFallbackTimeoutSeconds)
+      {
+        ExpiredAttempt item;
+        item.blockHash = it->first;
+        item.peerId = it->second.peerId;
+        item.kind = it->second.kind;
+        expired.push_back(item);
+        ++m_liteBlockRelayStats.fullBlockFallbackTimeout;
+        it = m_inflightBlockRequests.erase(it);
+      }
+      else
+      {
+        ++it;
+      }
+    }
+  }
+  for (size_t i = 0; i < expired.size(); ++i)
+  {
+    if (expired[i].kind == fallbackMissingTx)
+    {
+      m_p2p->forEachConnection([&](CryptoNoteConnectionContext &ctx, PeerIdType) {
+        if (ctx.m_connectionId == expired[i].peerId)
+        {
+          ctx.m_pendingLiteBlock = boost::none;
+          ctx.m_state = CryptoNoteConnectionContext::stateShutdown;
+        }
+      });
+    }
+    startFullBlockFallback(expired[i].blockHash, expired[i].peerId);
+  }
+}
+
+bool CryptoNoteProtocolHandler::allowNotifyRate(const boost::uuids::uuid &connectionId, bool liteBlock)
+{
+  std::lock_guard<std::mutex> lock(m_fallbackMutex);
+  const std::chrono::steady_clock::time_point now = fallbackNow();
+  PeerRateWindow &window = m_peerRates[connectionId];
+  std::vector<std::chrono::steady_clock::time_point> &times = liteBlock ? window.liteBlockTimes : window.missingTxTimes;
+  const size_t limit = liteBlock ? kMaxLiteBlocksPerWindow : kMaxMissingTxNotifiesPerWindow;
+  times.erase(std::remove_if(times.begin(), times.end(), [&](const std::chrono::steady_clock::time_point &stamp) {
+                return std::chrono::duration_cast<std::chrono::seconds>(now - stamp).count() >= kRateWindowSeconds;
+              }),
+              times.end());
+  if (times.size() >= limit)
+  {
+    ++m_liteBlockRelayStats.rateLimitHit;
+    return false;
+  }
+  times.push_back(now);
+  return true;
+}
+
+bool CryptoNoteProtocolHandler::tryHandleFallbackGetObjects(NOTIFY_RESPONSE_GET_OBJECTS::request &arg, CryptoNoteConnectionContext &context)
+{
+  crypto::Hash expected = NULL_HASH;
+  uint32_t generation = 0;
+  bool matched = false;
+  {
+    std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    for (std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator it = m_inflightBlockRequests.begin();
+         it != m_inflightBlockRequests.end(); ++it)
+    {
+      if (it->second.kind == fallbackFullBlock && it->second.peerId == context.m_connectionId)
+      {
+        expected = it->first;
+        generation = it->second.generation;
+        matched = true;
+        break;
+      }
+    }
+  }
+  if (!matched)
+  {
+    return false;
+  }
+
+  bool acceptable = arg.blocks.size() == 1;
+  if (acceptable)
+  {
+    for (size_t i = 0; i < arg.missed_ids.size(); ++i)
+    {
+      if (arg.missed_ids[i] == expected)
+      {
+        acceptable = false;
+      }
+    }
+  }
+  Block parsed;
+  if (acceptable && !fromBinaryArray(parsed, asBinaryArray(arg.blocks[0].block)))
+  {
+    acceptable = false;
+  }
+  if (acceptable && get_block_hash(parsed) != expected)
+  {
+    acceptable = false;
+  }
+  if (acceptable && parsed.transactionHashes.size() != arg.blocks[0].txs.size())
+  {
+    acceptable = false;
+  }
+  if (!acceptable)
+  {
+    bool current = false;
+    {
+      std::lock_guard<std::mutex> lock(m_fallbackMutex);
+      std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator it = m_inflightBlockRequests.find(expected);
+      if (it != m_inflightBlockRequests.end() && it->second.generation == generation)
+      {
+        m_inflightBlockRequests.erase(it);
+        current = true;
+      }
+      else
+      {
+        ++m_liteBlockRelayStats.staleResponseIgnored;
+      }
+    }
+    if (current)
+    {
+      startFullBlockFallback(expected, context.m_connectionId);
+    }
+    return true;
+  }
+
+  acceptFullBlockEntry(arg.blocks[0], context, expected);
+  return true;
+}
+
+void CryptoNoteProtocolHandler::acceptFullBlockEntry(const block_complete_entry &entry, CryptoNoteConnectionContext &context, const crypto::Hash &expectedHash)
+{
+  if (m_core.have_block(expectedHash))
+  {
+    noteBlockAccepted(expectedHash);
+    return;
+  }
+
+  for (size_t i = 0; i < entry.txs.size(); ++i)
+  {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    m_core.handle_incoming_tx(asBinaryArray(entry.txs[i]), tvc, true);
+    if (tvc.m_verification_failed)
+    {
+      retireInflight(expectedHash);
+      m_p2p->dropConnection(context, false);
+      return;
+    }
+  }
+
+  block_verification_context bvc = boost::value_initialized<block_verification_context>();
+  m_core.handle_incoming_block_blob(asBinaryArray(entry.block), bvc, true, false);
+  if (bvc.m_verification_failed)
+  {
+    retireInflight(expectedHash);
+    m_p2p->dropConnection(context, false);
+    return;
+  }
+  if (bvc.m_marked_as_orphaned)
+  {
+    retireInflight(expectedHash);
+    context.m_state = CryptoNoteConnectionContext::stateSynchronizing;
+    NOTIFY_REQUEST_CHAIN::request chainRequest = boost::value_initialized<NOTIFY_REQUEST_CHAIN::request>();
+    chainRequest.block_ids = m_core.buildSparseChain();
+    post_notify<NOTIFY_REQUEST_CHAIN>(*m_p2p, chainRequest, context);
+    return;
+  }
+
+  noteBlockAccepted(expectedHash);
+  if (bvc.m_added_to_main_chain)
+  {
+    NOTIFY_NEW_BLOCK::request relay;
+    relay.b = entry;
+    relay.current_blockchain_height = context.m_remoteBlockchainHeight;
+    relay.hop = 1;
+    relayBlockSplit(relay, &context.m_connectionId);
+  }
 }
 
 }; // namespace cn

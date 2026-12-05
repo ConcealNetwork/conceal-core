@@ -385,3 +385,48 @@ Code read of `RpcServer::on_get_transactions_pool_raw`, `RpcServer::f_on_transac
 ### Next
 
 Slice 2.9 sends a full block to older peers. Slice 2.95 is the read-only multisig output scan.
+
+## 2026-12-05 — Slice 2.9 (full block to older peers only)
+
+The first announcement is split by the peer's handshake version. Peers below version 3 get `NOTIFY_NEW_BLOCK`. Peers at version 3 or higher get `NOTIFY_NEW_LITE_BLOCK`. One older peer no longer makes every peer receive the full block. `P2P_CURRENT_VERSION` stays 1. The version bump is a later slice ([DEC-0008](DECISIONS.md)).
+
+### What changed
+
+- `relay_block` sends each list with `externalRelayNotifyToList`. A successful lite accept builds a full `NOTIFY_NEW_BLOCK` (template plus every transaction blob) and uses the same split.
+- A lite peer that is missing transactions asks the sender once (`NOTIFY_MISSING_TXS`). If that sender cannot return every hash, that connection closes and the receiver asks a different announcer for the full block with one-hash `NOTIFY_REQUEST_GET_OBJECTS`. The response is handled before the sync checks. The same fallback is used when the rebuilt hash differs.
+- A block already on the chain, or finished by another peer, clears the pending lite block and starts no new request. A missing parent stays the orphan path (`stateSynchronizing` and `NOTIFY_REQUEST_CHAIN`). Proof-of-work failure rejects the block and does not rebuild. A transaction body whose hash is not in the pending set does not fill that request.
+- One request at a time per block hash. Timeouts run from `on_idle` (20 seconds). One missing-transaction try, then at most two full-block tries, each to a different peer. No same-connection retry for that hash.
+- `--disable-lite-block-fallback` turns off only the fallback. Default is fallback on. The list split stays on. Counters: missing-tx close, fallback start/success/timeout, stale response ignored, rate-limit hit, fallback disabled.
+
+### Checks
+
+Unit tests are in `tests/UnitTests/LiteBlockRelay.cpp` (split, rebuild, missing tx, other announcer, hash mismatch, already on chain, orphan, bad proof of work, unlisted body, loose transactions, timeout cap, no announcer, rate limit, stale response, sync isolation, full payload to a version-1 peer, `P2P_CURRENT_VERSION == 1`).
+
+```text
+cd /home/acktarius/project_CPP/conceal-core/build
+cmake --build . --target UnitTests -j$(nproc)
+./tests/unit_tests --gtest_filter='LiteBlockRelay*'
+```
+
+Passed in this session: 18 tests, filter `LiteBlockRelay*`.
+
+### Live result
+
+Partial run, 2026-12-05, testnet. One local daemon advertised version 3 through an uncommitted handshake override, then connected only to `82.66.197.32:15500` (version 1, peer `ec0eb29d5e3140db`, `stateNormal`). `64.118.246.181:15500` timed out at the TCP connect and was not used. A solo miner submitted a block through local RPC. Height 1168631 was added at 18:19:46 (`d9caa2fc0e712b1a817ee541b43218b438e3ad58474a81fd2dd0abc1d553217d`). The daemon encoded both messages (full 188 bytes, lite 184 bytes) and sent `msg 2:2001` (`NOTIFY_NEW_BLOCK`) to that peer. No `msg 2:2009` was sent. About two seconds later the peer sent a lite block and a full block back, which is that peer relaying toward a daemon advertising version 3. The handshake override was reverted to `cn::P2P_CURRENT_VERSION` after the daemon stopped. This run does not cover two version-3 peers, `NOTIFY_MISSING_TXS`, or the full-block fallback.
+
+Private-chain procedure, still not run:
+
+1. Build three daemons from this tree. Leave A advertising version 1 (`P2P_CURRENT_VERSION`).
+2. On B and C only, a local uncommitted edit may set the handshake advertise to 3. Do not commit that override.
+3. Start A, B, and C on a private chain. C starts with an empty pool.
+4. Mine a block that contains transactions.
+5. Confirm A receives `NOTIFY_NEW_BLOCK`, and B and C receive `NOTIFY_NEW_LITE_BLOCK`.
+6. Confirm C sends one `NOTIFY_MISSING_TXS` to the sender.
+7. Remove the sender's copies of those transactions and confirm C closes that connection and requests the full block from B, once.
+8. Confirm the same block hash is not requested twice at the same time, and that A, B, and C finish at the same height.
+
+Paste the log under this heading when that run is done.
+
+### Next
+
+Slice 2.95 is the read-only multisig output scan. The P2P version bump waits until slice 2.9 is released and adopted.
