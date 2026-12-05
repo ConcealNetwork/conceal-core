@@ -2,9 +2,9 @@
 
 Every planned piece of work, in order, as slices small enough to finish and verify in 1 to 3 days. Pick the next slice from here. When a slice is done, change its ⬜ to ✅ here and append a dated entry to [progress.md](progress.md). A slice that changes a CLI option, default, file location, or output format also gets an entry in [DECISIONS.md](DECISIONS.md).
 
-Consensus rule changes for slices 3, 3.5, 3.6, and 4 share one future upgrade height. The lookup bug ships before that height. Storage migration ships after it.
+Consensus rule changes for slices 3, 3.5, 3.6, and 4 share one future upgrade height. The lookup bug ships before that height. Storage migration ships after it. Slice 2.95 is a read-only scan that gates slices 3.5 and 3.6; it has no fork.
 
-Last updated: 2026-12-05, because slice 3.5 joins the same height as slices 3 and 4. Slice 3.6 follows up slice 3.5. Shared-height wording now names slice 3.6 wherever that height is listed. No height chosen and no code change. Slice 1, slice 1.5, slice 2, slice 2.1, slice 2.2, and slice 2.6 are done. The local pool cap is 10000 transactions and 44,784,000 bytes ([DEC-0006](DECISIONS.md)). Slice 2.1 removes a pooled transaction whose key image is already spent on chain when a main-chain block is added and when a block template is built. Slice 2.2 admits a TTL only up to `max(mempoolTxLiveTime(), blockFutureTimeLimit())`, which is 12 hours with the current constants. The desktop message slider still allows 14 hours; aligning it is outside this repository. Slice 2.5 looks at three JSON-RPC candidates and can close with no code change. Slice 2.6 keeps both `getblockhash` names and documents their busy-core difference ([DEC-0007](DECISIONS.md)). Slice 2.9 sends a full block to peers below the lite-block version. A lite-block peer that cannot rebuild asks that sender once. If the sender cannot supply the transactions, that connection closes and the receiver asks a different peer for the full block. It lands before `P2P_CURRENT_VERSION` is raised to 3.
+Last updated: 2026-12-05, because slice 3.5 joins the same height as slices 3 and 4. Slice 3.6 follows up slice 3.5. Slice 2.95 was added. Shared-height wording now names slice 3.6 wherever that height is listed. No height chosen and no code change. Slice 1, slice 1.5, slice 2, slice 2.1, slice 2.2, and slice 2.6 are done. The local pool cap is 10000 transactions and 44,784,000 bytes ([DEC-0006](DECISIONS.md)). Slice 2.1 removes a pooled transaction whose key image is already spent on chain when a main-chain block is added and when a block template is built. Slice 2.2 admits a TTL only up to `max(mempoolTxLiveTime(), blockFutureTimeLimit())`, which is 12 hours with the current constants. The desktop message slider still allows 14 hours; aligning it is outside this repository. Slice 2.5 looks at three JSON-RPC candidates and can close with no code change. Slice 2.6 keeps both `getblockhash` names and documents their busy-core difference ([DEC-0007](DECISIONS.md)). Slice 2.9 sends a full block to peers below the lite-block version. A lite-block peer that cannot rebuild asks that sender once. If the sender cannot supply the transactions, that connection closes and the receiver asks a different peer for the full block. It lands before `P2P_CURRENT_VERSION` is raised to 3.
 
 ## Goals
 
@@ -24,6 +24,7 @@ Last updated: 2026-12-05, because slice 3.5 joins the same height as slices 3 an
 | 2.5 | ⬜ | Hungry JSON-RPC methods | no | Three candidates. Done with no change if none is worth it |
 | 2.6 | ✅ | Keep both getblockhash names | no | Busy-core difference documented. [DEC-0007](DECISIONS.md) |
 | 2.9 | ⬜ | Full block to older peers only | no | Failed rebuild asks another peer |
+| 2.95 | ⬜ | Multisig output scan | no | Read-only chain walk. Gates slices 3.5 and 3.6 |
 | 3 | ⬜ | One upgrade height | yes | Zero outputs, term==0 fee, pretty amounts. Shared with 3.5, 3.6 and 4 |
 | 3.5 | ⬜ | Term-0 multisig spend unlock | yes | PLANNED / not started. Same height as slices 3, 3.6 and 4. No height chosen. Do not ship until slices 3, 3.5, 3.6 and 4 are all included. [multisig-term0-unlock.md](multisig-term0-unlock.md) |
 | 3.6 | ⬜ | Multisig output validation | yes | PLANNED / not started. Same height as slices 3, 3.5 and 4. No height chosen. Do not ship until slices 3, 3.5, 3.6 and 4 are all included. [multisig-output-validation.md](multisig-output-validation.md) |
@@ -171,6 +172,20 @@ else if (ttl.ttl - now > std::max(m_currency.mempoolTxLiveTime(), m_currency.blo
   - Proof of work failure stays a rejected block. It does not start another rebuild. A sender that cannot return the bodies closes that connection and does not mark the block invalid.
   - A body whose hash is not one of `transactionHashes` does not fill the pending request.
 
+### 2.95. Multisig output scan
+
+- **Goal:** walk every stored multisig output on the chain and record what exists, before any rule in slice 3.5 or 3.6 is enforced. No consensus change, no code change to validation.
+- **Depends on:** none. It can reuse the same chain walk as the slice 3 pretty-amount scan; run both in one pass if possible.
+- **Fork:** no. Read-only.
+- **Record in progress.md, per item:**
+  - count of multisig outputs with requiredSignatureCount == 0
+  - count with duplicate keys in keys[]
+  - count with empty keys[]
+  - for each of the above: total value in atomic units, how many are still unspent, and the unspent value
+  - for context: count of multisig outputs with term == 0 and with term > 0
+  - for each flagged output: transaction hash, output index, block height
+- **Done when:** the numbers above are written in progress.md with the node height and date of the scan, and slices 3.5 and 3.6 link to that entry.
+
 ### 3. One upgrade height
 
 - **Goal:** the transaction rules start at one new height after upgrade V8 (`UPGRADE_HEIGHT_V8`, currently 661300). The height number is chosen at the start of this slice and recorded in [progress.md](progress.md) and [DECISIONS.md](DECISIONS.md). Below that height, today's rules stay. Slices 3.5, 3.6 and 4 use this same height. Do not ship the height until slices 3.5, 3.6 and 4 are included.
@@ -202,13 +217,13 @@ else if (ttl.ttl - now > std::max(m_currency.mempoolTxLiveTime(), m_currency.blo
 
 - **Status:** PLANNED / not started. Same height as slices 3, 3.5 and 4. No height chosen. Do not ship until slices 3, 3.5, 3.6 and 4 are all included.
 - **Goal:** at the shared height, a new non-coinbase transaction cannot create a `MultisignatureOutput` with `requiredSignatureCount == 0`, or with duplicate entries in `keys[]`. Outputs already on chain stay valid and spendable exactly as today. Below the height, today's rules stay.
-- **Depends on:** slice 3 (shared height). Follow-up to slice 3.5, whose pre-implementation checks recorded both as FAIL. Wallet term checks stay unchanged.
+- **Depends on:** slice 3 (shared height) and slice 2.95 (scan results). Follow-up to slice 3.5, whose pre-implementation checks recorded both as FAIL. Wallet term checks stay unchanged.
 - **Fork:** yes. Same height as slices 3, 3.5 and 4. Detail in [multisig-output-validation.md](multisig-output-validation.md).
 - **Done when:**
   - The shared upgrade height is recorded before any consensus change.
   - Tests: pre-fork acceptance of both cases, post-fork rejection of both, and no change for key outputs, `term > 0` deposits with one required signature, and valid multisig outputs with distinct keys.
   - A node still syncs the pre-upgrade chain, including any existing output with zero required signatures or duplicate keys.
-  - A scan note in progress.md lists any such existing outputs before the rule is enforced. That scan is required. Without it, the new rule can reject an output shape that is already on chain. The same note is the list of live outputs anyone can still spend, because spends of old outputs are not changed.
+  - Link to the slice 2.95 entry in [progress.md](progress.md) before the rule is enforced.
 
 ### 4. Interest v4 formula
 
