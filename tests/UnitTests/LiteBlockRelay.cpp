@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <boost/functional/hash.hpp>
+#include <boost/utility/value_init.hpp>
 
 #include "Common/StringTools.h"
 
@@ -183,10 +184,15 @@ struct SampleBlock {
 
 SampleBlock makeSample(size_t txCount) {
   SampleBlock sample;
+  sample.block = boost::value_initialized<cn::Block>();
   sample.block.majorVersion = 1;
+  sample.block.minorVersion = 0;
   sample.block.timestamp = 100;
+  sample.block.nonce = 0;
+  sample.block.baseTransaction.version = 1;
+  sample.block.baseTransaction.unlockTime = 0;
   for (size_t i = 0; i < txCount; ++i) {
-    cn::Transaction tx;
+    cn::Transaction tx = boost::value_initialized<cn::Transaction>();
     tx.version = 1;
     tx.unlockTime = i + 1;
     cn::BinaryArray blob = cn::toBinaryArray(tx);
