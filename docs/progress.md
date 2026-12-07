@@ -416,19 +416,92 @@ Passed in this session: 18 tests, filter `LiteBlockRelay*`.
 
 Partial run, 2026-12-05, testnet. One local daemon advertised version 3 through an uncommitted handshake override, then connected only to `82.66.197.32:15500` (version 1, peer `ec0eb29d5e3140db`, `stateNormal`). `64.118.246.181:15500` timed out at the TCP connect and was not used. A solo miner submitted a block through local RPC. Height 1168631 was added at 18:19:46 (`d9caa2fc0e712b1a817ee541b43218b438e3ad58474a81fd2dd0abc1d553217d`). The daemon encoded both messages (full 188 bytes, lite 184 bytes) and sent `msg 2:2001` (`NOTIFY_NEW_BLOCK`) to that peer. No `msg 2:2009` was sent. About two seconds later the peer sent a lite block and a full block back, which is that peer relaying toward a daemon advertising version 3. The handshake override was reverted to `cn::P2P_CURRENT_VERSION` after the daemon stopped. This run does not cover two version-3 peers, `NOTIFY_MISSING_TXS`, or the full-block fallback.
 
-Private-chain procedure, still not run:
-
-1. Build three daemons from this tree. Leave A advertising version 1 (`P2P_CURRENT_VERSION`).
-2. On B and C only, a local uncommitted edit may set the handshake advertise to 3. Do not commit that override.
-3. Start A, B, and C on a private chain. C starts with an empty pool.
-4. Mine a block that contains transactions.
-5. Confirm A receives `NOTIFY_NEW_BLOCK`, and B and C receive `NOTIFY_NEW_LITE_BLOCK`.
-6. Confirm C sends one `NOTIFY_MISSING_TXS` to the sender.
-7. Remove the sender's copies of those transactions and confirm C closes that connection and requests the full block from B, once.
-8. Confirm the same block hash is not requested twice at the same time, and that A, B, and C finish at the same height.
-
-Paste the log under this heading when that run is done.
+Private-chain procedure: executed 2026-12-07 (see that entry). Missing-tx and sender-timeout full-block fallback were verified live. Hash-mismatch was not re-run live; unit tests cover it.
 
 ### Next
 
-Slice 2.9 stays open until the private-chain run above is done. Slice 2.95 is the read-only multisig output scan. The P2P version bump waits until slice 2.9 is released and adopted.
+Superseded by 2026-12-06 / 2026-12-07 entries.
+
+## 2026-12-06 — Slice 2.9 (testnet catalog + mixed-version relay)
+
+Status: not done. Live testnet catalog and first-announcement split were verified. `NOTIFY_MISSING_TXS` and the full-block fallback were not run. The private-chain procedure above stays open. `P2P_CURRENT_VERSION` stays 1.
+
+### Catalog (three testnet daemons, all tip-aligned)
+
+| Role | Host class | Binary (getinfo version) | RPC reachability notes | P2P advertise during catalog |
+| --- | --- | --- | --- | --- |
+| FR | remote | 6.7.3 then rebuilt to this tree | RPC already reachable | 1, then uncommitted advertise 3 for lite-path |
+| VPS | remote | 6.7.3 | RPC was localhost-only; UFW allow-list added; `--rpc-bind-ip 0.0.0.0` for the test window | 1 (unchanged) |
+| LAN | local LAN | 6.7.6 from this tree (`03cda096`) | RPC already on `0.0.0.0`; UFW had stale rules (desync vs status) — live ACCEPT for LAN→16600 fixed reachability | uncommitted advertise 3 for interop |
+
+Shared tip during catalog: height 1168633, same `top_block_hash`. Later mining advanced all three together (observed tip 1168697+).
+
+Wire ids in this tree: `2001` = `NOTIFY_NEW_BLOCK`, `2009` = `NOTIFY_NEW_LITE_BLOCK`, `2010` = `NOTIFY_MISSING_TXS`, `2003`/`2004` = get-objects request/response.
+
+### Live result
+
+1. **LAN (advertise 3) → FR (still advertise 1), exclusive peer**  
+   Peer id `ec0eb29d5e3140db`, `stateNormal`. Solo miner submitted via LAN RPC. Daemon encoded full (188) and lite (184). Sent `msg 2:2001` to FR. No `msg 2:2009` to that peer. FR/VPS/LAN heights matched afterward.
+
+2. **FR rebuilt on the same commit (`03cda096`) with uncommitted advertise 3; LAN kept advertise 3**  
+   After re-handshake, LAN sent `msg 2:2009` to FR (not `2001`) on later locally added blocks. FR log (log-level 4): `NOTIFY_NEW_LITE_BLOCK (hop 0)`, block added, no `NOTIFY_MISSING_TXS` (coinbase-only tips).
+
+3. **FR (advertise 3) → VPS (binary 6.7.3, advertise 1)**  
+   FR sent `msg 2:2001` to VPS. VPS stayed tip-aligned. (A TRACE line also named `NOTIFY_NEW_LITE_BLOCK` toward VPS; the DEBUG `msg 2:2001` is the wire evidence for the v1 peer.)
+
+Handshake overrides on LAN and FR are local test edits only. Revert `node_data.version` to `cn::P2P_CURRENT_VERSION` before any commit. Do not raise `P2P_CURRENT_VERSION` in this slice.
+
+### Still open (superseded 2026-12-07)
+
+Private-chain missing-tx / fallback completed in the 2026-12-07 entry below. Hash-mismatch live run was not repeated; unit tests cover it.
+
+### Next
+
+See 2026-12-07 entry.
+
+## 2026-12-07 — Slice 2.9 (private-chain missing-tx + fallback)
+
+Status: done. Slice 2.9 closed. `P2P_CURRENT_VERSION` stays 1. The P2P version bump remains a later slice ([DEC-0008](DECISIONS.md)).
+
+### Setup
+
+Three exclusive-mesh testnet daemons on one machine from commit `03cda096`:
+
+| Node | Binary role | Advertise | Ports (P2P / RPC) |
+| --- | --- | --- | --- |
+| A | v1 snapshot | 1 | 15501 / 16601 |
+| B | v3 snapshot | 3 (uncommitted build only) | 15502 / 16602 |
+| C | v3 + temporary skip of `requestMissingPoolTransactions` | 3 (uncommitted build only) | 15503 / 16603 |
+
+C’s pool-sync skip was a test-only binary so a live `NOTIFY_NEW_TRANSACTIONS` relay would not refill C before the lite announce. Source patches were reverted; test data dirs and snapshot binaries were removed after the run.
+
+### Live result
+
+1. **First-announcement split (private mesh)**  
+   B mined; encoded full and lite. `msg 2:2001` to A (`15501`); `msg 2:2009` to C (`15503`).
+
+2. **Missing-tx happy path**  
+   Transfer landed in B’s pool while C was down / empty. C (nopool binary) stayed at `tx_pool_size: 0`. B mined a block that included the transfer. C received `NOTIFY_NEW_LITE_BLOCK (hop 0)`, sent `msg 2:2010`, B answered with one tx via `NOTIFY_NEW_TRANSACTIONS` (`2002`), C rebuilt and added the block.
+
+3. **Sender cannot supply → other-peer full block**  
+   Same empty-pool setup. An automatic `kill -STOP` on B fired when C logged `msg 2:2010`, so B could not answer. After the missing-tx timeout window, C issued `msg 2:2003` (`NOTIFY_REQUEST_GET_OBJECTS`) toward A, received the full block objects, and added the block (transfer included). B was then force-killed and ports cleared.
+
+4. **Hash mismatch**  
+   Not re-run live. Covered by existing `LiteBlockRelay*` unit tests (hash mismatch → other-peer full block).
+
+### Checks
+
+```text
+cmake --build build --target UnitTests -j$(nproc)
+./tests/unit_tests --gtest_filter='LiteBlockRelay*'
+```
+
+(Unit suite already recorded on 2026-12-05: 18 tests.)
+
+### Cleanup
+
+Stopped A/B/C, removed local Phase 5 data dir and test binaries (`conceal-daemon-v1`, `conceal-daemon-v3`, `conceal-daemon-v3-nopool`), restored source so `node_data.version = cn::P2P_CURRENT_VERSION` and no pool-sync skip remains.
+
+### Next
+
+Slice 2.95 (multisig output scan). P2P advertise bump to 3 is a separate slice after 2.9 is released and adopted.

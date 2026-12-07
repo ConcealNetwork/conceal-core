@@ -644,7 +644,7 @@ None for this decision.
 - Date: 2026-12-05
 - Status: Accepted
 - Owners: @Acktarius / Conceal Core maintainers
-- Related work: [roadmap.md](roadmap.md) slice 2.9, [progress.md](progress.md) 2026-12-05 slice 2.9 entry
+- Related work: [roadmap.md](roadmap.md) slice 2.9, [progress.md](progress.md) 2026-12-05 / 2026-12-06 / 2026-12-07 slice 2.9 entries
 - Supersedes: none
 - Superseded by: none
 - Tags: `p2p`, `relay`, `compatibility`
@@ -678,12 +678,12 @@ Low. No consensus change. No new Levin command. Advertised P2P version stays 1. 
 
 #### Open questions
 
-None for this decision. The private-chain three-daemon run is recorded in progress when it is executed.
+None for this decision. The private-chain three-daemon run is recorded in [progress.md](progress.md) (2026-12-07).
 
 #### Documentation impact
 
-- [roadmap.md](roadmap.md) — slice 2.9 is not done. Code and unit tests are in. The private-chain run is still open. Fork note says the version bump is a later slice.
-- [progress.md](progress.md) — 2026-12-05 slice 2.9 entry.
+- [roadmap.md](roadmap.md) — slice 2.9 is done. Version bump remains a later slice.
+- [progress.md](progress.md) — 2026-12-05 / 2026-12-06 / 2026-12-07 slice 2.9 entries.
 - This entry.
 
 ---
