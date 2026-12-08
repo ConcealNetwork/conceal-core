@@ -75,7 +75,7 @@ components:
           example: true
         range:
           type: boolean
-          description: Flag to indicate if the heights are provided as a range.
+          description: When true, heights is a half-open range [start, end), clamped to the current chain height. A start above the chain height is rejected.
           example: false
 
     GetTransactionsByHeightsResponse:

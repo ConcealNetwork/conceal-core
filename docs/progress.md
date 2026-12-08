@@ -811,3 +811,44 @@ A loopback testnet `conceal-daemon` and `conceal-walletd` from this tree, RPC on
 ### Next
 
 Slice 2.95 (multisig output scan). Not handled by this change: a client that sends a few bytes inside each 60 seconds, and a peer that stops reading its response, still hold an RPC slot.
+
+## 2026-12-08 — Height-range RPC underflow (finding F-05)
+
+Status: done. Not a roadmap slice. `getrawtransactionsbyheights` and `POST /get_raw_transactions_by_heights` share `RpcServer::on_get_txs_with_output_global_indexes`.
+
+### What changed
+
+- A start above the chain height is rejected with `CORE_RPC_ERROR_CODE_TOO_BIG_HEIGHT` (-2) before any height list is built. The range stays half-open: `[start, min(end, chainHeight))`. A start equal to the chain height still returns an empty success.
+- The ordering check still runs first, so a reversed range stays `CORE_RPC_ERROR_CODE_WRONG_PARAM` (-1).
+- This handler no longer rewrites those JSON-RPC errors to internal error (-5). Calls that already failed on this method now return -1 or -2. Success bodies are unchanged.
+
+### Checks
+
+Passed 2026-12-08, from the repo root. The above-chain cases failed on the unfixed helper (2 failed, 5 passed). After the guard, `build/` was removed and `UnitTests` was built again:
+
+```text
+rm -rf build
+cmake -S . -B build -DBUILD_TESTS=ON
+cmake --build build --target UnitTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter=BlockHeightRange.*
+```
+
+7 tests passed, including the above-chain rejection, the empty chain, and the `uint32` maximum boundary.
+
+### Live result
+
+A testnet daemon on `127.0.0.1:16600` at height 1168708 answered `getrawtransactionsbyheights` with `range: true` and `heights: [10000000, 10000010]` immediately:
+
+```text
+{"error":{"code":-2,"message":"Too big height: 10000000, current blockchain height = 1168708"},"id":"1","jsonrpc":"2.0"}
+```
+
+Nothing was listening on port 16000. The same daemon then answered `heights: [10, 1]` with `range: true`:
+
+```text
+{"error":{"code":-1,"message":"Invalid heights range: 10 must be < 1"},"id":"1","jsonrpc":"2.0"}
+```
+
+### Next
+
+Slice 2.95 (multisig output scan). Not handled by this change: the plain HTTP route still closes the connection when this handler throws.

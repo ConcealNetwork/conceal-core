@@ -26,6 +26,7 @@
 #include "P2p/AiDiscoveryLimits.h"
 #include "P2p/NetNode.h"
 
+#include "BlockHeightRange.h"
 #include "CoreRpcServerErrorCodes.h"
 #include "JsonRpc.h"
 #include "version.h"
@@ -487,9 +488,11 @@ bool RpcServer::on_get_txs_with_output_global_indexes(const COMMAND_RPC_GET_TRAN
           std::string("Requested blocks count: ") + std::to_string(range.back() - range.front()) + " exceeded max limit of " + std::to_string(BLOCK_LIST_MAX_COUNT) };
       }
 
-      uint32_t upperBound = std::min(range[1], m_core.get_current_blockchain_height());
-      for (uint32_t i = 0; i < (upperBound - range[0]); i++) {
-        heights.push_back(range[0] + i);
+      const uint32_t currentHeight = m_core.get_current_blockchain_height();
+      if (!appendBlockHeightRange(range[0], range[1], currentHeight, heights)) {
+        throw JsonRpc::JsonRpcError{ CORE_RPC_ERROR_CODE_TOO_BIG_HEIGHT,
+          std::string("Too big height: ") + std::to_string(range[0]) +
+            ", current blockchain height = " + std::to_string(currentHeight) };
       }
     }
     else {
@@ -554,6 +557,9 @@ bool RpcServer::on_get_txs_with_output_global_indexes(const COMMAND_RPC_GET_TRAN
         rsp.missed_txs.push_back(common::podToHex(miss_tx));
       }
     }
+  }
+  catch (const JsonRpc::JsonRpcError&) {
+    throw;
   }
   catch (std::system_error& e) {
     throw JsonRpc::JsonRpcError{ CORE_RPC_ERROR_CODE_INTERNAL_ERROR, e.what() };
