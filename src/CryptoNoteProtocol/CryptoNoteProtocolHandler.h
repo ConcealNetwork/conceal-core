@@ -134,7 +134,7 @@ namespace cn
     bool allowNotifyRate(const boost::uuids::uuid &connectionId, bool liteBlock);
     bool tryHandleFallbackGetObjects(NOTIFY_RESPONSE_GET_OBJECTS::request &arg, CryptoNoteConnectionContext &context);
     void acceptFullBlockEntry(const block_complete_entry &entry, CryptoNoteConnectionContext &context, const crypto::Hash &expectedHash);
-    std::chrono::steady_clock::time_point fallbackNow() const;
+    std::chrono::steady_clock::time_point fallbackNowUnlocked() const;
     size_t inflightCountUnlocked() const;
 
     platform_system::Dispatcher& m_dispatcher;
@@ -188,7 +188,7 @@ namespace cn
     };
 
     mutable std::mutex m_fallbackMutex;
-    bool m_liteBlockFallbackEnabled;
+    std::atomic<bool> m_liteBlockFallbackEnabled;
     LiteBlockRelayStats m_liteBlockRelayStats;
     std::unordered_map<crypto::Hash, AnnouncerSet, boost::hash<crypto::Hash>> m_blockAnnouncers;
     std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>> m_inflightBlockRequests;

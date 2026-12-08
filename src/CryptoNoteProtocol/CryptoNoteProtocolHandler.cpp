@@ -1263,6 +1263,7 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
     req.missing_txs = needTxs;
 
     bool alreadyWaiting = false;
+    std::chrono::steady_clock::time_point sentAt;
     {
       std::lock_guard<std::mutex> lock(m_fallbackMutex);
       if (m_inflightBlockRequests.find(blockHash) != m_inflightBlockRequests.end() || m_inflightBlockRequests.size() >= kMaxConcurrentFallbacks)
@@ -1271,11 +1272,12 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
       }
       else
       {
+        sentAt = fallbackNowUnlocked();
         InflightBlockRequest inflight;
         inflight.kind = fallbackMissingTx;
         inflight.peerId = context.m_connectionId;
         inflight.generation = ++m_nextFallbackGeneration;
-        inflight.sentAt = fallbackNow();
+        inflight.sentAt = sentAt;
         inflight.missingTxAttempts = 1;
         inflight.fullBlockAttempts = 0;
         inflight.triedPeers.push_back(context.m_connectionId);
@@ -1295,7 +1297,7 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
     pending.request = arg;
     pending.missed_transactions.insert(req.missing_txs.begin(), req.missing_txs.end());
     pending.expectedBlockHash = blockHash;
-    pending.startedAt = fallbackNow();
+    pending.startedAt = sentAt;
     pending.liteSenderId = context.m_connectionId;
     context.m_pendingLiteBlock = pending;
 
@@ -1437,7 +1439,7 @@ bool CryptoNoteProtocolHandler::inflightFallbackTargets(const crypto::Hash &bloc
   return it != m_inflightBlockRequests.end() && it->second.peerId == peerId;
 }
 
-std::chrono::steady_clock::time_point CryptoNoteProtocolHandler::fallbackNow() const
+std::chrono::steady_clock::time_point CryptoNoteProtocolHandler::fallbackNowUnlocked() const
 {
   if (m_fallbackNowOverride)
   {
@@ -1454,7 +1456,7 @@ size_t CryptoNoteProtocolHandler::inflightCountUnlocked() const
 void CryptoNoteProtocolHandler::recordBlockAnnouncer(const crypto::Hash &blockHash, const boost::uuids::uuid &connectionId)
 {
   std::lock_guard<std::mutex> lock(m_fallbackMutex);
-  const std::chrono::steady_clock::time_point now = fallbackNow();
+  const std::chrono::steady_clock::time_point now = fallbackNowUnlocked();
   for (std::unordered_map<crypto::Hash, AnnouncerSet, boost::hash<crypto::Hash>>::iterator it = m_blockAnnouncers.begin(); it != m_blockAnnouncers.end();)
   {
     const int age = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - it->second.firstSeen).count());
@@ -1606,7 +1608,7 @@ void CryptoNoteProtocolHandler::startFullBlockFallback(const crypto::Hash &block
     inflight.kind = fallbackFullBlock;
     inflight.peerId = target;
     inflight.generation = ++m_nextFallbackGeneration;
-    inflight.sentAt = fallbackNow();
+    inflight.sentAt = fallbackNowUnlocked();
     inflight.missingTxAttempts = memory.missingTxAttempts;
     inflight.fullBlockAttempts = memory.fullBlockAttempts;
     inflight.triedPeers = memory.triedPeers;
@@ -1633,9 +1635,9 @@ void CryptoNoteProtocolHandler::expireFallbackAttempts()
     FallbackKind kind;
   };
   std::vector<ExpiredAttempt> expired;
-  const std::chrono::steady_clock::time_point now = fallbackNow();
   {
     std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    const std::chrono::steady_clock::time_point now = fallbackNowUnlocked();
     for (std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator it = m_inflightBlockRequests.begin();
          it != m_inflightBlockRequests.end();)
     {
@@ -1675,7 +1677,7 @@ void CryptoNoteProtocolHandler::expireFallbackAttempts()
 bool CryptoNoteProtocolHandler::allowNotifyRate(const boost::uuids::uuid &connectionId, bool liteBlock)
 {
   std::lock_guard<std::mutex> lock(m_fallbackMutex);
-  const std::chrono::steady_clock::time_point now = fallbackNow();
+  const std::chrono::steady_clock::time_point now = fallbackNowUnlocked();
   PeerRateWindow &window = m_peerRates[connectionId];
   std::vector<std::chrono::steady_clock::time_point> &times = liteBlock ? window.liteBlockTimes : window.missingTxTimes;
   const size_t limit = liteBlock ? kMaxLiteBlocksPerWindow : kMaxMissingTxNotifiesPerWindow;

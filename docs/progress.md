@@ -581,4 +581,25 @@ Not required. Multi-hash abandonment on one disconnect is covered by the unit te
 
 ### Next
 
+
+
+## 2026-12-07 — Slice 2.9 (fallback flag and test clock data race)
+
+Corrective, hygiene only. The daemon writes the fallback flag once at startup, before the p2p server starts, so there was no live exposure. The unlocked reads were still a formal data race.
+
+### What changed
+
+- `m_liteBlockFallbackEnabled` is now `std::atomic<bool>`. It was a plain `bool`, written by `setLiteBlockFallbackEnabled` and read by `doPushLiteBlock` and `startFullBlockFallback` without `m_fallbackMutex`.
+- `fallbackNow` is renamed `fallbackNowUnlocked`, and every caller holds `m_fallbackMutex`. It reads `m_fallbackNowOverride`, which the test setter writes under that mutex. `expireFallbackAttempts` now reads the clock inside its locked block. `doPushLiteBlock` reuses the inflight `sentAt` for `pending.startedAt`.
+
+### Checks
+
+Passed 2026-12-07: 23 tests, filter `LiteBlockRelay*` (`make UnitTests` in the existing `build` tree, then `./build/tests/unit_tests --gtest_filter='LiteBlockRelay*'`).
+
+### Live result
+
+Not required. No behavior change. The flag can still only be set from `--disable-lite-block-fallback` at startup.
+
+### Next
+
 Slice 2.95 (multisig output scan). P2P advertise bump to 3 is a separate slice after 2.9 is released and adopted.
