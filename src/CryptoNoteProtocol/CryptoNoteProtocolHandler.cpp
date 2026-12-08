@@ -991,17 +991,6 @@ void CryptoNoteProtocolHandler::relay_block(NOTIFY_NEW_BLOCK::request &arg)
 
 void CryptoNoteProtocolHandler::relayBlockSplit(NOTIFY_NEW_BLOCK::request &arg, const boost::uuids::uuid *excludeId)
 {
-  NOTIFY_NEW_LITE_BLOCK::request lite_arg;
-  lite_arg.current_blockchain_height = arg.current_blockchain_height;
-  lite_arg.block = arg.b.block;
-  lite_arg.hop = arg.hop;
-
-  auto buf = LevinProtocol::encode(arg);
-  auto lite_buf = LevinProtocol::encode(lite_arg);
-
-  logger(logging::DEBUGGING) << "NOTIFY_NEW_BLOCK - MSG_SIZE = " << buf.size();
-  logger(logging::DEBUGGING) << "NOTIFY_NEW_LITE_BLOCK - MSG_SIZE = " << lite_buf.size();
-
   std::list<boost::uuids::uuid> liteBlockConnections;
   std::list<boost::uuids::uuid> normalBlockConnections;
 
@@ -1024,12 +1013,20 @@ void CryptoNoteProtocolHandler::relayBlockSplit(NOTIFY_NEW_BLOCK::request &arg, 
 
   if (!liteBlockConnections.empty())
   {
-    m_p2p->externalRelayNotifyToList(NOTIFY_NEW_LITE_BLOCK::ID, lite_buf, liteBlockConnections);
+    NOTIFY_NEW_LITE_BLOCK::request liteArg;
+    liteArg.current_blockchain_height = arg.current_blockchain_height;
+    liteArg.block = arg.b.block;
+    liteArg.hop = arg.hop;
+    auto liteBuf = LevinProtocol::encode(liteArg);
+    logger(logging::DEBUGGING) << "NOTIFY_NEW_LITE_BLOCK - MSG_SIZE = " << liteBuf.size();
+    m_p2p->externalRelayNotifyToList(NOTIFY_NEW_LITE_BLOCK::ID, liteBuf, liteBlockConnections);
   }
 
   if (!normalBlockConnections.empty())
   {
-    m_p2p->externalRelayNotifyToList(NOTIFY_NEW_BLOCK::ID, buf, normalBlockConnections);
+    auto fullBuf = LevinProtocol::encode(arg);
+    logger(logging::DEBUGGING) << "NOTIFY_NEW_BLOCK - MSG_SIZE = " << fullBuf.size();
+    m_p2p->externalRelayNotifyToList(NOTIFY_NEW_BLOCK::ID, fullBuf, normalBlockConnections);
   }
 }
 
