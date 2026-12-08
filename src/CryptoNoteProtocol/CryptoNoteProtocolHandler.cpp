@@ -30,7 +30,7 @@ using namespace common;
 namespace cn
 {
 
-static_assert(P2P_CURRENT_VERSION == 1, "Slice 2.9 keeps the advertised P2P version at 1");
+static_assert(P2P_CURRENT_VERSION == 3, "Slice 2.92 advertises P2P version 3 for lite-block relay");
 
 namespace
 {

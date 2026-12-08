@@ -656,3 +656,52 @@ Not required. Counter attribution only. Peer shutdown and the full-block fallbac
 ### Next
 
 Slice 2.95 (multisig output scan).
+
+## 2026-12-07 — Slice 2.9 (post-hardening private-mesh retest)
+
+Status: done. Retest after the post-close protocol fixes (fallback demux, disconnect reschedule, timeout counters, encode-only-for-receivers). `P2P_CURRENT_VERSION` stays 1.
+
+### Setup
+
+Same exclusive-mesh recipe as the earlier Phase 5 run: A = v1 snapshot, B = advertise-3 snapshot, C = advertise-3 + temporary skip of `requestMissingPoolTransactions`. Ports 15501–15503 / 16601–16603. Source patches reverted; data dir and snapshot binaries removed after the run.
+
+### Checks
+
+Passed 2026-12-07: 23 tests, filter `LiteBlockRelay*`.
+
+### Live result
+
+1. **First-announcement split** — B mined; `msg 2:2001` to A (`15501`); `msg 2:2009` to C (`15503`).
+2. **Missing-tx happy path** — C empty pool; lite from B → `msg 2:2010` → missing tx filled → block added (tx `1c91c8d5…`).
+3. **Sender cannot supply → other-peer full block** — automatic `kill -STOP` on B at C’s `msg 2:2010`; after the missing-tx timeout, C sent `msg 2:2003` to A, received full objects, and added the block (tx `d93eb141…`).
+
+### Cleanup
+
+Stopped A/B/C, removed local Phase 5 data dir and snapshot binaries (`conceal-daemon-v1`, `conceal-daemon-v3`, `conceal-daemon-v3-nopool`). Source left at `node_data.version = cn::P2P_CURRENT_VERSION` with no pool-sync skip.
+
+### Next
+
+Slice 2.92 (advertise P2P version 3), then slice 2.95 (multisig output scan).
+
+## 2026-12-07 — Slice 2.92 (advertise P2P version 3)
+
+Status: done. `P2P_CURRENT_VERSION` is 3. `P2P_MINIMUM_VERSION` stays 1. `P2P_LITE_BLOCKS_PROPOGATION_VERSION` stays 3. Decision: [DEC-0010](DECISIONS.md). The temporary advertise-1 hold from slice 2.9 / [DEC-0008](DECISIONS.md) was for mixed v1/v3 testing; unit tests and the live private mesh lifted that gate.
+
+### What changed
+
+- Handshake advertise uses version 3, so upgraded peers exchange lite blocks on first announcement.
+- Peers below version 3 still receive `NOTIFY_NEW_BLOCK` from the existing split.
+- Static asserts and `LiteBlockRelayVersion.CurrentVersionIs3` track the new constant.
+
+### Checks
+
+Passed 2026-12-07: 23 tests, filter `LiteBlockRelay*`. From the repo root:
+
+```text
+cmake --build build --target UnitTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter='LiteBlockRelay*'
+```
+
+### Next
+
+Slice 2.95 (multisig output scan).

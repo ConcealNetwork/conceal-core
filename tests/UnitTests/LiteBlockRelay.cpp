@@ -26,7 +26,7 @@
 
 namespace {
 
-static_assert(cn::P2P_CURRENT_VERSION == 1, "Slice 2.9 keeps the advertised P2P version at 1");
+static_assert(cn::P2P_CURRENT_VERSION == 3, "Slice 2.92 advertises P2P version 3 for lite-block relay");
 
 class RelayCore : public ICoreStub {
 public:
@@ -231,8 +231,8 @@ public:
   LiteBlockRelayTest() : handler(core.currency(), dispatcher, core, &p2p, logger) {}
 };
 
-TEST(LiteBlockRelayVersion, CurrentVersionStays1) {
-  EXPECT_EQ(1u, static_cast<unsigned>(cn::P2P_CURRENT_VERSION));
+TEST(LiteBlockRelayVersion, CurrentVersionIs3) {
+  EXPECT_EQ(3u, static_cast<unsigned>(cn::P2P_CURRENT_VERSION));
   EXPECT_EQ(1u, static_cast<unsigned>(cn::P2P_MINIMUM_VERSION));
   EXPECT_EQ(3u, static_cast<unsigned>(cn::P2P_LITE_BLOCKS_PROPOGATION_VERSION));
 }

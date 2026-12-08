@@ -639,31 +639,31 @@ None for this decision.
 
 ---
 
-### DEC-0008: Lite-block fallback stays on protocol version 1
+### DEC-0008: Lite-block fallback with mixed-version testing hold
 
 - Date: 2026-12-05
-- Status: Accepted
+- Status: Accepted (temporary advertise-1 testing hold closed by [DEC-0010](DECISIONS.md))
 - Owners: @Acktarius / Conceal Core maintainers
 - Related work: [roadmap.md](roadmap.md) slice 2.9, [progress.md](progress.md) 2026-12-05 / 2026-12-06 / 2026-12-07 slice 2.9 entries
 - Supersedes: none
-- Superseded by: none
+- Superseded by: [DEC-0010](DECISIONS.md) for the temporary `P2P_CURRENT_VERSION = 1` testing hold only. Relay/fallback behaviour in this entry remains in force.
 - Tags: `p2p`, `relay`, `compatibility`
 
 #### Context
 
-`relay_block` sorted peers into a lite list and a full-block list, then sent the full block with `externalRelayNotifyToAll`. One older peer made every peer receive `NOTIFY_NEW_BLOCK`. A lite peer that could not rebuild had no way to ask a different peer for the full block. `P2P_CURRENT_VERSION` is 1. `P2P_LITE_BLOCKS_PROPOGATION_VERSION` is 3.
+`relay_block` sorted peers into a lite list and a full-block list, then sent the full block with `externalRelayNotifyToAll`. One older peer made every peer receive `NOTIFY_NEW_BLOCK`. A lite peer that could not rebuild had no way to ask a different peer for the full block. `P2P_CURRENT_VERSION` was 1. `P2P_LITE_BLOCKS_PROPOGATION_VERSION` is 3.
 
 #### Decision
 
 - First announcement: `NOTIFY_NEW_BLOCK` only to peers below version 3, `NOTIFY_NEW_LITE_BLOCK` only to peers at version 3 or higher. Both use `externalRelayNotifyToList`.
 - One `NOTIFY_MISSING_TXS` goes to the lite sender. If that sender cannot return every requested transaction, close that connection and request the full block from a different announcer with the existing `NOTIFY_REQUEST_GET_OBJECTS` / `NOTIFY_RESPONSE_GET_OBJECTS` messages. The same other-peer request is used when the rebuilt hash differs.
 - Handle that single-block response before the sync checks. Never two requests for one block hash at once. One missing-transaction try, then at most two full-block tries, each to a different connection. Timeouts are 20 seconds from `on_idle`.
-- `P2P_CURRENT_VERSION` stays 1 in this slice. The version bump ships only after slice 2.9 is released and adopted, as its own slice.
+- For slice 2.9 only, keep `P2P_CURRENT_VERSION` at 1 as a **temporary testing hold** so live meshes can prove version-1 peers stay compatible with version-3 announcers (full block to older peers, lite to upgraded peers). The advertise bump to 3 is a separate follow-up once that mixed-version proof is done.
 - `--disable-lite-block-fallback` disables only the fallback. The list split stays on. Default is fallback enabled.
 
 #### Rationale
 
-The wire messages already exist, so older peers can answer a one-block `NOTIFY_REQUEST_GET_OBJECTS` without a new command id. The sync response path drops connections on checks that do not apply to a one-off tip fetch, so that path stays untouched and the fallback is demultiplexed first. Raising `P2P_CURRENT_VERSION` before this relay behavior is in the wild would advertise version 3 before the fallback exists.
+The wire messages already exist, so older peers can answer a one-block `NOTIFY_REQUEST_GET_OBJECTS` without a new command id. The sync response path drops connections on checks that do not apply to a one-off tip fetch, so that path stays untouched and the fallback is demultiplexed first. Holding advertise at 1 during 2.9 is for interop testing, not a permanent product default: it lets operators run stock v1 peers beside temporary advertise-3 builds before the tree itself advertises 3.
 
 #### Consequences
 
@@ -671,18 +671,19 @@ The wire messages already exist, so older peers can answer a one-block `NOTIFY_R
 - A peer that claims version 3 and cannot rebuild can still obtain the full block from another announcer, including a version 3 announcer.
 - Orphan blocks stay on the existing sync path. Proof-of-work failure does not start a rebuild and does not add a fail score.
 - Operators can turn the fallback off without reverting the list split.
+- After mixed-version unit and live private-mesh proof, the testing hold ends and [DEC-0010](DECISIONS.md) raises `P2P_CURRENT_VERSION` to 3.
 
 #### Compatibility impact
 
-Low. No consensus change. No new Levin command. Advertised P2P version stays 1. Peers that already speak the get-objects messages can serve the one-block fallback.
+Low. No consensus change. No new Levin command. During the 2.9 testing hold the tree still advertised 1. Peers that already speak the get-objects messages can serve the one-block fallback.
 
 #### Open questions
 
-None for this decision. The private-chain three-daemon run is recorded in [progress.md](progress.md) (2026-12-07).
+None for this decision. The private-chain three-daemon run is recorded in [progress.md](progress.md) (2026-12-07). That run, the post-hardening retest, and `LiteBlockRelay*` coverage lifted the advertise-1 testing hold.
 
 #### Documentation impact
 
-- [roadmap.md](roadmap.md) — slice 2.9 is done. Version bump remains a later slice.
+- [roadmap.md](roadmap.md) — slice 2.9 is done. Advertise bump is slice 2.92.
 - [progress.md](progress.md) — 2026-12-05 / 2026-12-06 / 2026-12-07 slice 2.9 entries.
 - This entry.
 
@@ -727,6 +728,53 @@ Static review of `src/Common/StringBuffer.h` and `src/crypto/crypto.cpp`.
 
 - [roadmap.md](roadmap.md) — slice 2.91 ✅.
 - [progress.md](progress.md) — 2026-12-07 slice 2.91 entry.
+- This entry.
+
+---
+
+### DEC-0010: Advertise P2P version 3
+
+- Date: 2026-12-07
+- Status: Accepted
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [roadmap.md](roadmap.md) slice 2.92, [progress.md](progress.md) 2026-12-07 slice 2.92 entry, [DEC-0008](DECISIONS.md)
+- Supersedes: the temporary advertise-1 testing hold in [DEC-0008](DECISIONS.md)
+- Superseded by: none
+- Tags: `p2p`, `relay`, `compatibility`
+
+#### Context
+
+Slice 2.9 kept `P2P_CURRENT_VERSION` at 1 on purpose so mixed-version testing could run: stock advertise-1 peers beside temporary advertise-3 builds, proving full block to older peers and lite path / missing-tx / fallback for version-3 peers. That gate is lifted: `LiteBlockRelay*` (23 tests), the private-mesh Phase 5 run, and the post-hardening retest are recorded in [progress.md](progress.md).
+
+#### Decision
+
+- Set `P2P_CURRENT_VERSION` to 3 so new builds advertise the lite-block protocol version.
+- Keep `P2P_MINIMUM_VERSION` at 1 so older peers remain connectable.
+- Keep `P2P_LITE_BLOCKS_PROPOGATION_VERSION` at 3. Peers below 3 still get `NOTIFY_NEW_BLOCK` on first announcement.
+
+#### Rationale
+
+The hold at 1 was a testing gate, not the end state. Mixed v1/v3 interop is proven. Advertising 3 is how upgraded nodes start sending and receiving lite blocks among themselves, while the 2.9 split still serves older peers full blocks.
+
+#### Consequences
+
+- Two upgraded peers exchange `NOTIFY_NEW_LITE_BLOCK` on first announcement.
+- A peer still on version 1 continues to receive `NOTIFY_NEW_BLOCK` from upgraded announcers.
+- Handshake upgrade-window checks now treat 3 as current; remote versions far ahead of 3 still trip the existing window logic.
+
+#### Compatibility impact
+
+Low to medium. No consensus change. No new Levin command. Mixed meshes (v1 + v3) remain supported via the version split proven under the 2.9 testing hold.
+
+#### Open questions
+
+None.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.92 ✅.
+- [progress.md](progress.md) — 2026-12-07 slice 2.92 entry.
+- [DEC-0008](DECISIONS.md) — temporary advertise-1 testing hold closed by this entry.
 - This entry.
 
 ---
