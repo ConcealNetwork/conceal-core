@@ -459,8 +459,9 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
   KeyImage crypto_ops::scalarmultKey(const KeyImage & P, const KeyImage & a) {
     ge_p3 A;
     ge_p2 R;
-    // maybe use assert instead?
-    ge_frombytes_vartime(&A, reinterpret_cast<const unsigned char*>(&P));
+    if (ge_frombytes_vartime(&A, reinterpret_cast<const unsigned char*>(&P)) != 0) {
+      return KeyImage();
+    }
     ge_scalarmult(&R, reinterpret_cast<const unsigned char*>(&a), &A);
     KeyImage aP;
     ge_tobytes(reinterpret_cast<unsigned char*>(&aP), &R);
