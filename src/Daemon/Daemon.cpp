@@ -319,8 +319,10 @@ int main(int argc, char* argv[])
 
 	    if (!vk_str.empty())
       {
-        rpcServer.setViewKey(vk_str);
-        logger(INFO, BRIGHT_YELLOW) << "Secret view key set: " << vk_str;
+        if (rpcServer.setViewKey(vk_str))
+        {
+          logger(INFO, BRIGHT_YELLOW) << "Secret view key set.";
+        }
       }
     }
  
