@@ -398,7 +398,7 @@ The first announcement is split by the peer's handshake version. Peers below ver
 - A lite peer that is missing transactions asks the sender once (`NOTIFY_MISSING_TXS`). If that sender cannot return every hash, that connection closes and the receiver asks a different announcer for the full block with one-hash `NOTIFY_REQUEST_GET_OBJECTS`. The response is handled before the sync checks. The same fallback is used when the rebuilt hash differs.
 - A block already on the chain, or finished by another peer, clears the pending lite block and starts no new request. A missing parent stays the orphan path (`stateSynchronizing` and `NOTIFY_REQUEST_CHAIN`). Proof-of-work failure rejects the block and does not rebuild. A transaction body whose hash is not in the pending set does not fill that request.
 - One request at a time per block hash. Timeouts run from `on_idle` (20 seconds). One missing-transaction try, then at most two full-block tries, each to a different peer. No same-connection retry for that hash.
-- `--disable-lite-block-fallback` turns off only the fallback. Default is fallback on. The list split stays on. Counters: missing-tx close, fallback start/success/timeout, stale response ignored, rate-limit hit, fallback disabled.
+- `--disable-lite-block-fallback` turns off only the fallback. Default is fallback on. The list split stays on. Counters at this date: missing-tx close, fallback start/success/timeout, stale response ignored, rate-limit hit, fallback disabled. Timeout and success were later split by kind; see the 2026-12-07 kind-specific counter entry.
 
 ### Checks
 
@@ -625,6 +625,33 @@ cmake --build build --target UnitTests -j$(nproc)
 ### Live result
 
 Not required. No protocol or wire change.
+
+### Next
+
+Slice 2.95 (multisig output scan).
+
+## 2026-12-07 — Slice 2.9 (kind-specific fallback counters)
+
+Corrective. `fullBlockFallbackTimeout` was incremented for every expired inflight entry, including a missing-tx wait. `fullBlockFallbackSuccess` stayed limited to a full-block inflight, and a completed missing-tx reply erased that inflight before acceptance, so the missing-tx path had no success count. `liteMissingTxClose` is unchanged: it counts a local failure to serve `NOTIFY_MISSING_TXS`, not this wait.
+
+### What changed
+
+- `missingTxFallbackTimeout` counts an expired `fallbackMissingTx` entry. `fullBlockFallbackTimeout` counts only an expired `fallbackFullBlock` entry.
+- `missingTxFallbackSuccess` counts when that missing-tx reply is followed by block add or already-exists, and when `noteBlockAccepted` still finds a missing-tx inflight (the block arrived another way).
+- `fullBlockFallbackSuccess` is unchanged.
+
+### Checks
+
+Passed 2026-12-07: 23 tests, filter `LiteBlockRelay*`. From the repo root:
+
+```text
+cmake --build build --target UnitTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter='LiteBlockRelay*'
+```
+
+### Live result
+
+Not required. Counter attribution only. Peer shutdown and the full-block fallback after a missing-tx timeout are unchanged.
 
 ### Next
 

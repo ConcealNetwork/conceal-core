@@ -84,6 +84,8 @@ namespace cn
     struct LiteBlockRelayStats
     {
       uint64_t liteMissingTxClose;
+      uint64_t missingTxFallbackSuccess;
+      uint64_t missingTxFallbackTimeout;
       uint64_t fullBlockFallbackStart;
       uint64_t fullBlockFallbackSuccess;
       uint64_t fullBlockFallbackTimeout;

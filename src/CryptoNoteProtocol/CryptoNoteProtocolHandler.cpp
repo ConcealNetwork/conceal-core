@@ -1326,9 +1326,15 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
     }
   }
 
+  bool countMissingTxSuccess = false;
   context.m_pendingLiteBlock = boost::none;
   {
     std::lock_guard<std::mutex> lock(m_fallbackMutex);
+    std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator inflight = m_inflightBlockRequests.find(blockHash);
+    if (inflight != m_inflightBlockRequests.end() && inflight->second.kind == fallbackMissingTx)
+    {
+      countMissingTxSuccess = true;
+    }
     m_inflightBlockRequests.erase(blockHash);
   }
 
@@ -1364,6 +1370,11 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
     {
       full.b.txs.push_back(asString(txBlob));
     }
+    if (countMissingTxSuccess)
+    {
+      std::lock_guard<std::mutex> lock(m_fallbackMutex);
+      ++m_liteBlockRelayStats.missingTxFallbackSuccess;
+    }
     noteBlockAccepted(blockHash);
     relayBlockSplit(full, &context.m_connectionId);
     if (bvc.m_switched_to_alt_chain)
@@ -1382,6 +1393,11 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
   }
   else if (bvc.m_already_exists)
   {
+    if (countMissingTxSuccess)
+    {
+      std::lock_guard<std::mutex> lock(m_fallbackMutex);
+      ++m_liteBlockRelayStats.missingTxFallbackSuccess;
+    }
     noteBlockAccepted(blockHash);
   }
 
@@ -1504,9 +1520,16 @@ void CryptoNoteProtocolHandler::noteBlockAccepted(const crypto::Hash &blockHash)
   {
     std::lock_guard<std::mutex> lock(m_fallbackMutex);
     std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator inflight = m_inflightBlockRequests.find(blockHash);
-    if (inflight != m_inflightBlockRequests.end() && inflight->second.kind == fallbackFullBlock)
+    if (inflight != m_inflightBlockRequests.end())
     {
-      ++m_liteBlockRelayStats.fullBlockFallbackSuccess;
+      if (inflight->second.kind == fallbackFullBlock)
+      {
+        ++m_liteBlockRelayStats.fullBlockFallbackSuccess;
+      }
+      else if (inflight->second.kind == fallbackMissingTx)
+      {
+        ++m_liteBlockRelayStats.missingTxFallbackSuccess;
+      }
     }
     m_inflightBlockRequests.erase(blockHash);
     m_attemptMemory.erase(blockHash);
@@ -1646,7 +1669,14 @@ void CryptoNoteProtocolHandler::expireFallbackAttempts()
         item.peerId = it->second.peerId;
         item.kind = it->second.kind;
         expired.push_back(item);
-        ++m_liteBlockRelayStats.fullBlockFallbackTimeout;
+        if (it->second.kind == fallbackMissingTx)
+        {
+          ++m_liteBlockRelayStats.missingTxFallbackTimeout;
+        }
+        else if (it->second.kind == fallbackFullBlock)
+        {
+          ++m_liteBlockRelayStats.fullBlockFallbackTimeout;
+        }
         it = m_inflightBlockRequests.erase(it);
       }
       else

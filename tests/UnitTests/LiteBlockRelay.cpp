@@ -458,6 +458,10 @@ TEST_F(LiteBlockRelayTest, BlockFinishedByAnotherPeerClearsPending) {
   post(handler, cn::NOTIFY_NEW_BLOCK::ID, cn::LevinProtocol::encode(full), other);
   EXPECT_FALSE(sender.m_pendingLiteBlock);
   EXPECT_EQ(0, p2p.countCommand(cn::NOTIFY_REQUEST_GET_OBJECTS::ID));
+  EXPECT_EQ(1u, handler.liteBlockRelayStats().missingTxFallbackSuccess);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().fullBlockFallbackSuccess);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().missingTxFallbackTimeout);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().fullBlockFallbackTimeout);
 }
 
 TEST_F(LiteBlockRelayTest, BlockAlreadyOnChainStartsNoRequest) {
@@ -544,6 +548,10 @@ TEST_F(LiteBlockRelayTest, LooseTransactionKeepsItsOwnPath) {
   EXPECT_TRUE(core.known);
   EXPECT_FALSE(peer.m_pendingLiteBlock);
   EXPECT_GT(core.looseTxCount, before);
+  EXPECT_EQ(1u, handler.liteBlockRelayStats().missingTxFallbackSuccess);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().fullBlockFallbackSuccess);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().missingTxFallbackTimeout);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().fullBlockFallbackTimeout);
 }
 
 TEST_F(LiteBlockRelayTest, TimeoutAndAttemptCapDoNotDuplicateOrLoop) {
@@ -576,13 +584,21 @@ TEST_F(LiteBlockRelayTest, TimeoutAndAttemptCapDoNotDuplicateOrLoop) {
   handler.setLiteBlockFallbackNowForTest(start + std::chrono::seconds(21));
   handler.on_idle();
   EXPECT_EQ(1, p2p.countCommand(cn::NOTIFY_REQUEST_GET_OBJECTS::ID));
+  EXPECT_EQ(1u, handler.liteBlockRelayStats().missingTxFallbackTimeout);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().fullBlockFallbackTimeout);
   handler.setLiteBlockFallbackNowForTest(start + std::chrono::seconds(42));
   handler.on_idle();
   EXPECT_EQ(2, p2p.countCommand(cn::NOTIFY_REQUEST_GET_OBJECTS::ID));
+  EXPECT_EQ(1u, handler.liteBlockRelayStats().missingTxFallbackTimeout);
+  EXPECT_EQ(1u, handler.liteBlockRelayStats().fullBlockFallbackTimeout);
   handler.setLiteBlockFallbackNowForTest(start + std::chrono::seconds(63));
   handler.on_idle();
   EXPECT_EQ(2, p2p.countCommand(cn::NOTIFY_REQUEST_GET_OBJECTS::ID));
   EXPECT_EQ(0, p2p.count(cn::NOTIFY_REQUEST_GET_OBJECTS::ID, sender.m_connectionId));
+  EXPECT_EQ(1u, handler.liteBlockRelayStats().missingTxFallbackTimeout);
+  EXPECT_EQ(2u, handler.liteBlockRelayStats().fullBlockFallbackTimeout);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().missingTxFallbackSuccess);
+  EXPECT_EQ(0u, handler.liteBlockRelayStats().fullBlockFallbackSuccess);
 }
 
 TEST_F(LiteBlockRelayTest, NoOtherAnnouncerEndsCleanly) {
