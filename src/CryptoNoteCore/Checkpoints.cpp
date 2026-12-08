@@ -118,7 +118,7 @@ bool Checkpoints::load_checkpoints_from_dns()
   std::string domain("checkpoints.conceal.id");
   if (m_testnet)
   {
-    domain = "testpoints.conceal.gq";
+    domain = "testpoints.conceal.id";
   }
   std::vector<std::string>records;
 
