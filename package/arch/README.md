@@ -22,7 +22,7 @@ read the commit ID for `--version`, and makepkg verifies the bundle's SHA256.
 From a checkout of the commit you want, as a normal user:
 
 ```bash
-sudo pacman -S --needed base-devel git cmake boost
+sudo pacman -S --needed base-devel git cmake boost unbound
 
 commit=$(git rev-parse HEAD)
 work=$(mktemp -d)
@@ -97,8 +97,8 @@ pkgdesc='Conceal Network command-line node and wallets (conceal-daemon, conceal-
 arch=('x86_64')
 url='https://github.com/ConcealNetwork/conceal-core'
 license=('MIT' 'LGPL-3.0-or-later' 'BSD-3-Clause' 'Apache-2.0')
-depends=('boost-libs' 'glibc' 'libgcc' 'libstdc++')
-makedepends=('boost' 'cmake' 'git')
+depends=('boost-libs' 'glibc' 'libgcc' 'libstdc++' 'unbound')
+makedepends=('boost' 'cmake' 'git' 'unbound')
 options=('!lto' '!debug')
 source=("git+https://github.com/ConcealNetwork/conceal-core.git#tag=$pkgver")
 sha256sums=('FILL-WITH-updpkgsums')

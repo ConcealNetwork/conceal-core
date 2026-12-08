@@ -13,4 +13,8 @@
 
 namespace common {
   bool fetch_dns_txt(const std::string domain, std::vector<std::string>&records);
+
+  /* Accept TXT records only when they validate against trustAnchor.
+     trustAnchor is one zone-file DS or DNSKEY line. On failure, records is empty. */
+  bool fetchDnsTxtSecure(const std::string& domain, const std::string& trustAnchor, std::vector<std::string>& records);
 }

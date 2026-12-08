@@ -1577,9 +1577,6 @@ namespace cn
         return false;
       }
 
-      /* in the absence of a better solution, we fetch checkpoints from dns records */
-      m_checkpoints.load_checkpoints_from_dns();
-
       if (!m_checkpoints.is_alternative_block_allowed(getCurrentBlockchainHeight(), block_height))
       {
         logger(DEBUGGING) << "Block with id: " << id << std::endl

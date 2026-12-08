@@ -225,6 +225,12 @@ namespace cn
 		"5.189.177.60:15500"
 	};
 
+	/* DS for conceal.id. Covers testpoints.conceal.id and checkpoints.conceal.id.
+	   A rollover of this key drops DNS checkpoints until the constant is updated.
+	   Hardcoded checkpoints stay in use. */
+	const char DNSSEC_CHECKPOINT_TRUST_ANCHOR[] =
+		"conceal.id. IN DS 1615 13 2 68A6B4DF489664F463CC6A33D12C2C5B427DFA97C82C9EEF8A60B4BF06F5FAE1";
+
 	struct CheckpointData
 	{
 		uint32_t height;

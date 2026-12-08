@@ -822,3 +822,55 @@ None. No wire or consensus change.
 - This entry.
 
 ---
+
+### DEC-0012: DNS checkpoint TXT must validate
+
+- Date: 2026-12-08
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: roadmap slice 2.94; [progress.md](progress.md) (2026-12-08 slice 2.94)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+Checkpoint TXT records are fetched at daemon startup and merged into the checkpoint set when the height is not already hardcoded. The previous lookup accepted any TXT string the resolver returned.
+
+#### Decision
+
+- Accept those TXT records only when libunbound reports the answer secure against `DNSSEC_CHECKPOINT_TRUST_ANCHOR` in `src/CryptoNoteConfig.h`.
+- The anchor is the DS for `conceal.id`: key tag 1615, algorithm 13, digest type 2.
+- If the lookup is missing, insecure, or bogus, add no DNS checkpoints. Hardcoded checkpoints stay.
+- Do not fall back to the unsigned TXT lookup.
+- Load DNS checkpoints at startup only.
+- Wallet alias lookup stays on the unsigned `fetch_dns_txt` path.
+- A rollover of this DS needs a new constant in a release. Until then, DNS checkpoints stay off.
+
+#### Rationale
+
+The zone signature is not checked by `res_query`. Pinning this DS means a different key, including one published later at the registry, does not become a checkpoint source until the binary is updated.
+
+#### Consequences
+
+- A signed TXT under this key can still name a fork block. That is the operational use of the testnet records.
+- CMake uses an installed libunbound when one is present. It searches the default paths, Homebrew's `unbound` prefix, `MINGW_PREFIX`, and the usual MSYS2 `ucrt64`, `mingw64`, and `clang64` roots.
+- Otherwise, on Unix, it downloads Unbound 1.22.0 and builds a static library. That path needs OpenSSL headers. On macOS, CMake asks Homebrew for `openssl@3` and links the static OpenSSL libraries plus a static expat. On other Unix systems it uses the system OpenSSL and builds expat only when that header is missing.
+- The Visual Studio generator does not compile libunbound. Those builds keep hardcoded checkpoints only, and the live DNSSEC tests are left out of that binary. An MSYS2 build links the environment's unbound package when it is installed.
+- A node built without libunbound keeps hardcoded checkpoints only.
+
+#### Compatibility impact
+
+No consensus change. Nodes that previously accepted unsigned TXT answers no longer do.
+
+#### Evidence
+
+`DnsCheckpointTxt.*` passed on 2026-12-08. The signed testnet TXT lines for heights 548795 and 551320 were accepted. A wrong digest and an empty anchor were rejected.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.94 ✅.
+- [progress.md](progress.md) — 2026-12-08 slice 2.94 entry.
+- [README.md](README.md), [packaging.md](packaging.md), and `tools/deploy.sh` — `libunbound-dev` build dependency.
+- This entry.
+
+---

@@ -121,7 +121,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pacman -S --noconfirm mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-boost-libs
+          pacman -S --noconfirm mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-boost-libs mingw-w64-ucrt-x86_64-unbound
 
       - name: Prepare version
         shell: powershell
@@ -156,6 +156,9 @@ jobs:
           if [ -f /ucrt64/bin/libgcc_s_seh-1.dll ]; then cp /ucrt64/bin/libgcc_s_seh-1.dll build/conceal; fi
           if [ -f /ucrt64/bin/libgcc_s_dw2-1.dll ]; then cp /ucrt64/bin/libgcc_s_dw2-1.dll build/conceal; fi
           if [ -f /ucrt64/bin/libwinpthread-1.dll ]; then cp /ucrt64/bin/libwinpthread-1.dll build/conceal; fi
+          for dll in /ucrt64/bin/libunbound*.dll /ucrt64/bin/libssl*.dll /ucrt64/bin/libcrypto*.dll /ucrt64/bin/libexpat*.dll; do
+            if [ -f "$dll" ]; then cp "$dll" build/conceal; fi
+          done
           cp build/tests/*_tests.exe build/conceal
 
       - name: Upload To GH Artifacts
@@ -444,8 +447,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          brew install boost
-          brew list --versions boost
+          brew install boost openssl@3
+          brew list --versions boost openssl@3
 
       - name: Build
         id: build

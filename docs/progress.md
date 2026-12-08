@@ -734,3 +734,39 @@ Not required. No protocol or wire change.
 ### Next
 
 Slice 2.95 (multisig output scan).
+
+## 2026-12-08 — Slice 2.94 (DNSSEC checkpoint TXT)
+
+Status: done. A DNS checkpoint TXT is added only when libunbound marks the answer secure against the pinned `conceal.id` DS. See [DEC-0012](DECISIONS.md). Roadmap: slice 2.94 ✅. Slice 2.93 stays the ring-signature scratch-buffer change.
+
+### What changed
+
+- `Checkpoints::load_checkpoints_from_dns` calls `fetchDnsTxtSecure` with `DNSSEC_CHECKPOINT_TRUST_ANCHOR`.
+- An empty anchor, a failed lookup, or an answer that is not secure leaves the record list empty. Hardcoded checkpoints stay.
+- Wallet alias lookup still uses `fetch_dns_txt`.
+- The daemon loads DNS checkpoints at startup. It no longer fetches them on every alternative block.
+- Without libunbound, the secure lookup is compiled as a stub that returns false.
+
+### Checks
+
+Passed 2026-12-08: 3 tests, filter `DnsCheckpointTxt.*`. From the repo root, with `libunbound-dev` installed:
+
+```text
+cmake -S . -B build -DBUILD_TESTS=ON
+cmake --build build --target UnitTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter='DnsCheckpointTxt.*'
+```
+
+`AcceptsSignedTestnetPins` kept the signed TXT lines for heights 548795 and 551320. `RejectsWrongTrustAnchor` and `RejectsEmptyTrustAnchor` returned false and an empty list.
+
+The same three tests passed again from a clean build directory that did not have libunbound installed. CMake downloaded Unbound 1.22.0, built it against the system OpenSSL, and linked that static library.
+
+Platform follow-up, same day. Arch packages depend on `unbound`, which ships the header and the shared library. CMake searches Homebrew and MSYS2 prefixes before it gives up. macOS CI installs `openssl@3` and, when `unbound` itself is not installed, builds Unbound 1.22.0 against the static OpenSSL libraries. The MSYS2 CI job installs `mingw-w64-ucrt-x86_64-unbound` and copies its runtime DLLs next to the test binaries. Visual Studio builds still do not compile this library, so those binaries keep hardcoded checkpoints only and omit the two live tests. `RejectsEmptyTrustAnchor` still runs there.
+
+### Live result
+
+The testnet checkpoint name validated under the DS in `DNSSEC_CHECKPOINT_TRUST_ANCHOR` (key tag 1615, algorithm 13, digest type 2). A different digest for the same name was rejected.
+
+### Next
+
+Slice 2.95 (multisig output scan).

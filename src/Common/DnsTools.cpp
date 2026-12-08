@@ -15,35 +15,32 @@
 // You should have received a copy of the GNU Lesser General Public License
 // along with Karbo. If not, see <http://www.gnu.org/licenses/>.
 
-#include <condition_variable>
-#include <future>
-#include <memory>
-#include <mutex>
-#include <sstream>
+#include "DnsTools.h"
+
+#include <cstring>
 #include <functional>
 #include <iostream>
-#include <cstring>
-#include <string>
 #include <map>
-#include <boost/program_options/variables_map.hpp>
-#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+#if defined(HAVE_UNBOUND) && !defined(__ANDROID__)
+#include <unbound.h>
+#endif
 #ifdef _WIN32
 #include <Windows.h>
-#include <io.h>
-//#include <crtdbg.h>
-//#include <winsock2.h>
-#include <windns.h>
 #include <Rpc.h>
+#include <windns.h>
 #else
-#include <arpa/nameser.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <arpa/nameser.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <resolv.h>
-#include <netdb.h>
 #include <unistd.h>
 #endif
-#include "DnsTools.h"
 
 namespace common {
 
@@ -132,6 +129,83 @@ namespace common {
 
 		return true;
 	}
+
+#endif
+
+#if defined(HAVE_UNBOUND) && !defined(__ANDROID__)
+
+namespace {
+
+void appendTxtRdata(const char* data, int length, std::vector<std::string>& records)
+{
+	int offset = 0;
+	while (offset < length) {
+		const int txtLen = static_cast<unsigned char>(data[offset]);
+		if (txtLen <= 0 || offset + 1 + txtLen > length) {
+			break;
+		}
+		records.push_back(std::string(data + offset + 1, static_cast<std::size_t>(txtLen)));
+		offset += 1 + txtLen;
+	}
+}
+
+struct UbCtxDeleter {
+	void operator()(ub_ctx* ctx) const
+	{
+		if (ctx != NULL) {
+			ub_ctx_delete(ctx);
+		}
+	}
+};
+
+struct UbResultDeleter {
+	void operator()(ub_result* result) const
+	{
+		if (result != NULL) {
+			ub_resolve_free(result);
+		}
+	}
+};
+
+}
+
+bool fetchDnsTxtSecure(const std::string& domain, const std::string& trustAnchor, std::vector<std::string>& records)
+{
+	records.clear();
+	if (domain.empty() || trustAnchor.empty()) {
+		return false;
+	}
+
+	std::unique_ptr<ub_ctx, UbCtxDeleter> ctx(ub_ctx_create());
+	if (!ctx) {
+		return false;
+	}
+	if (ub_ctx_add_ta(ctx.get(), trustAnchor.c_str()) != 0) {
+		return false;
+	}
+
+	ub_result* raw = NULL;
+	const int rv = ub_resolve(ctx.get(), domain.c_str(), 16 /* TXT */, 1 /* IN */, &raw);
+	std::unique_ptr<ub_result, UbResultDeleter> result(raw);
+	if (rv != 0 || !result || !result->secure || result->bogus || !result->havedata || result->data == NULL) {
+		return false;
+	}
+
+	for (int i = 0; result->data[i] != NULL; ++i) {
+		appendTxtRdata(result->data[i], result->len[i], records);
+	}
+	return !records.empty();
+}
+
+#else
+
+bool fetchDnsTxtSecure(const std::string& domain, const std::string& trustAnchor, std::vector<std::string>& records)
+{
+	(void)domain;
+	(void)trustAnchor;
+	records.clear();
+	return false;
+}
 
 #endif
 

@@ -205,18 +205,20 @@ With `STATIC=OFF`, Linux builds request these Boost components:
 `program_options`. `system` is not requested (header-only since Boost 1.69).
 Only some of the listed components are still separate shared libraries. The
 rest are header-only in current Boost. The binaries also need `libresolv`,
-`libstdc++`, `libgcc_s`, and `libc`. There is no OpenSSL, zlib, or database
-dependency.
+`libstdc++`, `libgcc_s`, and `libc`. There is no direct OpenSSL, zlib, or
+database dependency. As of 2026-12-08 the Arch package also depends on
+`unbound` so the daemon can validate DNS checkpoint TXT records.
 
 ### Arch
 
-- `depends=('boost-libs' 'glibc' 'libgcc' 'libstdc++')`
-- `makedepends=('boost' 'cmake' 'git')`, plus `base-devel`
+- `depends=('boost-libs' 'glibc' 'libgcc' 'libstdc++' 'unbound')`
+- `makedepends=('boost' 'cmake' 'git' 'unbound')`, plus `base-devel`
 
-Arch splits `gcc-libs` into `libgcc` and `libstdc++`. `namcap` reports
-exactly those four runtime packages on the 2026-10-29 build, which linked
-`libboost_filesystem` and `libboost_program_options` from Boost 1.92.
-`pacman -U` installs missing dependencies from the configured repositories.
+Arch splits `gcc-libs` into `libgcc` and `libstdc++`. `namcap` on the
+2026-10-29 build reported the four runtime packages from that date, which
+linked `libboost_filesystem` and `libboost_program_options` from Boost 1.92.
+The `unbound` dependency was added on 2026-12-08 with slice 2.94. `pacman -U`
+installs missing dependencies from the configured repositories.
 
 ### Debian and Ubuntu
 
@@ -225,12 +227,13 @@ The build installs the prerequisite set from [README.md](../README.md) and
 `check.yml` and the packaging tools:
 
 ```bash
-sudo apt-get install -y build-essential python3-dev gcc g++ git cmake libboost-all-dev debhelper lintian
+sudo apt-get install -y build-essential python3-dev gcc g++ git cmake libboost-all-dev libunbound-dev debhelper lintian
 ```
 
-- `Build-Depends`: `debhelper-compat (= 13), cmake, git, libboost-all-dev, python3-dev`.
+- `Build-Depends`: `debhelper-compat (= 13), cmake, git, libboost-all-dev, libunbound-dev, python3-dev`.
   `build-essential`, `gcc`, and `g++` are implied in a Debian build and are
   not listed.
+- Last updated 2026-12-08 because slice 2.94 links libunbound for DNS checkpoint TXT validation ([DEC-0012](DECISIONS.md)). If `libunbound` is not installed, CMake downloads Unbound 1.22.0 and builds it statically against the system OpenSSL. That path needs OpenSSL headers (`libssl-dev`), which the Ubuntu CI images already have. Expat is built the same way when its headers are missing. A build that links the static library does not add a libunbound package to `Depends`. Installing `libunbound-dev` instead uses the shared library, and `dh_shlibdeps` then records that runtime package. The 2026-10-29 `Depends` table below was recorded before either link.
 - `Depends: ${shlibs:Depends}, ${misc:Depends}`. `dh_shlibdeps` writes the
   real runtime packages, such as `libboost-filesystem1.83.0`, `libstdc++6`,
   `libc6`, and `libgcc-s1`. Those package names include the Boost version, so

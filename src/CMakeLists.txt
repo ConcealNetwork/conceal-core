@@ -67,6 +67,9 @@ if (MINGW)
   target_link_libraries(System ws2_32)
 endif ()
 
+include(${CMAKE_SOURCE_DIR}/cmake/Unbound.cmake)
+conceal_use_unbound(Common)
+
 target_link_libraries(ConcealDaemon CryptoNoteCore P2P Rpc System Http Logging Common crypto libminiupnpc-static BlockchainExplorer ${Boost_LIBRARIES} Serialization)
 target_link_libraries(ConcealWallet Wallet NodeRpcProxy Transfers Rpc Http CryptoNoteCore System Logging Common crypto ${Boost_LIBRARIES} Serialization Mnemonics)
 target_link_libraries(ConcealWalletd PaymentGate JsonRpcServer Wallet NodeRpcProxy Transfers CryptoNoteCore crypto P2P Rpc Http System Logging Common InProcessNode libminiupnpc-static BlockchainExplorer ${Boost_LIBRARIES} Serialization)
