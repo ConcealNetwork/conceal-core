@@ -105,7 +105,9 @@ function(conceal_use_unbound target)
     message(STATUS "Using installed libunbound: ${UNBOUND_LIBRARY}")
     target_include_directories(${target} PUBLIC ${UNBOUND_INCLUDE_DIR})
     target_compile_definitions(${target} PUBLIC HAVE_UNBOUND=1)
-    target_link_libraries(${target} PUBLIC ${UNBOUND_LIBRARY})
+    # Plain signature. MinGW already links Common that way (dnsapi), and CMake
+    # rejects mixing it with PUBLIC. The plain form still propagates to dependents.
+    target_link_libraries(${target} ${UNBOUND_LIBRARY})
     return()
   endif()
 
@@ -208,7 +210,8 @@ function(conceal_use_unbound target)
   add_dependencies(${target} unbound_ext)
   target_include_directories(${target} PUBLIC "${CONCEAL_UNBOUND_PREFIX}/include")
   target_compile_definitions(${target} PUBLIC HAVE_UNBOUND=1)
-  target_link_libraries(${target} PUBLIC
+  # Same plain signature as the installed-library path above.
+  target_link_libraries(${target}
     "${CONCEAL_UNBOUND_PREFIX}/lib/libunbound.a"
     "${CONCEAL_EXPAT_LINK}"
     ${CONCEAL_SSL_LIBS}
