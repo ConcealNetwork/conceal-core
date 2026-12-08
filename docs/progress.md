@@ -505,3 +505,53 @@ Stopped A/B/C, removed local Phase 5 data dir and test binaries (`conceal-daemon
 ### Next
 
 Slice 2.95 (multisig output scan). P2P advertise bump to 3 is a separate slice after 2.9 is released and adopted.
+
+## 2026-12-07 — Slice 2.9 (stale lite-block inflight)
+
+Corrective. A second lite block on a connection that is still waiting for missing transactions now drops the previous inflight entry. The rebuilt-hash erase of the live block hash is unchanged.
+
+### What changed
+
+- `doPushLiteBlock` erases the pending hash when a different lite block supersedes it, including when that newer block is already known.
+- When the missing-tx reply still leaves a transaction missing, the inflight entry is erased before `startFullBlockFallback`, so the existing-entry guard does not skip the request.
+- `RebuiltHashMismatchAsksAnotherPeer` still depends on erasing the recomputed block hash on the non-empty mismatch path.
+- Two test helpers, `inflightFallbackCount` and `inflightFallbackTargets`, let the relay tests see which hash and peer are in flight.
+
+### Checks
+
+Passed 2026-12-07: 21 tests, filter `LiteBlockRelay*`. The existing `build` tree needs `-DBUILD_TESTS=ON` before `UnitTests` exists. From the repo root:
+
+```text
+cmake -S . -B build -DBUILD_TESTS=ON
+cmake --build build --target UnitTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter='LiteBlockRelay*'
+```
+
+### Next
+
+Slice 2.95 (multisig output scan). P2P advertise bump to 3 is a separate slice after 2.9 is released and adopted.
+
+## 2026-12-07 — Slice 2.9 (fallback demux vs sync response)
+
+Corrective. A full-block fallback no longer claims every `NOTIFY_RESPONSE_GET_OBJECTS` from its peer. Only a matching one-block reply is handled as fallback; any other shape is left for the sync path. The 20 s expiry remains the backstop for a stuck fallback.
+
+### What changed
+
+- `tryHandleFallbackGetObjects` returns false unless the response is a single block for the expected hash (parseable, tx count match, not listed in `missed_ids`).
+- Shape mismatch no longer retires the inflight entry or starts another fallback immediately.
+- `FallbackMismatchDoesNotDropLaterSyncResponse` covers sync that starts on the fallback peer after the inflight entry exists: a multi-block sync reply clears `m_requestedObjects` and leaves the fallback inflight in place.
+- `FallbackDoesNotTouchAnotherSyncConnection` still only covers selection-time avoidance of an already-syncing peer; it does not cover this demux race.
+
+### Checks
+
+Passed 2026-12-07: 22 tests, filter `LiteBlockRelay*`. From the repo root:
+
+```text
+cmake -S . -B build -DBUILD_TESTS=ON
+cmake --build build --target UnitTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter='LiteBlockRelay*'
+```
+
+### Next
+
+Slice 2.95 (multisig output scan). P2P advertise bump to 3 is a separate slice after 2.9 is released and adopted.

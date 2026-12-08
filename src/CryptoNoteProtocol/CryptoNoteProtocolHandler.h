@@ -93,6 +93,8 @@ namespace cn
     };
     LiteBlockRelayStats liteBlockRelayStats() const;
     void setLiteBlockFallbackNowForTest(std::chrono::steady_clock::time_point now);
+    size_t inflightFallbackCount() const;
+    bool inflightFallbackTargets(const crypto::Hash &blockHash, const boost::uuids::uuid &peerId) const;
 
   private:
     //----------------- commands handlers ----------------------------------------------

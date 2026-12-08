@@ -1146,6 +1146,10 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
 
   if (m_core.have_block(blockHash))
   {
+    if (context.m_pendingLiteBlock && context.m_pendingLiteBlock->expectedBlockHash != blockHash)
+    {
+      retireInflight(context.m_pendingLiteBlock->expectedBlockHash);
+    }
     context.m_pendingLiteBlock = boost::none;
     noteBlockAccepted(blockHash);
     return 1;
@@ -1165,7 +1169,10 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
       startFullBlockFallback(blockHash, sender);
       return 1;
     }
+    const crypto::Hash staleHash = context.m_pendingLiteBlock->expectedBlockHash;
+    retireInflight(staleHash);
     context.m_pendingLiteBlock = boost::none;
+    logger(logging::DEBUGGING) << context << "Lite block superseded, dropping the previous missing-tx request";
   }
 
   std::unordered_map<crypto::Hash, BinaryArray> providedTxs;
@@ -1231,6 +1238,7 @@ int CryptoNoteProtocolHandler::doPushLiteBlock(NOTIFY_NEW_LITE_BLOCK::request ar
       const crypto::Hash expected = context.m_pendingLiteBlock->expectedBlockHash;
       const boost::uuids::uuid sender = context.m_connectionId;
       context.m_pendingLiteBlock = boost::none;
+      retireInflight(expected);
       context.m_state = CryptoNoteConnectionContext::stateShutdown;
       startFullBlockFallback(expected, sender);
       return 1;
@@ -1413,6 +1421,19 @@ void CryptoNoteProtocolHandler::setLiteBlockFallbackNowForTest(std::chrono::stea
 {
   std::lock_guard<std::mutex> lock(m_fallbackMutex);
   m_fallbackNowOverride = now;
+}
+
+size_t CryptoNoteProtocolHandler::inflightFallbackCount() const
+{
+  std::lock_guard<std::mutex> lock(m_fallbackMutex);
+  return m_inflightBlockRequests.size();
+}
+
+bool CryptoNoteProtocolHandler::inflightFallbackTargets(const crypto::Hash &blockHash, const boost::uuids::uuid &peerId) const
+{
+  std::lock_guard<std::mutex> lock(m_fallbackMutex);
+  std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::const_iterator it = m_inflightBlockRequests.find(blockHash);
+  return it != m_inflightBlockRequests.end() && it->second.peerId == peerId;
 }
 
 std::chrono::steady_clock::time_point CryptoNoteProtocolHandler::fallbackNow() const
@@ -1673,7 +1694,6 @@ bool CryptoNoteProtocolHandler::allowNotifyRate(const boost::uuids::uuid &connec
 bool CryptoNoteProtocolHandler::tryHandleFallbackGetObjects(NOTIFY_RESPONSE_GET_OBJECTS::request &arg, CryptoNoteConnectionContext &context)
 {
   crypto::Hash expected = NULL_HASH;
-  uint32_t generation = 0;
   bool matched = false;
   {
     std::lock_guard<std::mutex> lock(m_fallbackMutex);
@@ -1683,7 +1703,6 @@ bool CryptoNoteProtocolHandler::tryHandleFallbackGetObjects(NOTIFY_RESPONSE_GET_
       if (it->second.kind == fallbackFullBlock && it->second.peerId == context.m_connectionId)
       {
         expected = it->first;
-        generation = it->second.generation;
         matched = true;
         break;
       }
@@ -1694,51 +1713,31 @@ bool CryptoNoteProtocolHandler::tryHandleFallbackGetObjects(NOTIFY_RESPONSE_GET_
     return false;
   }
 
-  bool acceptable = arg.blocks.size() == 1;
-  if (acceptable)
+  // Only claim the response when it matches the one-block fallback shape.
+  // Otherwise leave the message for the sync path; the 20 s expiry is the backstop.
+  if (arg.blocks.size() != 1)
   {
-    for (size_t i = 0; i < arg.missed_ids.size(); ++i)
+    return false;
+  }
+  for (size_t i = 0; i < arg.missed_ids.size(); ++i)
+  {
+    if (arg.missed_ids[i] == expected)
     {
-      if (arg.missed_ids[i] == expected)
-      {
-        acceptable = false;
-      }
+      return false;
     }
   }
   Block parsed;
-  if (acceptable && !fromBinaryArray(parsed, asBinaryArray(arg.blocks[0].block)))
+  if (!fromBinaryArray(parsed, asBinaryArray(arg.blocks[0].block)))
   {
-    acceptable = false;
+    return false;
   }
-  if (acceptable && get_block_hash(parsed) != expected)
+  if (get_block_hash(parsed) != expected)
   {
-    acceptable = false;
+    return false;
   }
-  if (acceptable && parsed.transactionHashes.size() != arg.blocks[0].txs.size())
+  if (parsed.transactionHashes.size() != arg.blocks[0].txs.size())
   {
-    acceptable = false;
-  }
-  if (!acceptable)
-  {
-    bool current = false;
-    {
-      std::lock_guard<std::mutex> lock(m_fallbackMutex);
-      std::unordered_map<crypto::Hash, InflightBlockRequest, boost::hash<crypto::Hash>>::iterator it = m_inflightBlockRequests.find(expected);
-      if (it != m_inflightBlockRequests.end() && it->second.generation == generation)
-      {
-        m_inflightBlockRequests.erase(it);
-        current = true;
-      }
-      else
-      {
-        ++m_liteBlockRelayStats.staleResponseIgnored;
-      }
-    }
-    if (current)
-    {
-      startFullBlockFallback(expected, context.m_connectionId);
-    }
-    return true;
+    return false;
   }
 
   acceptFullBlockEntry(arg.blocks[0], context, expected);

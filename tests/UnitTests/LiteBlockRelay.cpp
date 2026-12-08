@@ -85,6 +85,11 @@ public:
     }
     return true;
   }
+
+  bool handle_incoming_block(const cn::Block &block, cn::block_verification_context &bvc, bool controlMiner, bool relayBlock) override {
+    (void)block;
+    return handle_incoming_block_blob(cn::BinaryArray(), bvc, controlMiner, relayBlock);
+  }
 };
 
 struct SentNotify {
@@ -341,6 +346,99 @@ TEST_F(LiteBlockRelayTest, RebuiltHashMismatchAsksAnotherPeer) {
   EXPECT_EQ(0, p2p.count(cn::NOTIFY_REQUEST_GET_OBJECTS::ID, sender.m_connectionId));
 }
 
+TEST_F(LiteBlockRelayTest, SupersedingLiteBlockDropsStaleInflight) {
+  cn::CryptoNoteConnectionContext sender = makePeer(3);
+  p2p.peers.push_back(&sender);
+  SampleBlock first = makeSample(1);
+  SampleBlock second = makeSample(1);
+  second.block.nonce = 1;
+  second.blockBlob = cn::toBinaryArray(second.block);
+  second.blockHash = cn::get_block_hash(second.block);
+
+  cn::NOTIFY_NEW_LITE_BLOCK::request lite;
+  lite.current_blockchain_height = 11;
+  lite.block = common::asString(first.blockBlob);
+  post(handler, cn::NOTIFY_NEW_LITE_BLOCK::ID, cn::LevinProtocol::encode(lite), sender);
+  ASSERT_TRUE(static_cast<bool>(sender.m_pendingLiteBlock));
+  ASSERT_EQ(1u, handler.inflightFallbackCount());
+  ASSERT_TRUE(handler.inflightFallbackTargets(first.blockHash, sender.m_connectionId));
+
+  lite.block = common::asString(second.blockBlob);
+  post(handler, cn::NOTIFY_NEW_LITE_BLOCK::ID, cn::LevinProtocol::encode(lite), sender);
+  ASSERT_TRUE(static_cast<bool>(sender.m_pendingLiteBlock));
+  EXPECT_EQ(second.blockHash, sender.m_pendingLiteBlock->expectedBlockHash);
+  EXPECT_EQ(cn::CryptoNoteConnectionContext::stateNormal, sender.m_state);
+  EXPECT_EQ(1u, handler.inflightFallbackCount());
+  EXPECT_TRUE(handler.inflightFallbackTargets(second.blockHash, sender.m_connectionId));
+  EXPECT_FALSE(handler.inflightFallbackTargets(first.blockHash, sender.m_connectionId));
+  EXPECT_EQ(0, p2p.countCommand(cn::NOTIFY_REQUEST_GET_OBJECTS::ID));
+}
+
+TEST_F(LiteBlockRelayTest, KnownSupersedingLiteBlockDropsStaleInflight) {
+  cn::CryptoNoteConnectionContext sender = makePeer(3);
+  p2p.peers.push_back(&sender);
+  SampleBlock first = makeSample(1);
+  SampleBlock second = makeSample(1);
+  second.block.nonce = 2;
+  second.blockBlob = cn::toBinaryArray(second.block);
+  second.blockHash = cn::get_block_hash(second.block);
+
+  cn::NOTIFY_NEW_LITE_BLOCK::request lite;
+  lite.current_blockchain_height = 11;
+  lite.block = common::asString(first.blockBlob);
+  post(handler, cn::NOTIFY_NEW_LITE_BLOCK::ID, cn::LevinProtocol::encode(lite), sender);
+  ASSERT_EQ(1u, handler.inflightFallbackCount());
+
+  core.known = true;
+  lite.block = common::asString(second.blockBlob);
+  post(handler, cn::NOTIFY_NEW_LITE_BLOCK::ID, cn::LevinProtocol::encode(lite), sender);
+  EXPECT_FALSE(sender.m_pendingLiteBlock);
+  EXPECT_EQ(cn::CryptoNoteConnectionContext::stateNormal, sender.m_state);
+  EXPECT_EQ(0u, handler.inflightFallbackCount());
+  EXPECT_EQ(0, p2p.countCommand(cn::NOTIFY_REQUEST_GET_OBJECTS::ID));
+}
+
+TEST_F(LiteBlockRelayTest, ReplyStillMissingTxAsksAnotherPeer) {
+  cn::CryptoNoteConnectionContext sender = makePeer(3);
+  cn::CryptoNoteConnectionContext other = makePeer(3);
+  p2p.peers.push_back(&other);
+  p2p.peers.push_back(&sender);
+  SampleBlock sample = makeSample(2);
+  cn::Transaction later = boost::value_initialized<cn::Transaction>();
+  later.version = 1;
+  later.unlockTime = 2;
+  cn::BinaryArray laterBlob = cn::toBinaryArray(later);
+  ASSERT_EQ(cn::getBinaryArrayHash(laterBlob), sample.block.transactionHashes[1]);
+
+  core.blockResult = RelayCore::Ignore;
+  cn::NOTIFY_NEW_BLOCK::request announced;
+  announced.b.block = common::asString(sample.blockBlob);
+  announced.current_blockchain_height = 11;
+  post(handler, cn::NOTIFY_NEW_BLOCK::ID, cn::LevinProtocol::encode(announced), other);
+  core.known = false;
+  core.blockResult = RelayCore::Add;
+  core.knownTxs[sample.txHash] = sample.tx;
+
+  cn::NOTIFY_NEW_LITE_BLOCK::request lite;
+  lite.block = common::asString(sample.blockBlob);
+  lite.current_blockchain_height = 11;
+  post(handler, cn::NOTIFY_NEW_LITE_BLOCK::ID, cn::LevinProtocol::encode(lite), sender);
+  ASSERT_TRUE(static_cast<bool>(sender.m_pendingLiteBlock));
+  ASSERT_TRUE(handler.inflightFallbackTargets(sample.blockHash, sender.m_connectionId));
+
+  core.knownTxs.erase(sample.txHash);
+  cn::NOTIFY_NEW_TRANSACTIONS::request txs;
+  txs.txs.push_back(common::asString(laterBlob));
+  post(handler, cn::NOTIFY_NEW_TRANSACTIONS::ID, cn::LevinProtocol::encode(txs), sender);
+  EXPECT_FALSE(sender.m_pendingLiteBlock);
+  EXPECT_EQ(cn::CryptoNoteConnectionContext::stateShutdown, sender.m_state);
+  EXPECT_EQ(1u, handler.inflightFallbackCount());
+  EXPECT_TRUE(handler.inflightFallbackTargets(sample.blockHash, other.m_connectionId));
+  EXPECT_FALSE(handler.inflightFallbackTargets(sample.blockHash, sender.m_connectionId));
+  EXPECT_EQ(1, p2p.count(cn::NOTIFY_REQUEST_GET_OBJECTS::ID, other.m_connectionId));
+  EXPECT_EQ(0, p2p.count(cn::NOTIFY_REQUEST_GET_OBJECTS::ID, sender.m_connectionId));
+}
+
 TEST_F(LiteBlockRelayTest, BlockFinishedByAnotherPeerClearsPending) {
   cn::CryptoNoteConnectionContext sender = makePeer(3);
   cn::CryptoNoteConnectionContext other = makePeer(3);
@@ -582,6 +680,66 @@ TEST_F(LiteBlockRelayTest, FallbackDoesNotTouchAnotherSyncConnection) {
   EXPECT_EQ(1u, syncing.m_requestedObjects.size());
   EXPECT_EQ(4u, syncing.m_lastResponseHeight);
   EXPECT_EQ(cn::CryptoNoteConnectionContext::stateSynchronizing, syncing.m_state);
+}
+
+TEST_F(LiteBlockRelayTest, FallbackMismatchDoesNotDropLaterSyncResponse) {
+  cn::CryptoNoteConnectionContext sender = makePeer(3);
+  cn::CryptoNoteConnectionContext other = makePeer(3);
+  p2p.peers.push_back(&other);
+  p2p.peers.push_back(&sender);
+  SampleBlock fallbackSample = makeSample(2);
+  core.blockResult = RelayCore::Ignore;
+  cn::NOTIFY_NEW_BLOCK::request announced;
+  announced.b.block = common::asString(fallbackSample.blockBlob);
+  announced.current_blockchain_height = 11;
+  post(handler, cn::NOTIFY_NEW_BLOCK::ID, cn::LevinProtocol::encode(announced), other);
+  core.known = false;
+  core.blockResult = RelayCore::Add;
+
+  cn::NOTIFY_NEW_LITE_BLOCK::request lite;
+  lite.block = common::asString(fallbackSample.blockBlob);
+  lite.current_blockchain_height = 11;
+  post(handler, cn::NOTIFY_NEW_LITE_BLOCK::ID, cn::LevinProtocol::encode(lite), sender);
+  cn::NOTIFY_NEW_TRANSACTIONS::request txs;
+  txs.txs.push_back(common::asString(fallbackSample.txBlob));
+  post(handler, cn::NOTIFY_NEW_TRANSACTIONS::ID, cn::LevinProtocol::encode(txs), sender);
+  ASSERT_EQ(1, p2p.count(cn::NOTIFY_REQUEST_GET_OBJECTS::ID, other.m_connectionId));
+  ASSERT_TRUE(handler.inflightFallbackTargets(fallbackSample.blockHash, other.m_connectionId));
+
+  SampleBlock syncA = makeSample(1);
+  syncA.block.nonce = 9;
+  syncA.blockBlob = cn::toBinaryArray(syncA.block);
+  syncA.blockHash = cn::get_block_hash(syncA.block);
+  SampleBlock syncB = makeSample(1);
+  syncB.block.nonce = 10;
+  syncB.blockBlob = cn::toBinaryArray(syncB.block);
+  syncB.blockHash = cn::get_block_hash(syncB.block);
+
+  other.m_state = cn::CryptoNoteConnectionContext::stateSynchronizing;
+  other.m_neededObjects.clear();
+  other.m_requestedObjects.clear();
+  other.m_requestedObjects.insert(syncA.blockHash);
+  other.m_requestedObjects.insert(syncB.blockHash);
+  other.m_lastResponseHeight = 10;
+  other.m_remoteBlockchainHeight = 11;
+
+  cn::NOTIFY_RESPONSE_GET_OBJECTS::request syncResponse;
+  syncResponse.current_blockchain_height = 11;
+  cn::block_complete_entry entryA;
+  entryA.block = common::asString(syncA.blockBlob);
+  entryA.txs.push_back(common::asString(syncA.txBlob));
+  syncResponse.blocks.push_back(entryA);
+  cn::block_complete_entry entryB;
+  entryB.block = common::asString(syncB.blockBlob);
+  entryB.txs.push_back(common::asString(syncB.txBlob));
+  syncResponse.blocks.push_back(entryB);
+  post(handler, cn::NOTIFY_RESPONSE_GET_OBJECTS::ID, cn::LevinProtocol::encode(syncResponse), other);
+
+  EXPECT_TRUE(handler.inflightFallbackTargets(fallbackSample.blockHash, other.m_connectionId));
+  EXPECT_EQ(1u, handler.inflightFallbackCount());
+  EXPECT_EQ(1, p2p.countCommand(cn::NOTIFY_REQUEST_GET_OBJECTS::ID));
+  EXPECT_TRUE(other.m_requestedObjects.empty());
+  EXPECT_NE(cn::CryptoNoteConnectionContext::stateShutdown, other.m_state);
 }
 
 TEST_F(LiteBlockRelayTest, AcceptedLiteRelaysCompleteFullBlockToOlderPeer) {
