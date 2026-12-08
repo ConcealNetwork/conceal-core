@@ -5,14 +5,15 @@
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#include <alloca.h>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 
 #include "Common/Varint.h"
 #include "crypto.h"
@@ -503,8 +504,14 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
     } ab[];
   };
 
-  static inline size_t rs_comm_size(size_t pubs_count) {
-    return sizeof(rs_comm) + pubs_count * sizeof(((rs_comm*)0)->ab[0]);
+  static bool allocateRsComm(size_t pubsCount, std::unique_ptr<uint8_t[]> &raw, size_t &bytes) {
+    const size_t elementSize = sizeof(((rs_comm *)0)->ab[0]);
+    if (pubsCount > (std::numeric_limits<size_t>::max() - sizeof(rs_comm)) / elementSize) {
+      return false;
+    }
+    bytes = sizeof(rs_comm) + pubsCount * elementSize;
+    raw.reset(new (std::nothrow) uint8_t[bytes]);
+    return raw.get() != nullptr;
   }
 
   void crypto_ops::generate_ring_signature(const Hash &prefix_hash, const KeyImage &image,
@@ -516,7 +523,12 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
     ge_p3 image_unp;
     ge_dsmp image_pre;
     EllipticCurveScalar sum, k, h;
-    rs_comm *const buf = reinterpret_cast<rs_comm *>(alloca(rs_comm_size(pubs_count)));
+    size_t bufSize = 0;
+    std::unique_ptr<uint8_t[]> raw;
+    if (!allocateRsComm(pubs_count, raw, bufSize)) {
+      abort();
+    }
+    rs_comm *const buf = reinterpret_cast<rs_comm *>(raw.get());
     assert(sec_index < pubs_count);
 #if !defined(NDEBUG)
     {
@@ -564,7 +576,7 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
         sc_add(reinterpret_cast<unsigned char*>(&sum), reinterpret_cast<unsigned char*>(&sum), reinterpret_cast<unsigned char*>(&sig[i]));
       }
     }
-    hash_to_scalar(buf, rs_comm_size(pubs_count), h);
+    hash_to_scalar(buf, bufSize, h);
     sc_sub(reinterpret_cast<unsigned char*>(&sig[sec_index]), reinterpret_cast<unsigned char*>(&h), reinterpret_cast<unsigned char*>(&sum));
     sc_mulsub(reinterpret_cast<unsigned char*>(&sig[sec_index]) + 32, reinterpret_cast<unsigned char*>(&sig[sec_index]), reinterpret_cast<const unsigned char*>(&sec), reinterpret_cast<unsigned char*>(&k));
   }
@@ -576,7 +588,12 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
     ge_p3 image_unp;
     ge_dsmp image_pre;
     EllipticCurveScalar sum, h;
-    rs_comm *const buf = reinterpret_cast<rs_comm *>(alloca(rs_comm_size(pubs_count)));
+    size_t bufSize = 0;
+    std::unique_ptr<uint8_t[]> raw;
+    if (!allocateRsComm(pubs_count, raw, bufSize)) {
+      return false;
+    }
+    rs_comm *const buf = reinterpret_cast<rs_comm *>(raw.get());
 #if !defined(NDEBUG)
     for (i = 0; i < pubs_count; i++) {
       assert(check_key(*pubs[i]));
@@ -604,7 +621,7 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
       ge_tobytes(reinterpret_cast<unsigned char*>(&buf->ab[i].b), &tmp2);
       sc_add(reinterpret_cast<unsigned char*>(&sum), reinterpret_cast<unsigned char*>(&sum), reinterpret_cast<const unsigned char*>(&sig[i]));
     }
-    hash_to_scalar(buf, rs_comm_size(pubs_count), h);
+    hash_to_scalar(buf, bufSize, h);
     sc_sub(reinterpret_cast<unsigned char*>(&h), reinterpret_cast<unsigned char*>(&h), reinterpret_cast<unsigned char*>(&sum));
     return sc_isnonzero(reinterpret_cast<unsigned char*>(&h)) == 0;
   }

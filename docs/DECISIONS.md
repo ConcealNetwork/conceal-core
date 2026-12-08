@@ -778,3 +778,47 @@ None.
 - This entry.
 
 ---
+
+### DEC-0011: Ring-signature scratch buffer on the heap
+
+- Date: 2026-12-07
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: roadmap slice 2.93; [progress.md](progress.md) (2026-12-07 slice 2.93)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`generate_ring_signature` and `check_ring_signature` sized a scratch buffer from the ring length and allocated it with `alloca`.
+
+#### Decision
+
+- Allocate that scratch buffer on the heap.
+- If the byte count would wrap `size_t`, or the allocation fails, `check_ring_signature` returns false and `generate_ring_signature` aborts.
+- Do not add a maximum ring size. That would be a consensus rule and is outside this hygiene change.
+
+#### Rationale
+
+Moving the buffer off the stack removes the stack allocation without changing which rings are valid. A cap belongs with a later consensus slice, chosen for this chain.
+
+#### Consequences
+
+- Verification and generation use the same scratch layout as before, backed by the heap.
+- Rings that were valid stay valid.
+
+#### Compatibility impact
+
+None. No wire or consensus change.
+
+#### Evidence
+
+`src/crypto/crypto.cpp`. `crypto` rebuilt cleanly on 2026-12-07. `./build/tests/crypto_tests tests/crypto/tests.txt` exited 0 the same day.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.93 ✅.
+- [progress.md](progress.md) — 2026-12-07 slice 2.93 entry.
+- This entry.
+
+---

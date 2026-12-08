@@ -705,3 +705,32 @@ cmake --build build --target UnitTests -j$(nproc)
 ### Next
 
 Slice 2.95 (multisig output scan).
+
+## 2026-12-07 — Slice 2.93 (code hygiene)
+
+Corrective hygiene. The ring-signature scratch buffer is no longer taken from the stack. No ring-size rule was added. See [DEC-0011](DECISIONS.md). Roadmap: slice 2.93 ✅.
+
+### What changed
+
+- `generate_ring_signature` and `check_ring_signature` allocate the scratch buffer on the heap.
+- A byte count that would wrap `size_t`, or an allocation failure, fails closed: check returns false, generate aborts.
+
+### Checks
+
+Passed 2026-12-07: `crypto` rebuilt cleanly, then the full crypto vector file exited 0. From the repo root:
+
+```text
+cmake -S . -B build -DBUILD_TESTS=ON
+cmake --build build --target CryptoTests -j$(nproc)
+./build/tests/crypto_tests tests/crypto/tests.txt
+```
+
+A ring-only extract of that file is not a valid run. `generate_ring_signature` continues the deterministic random stream from earlier lines, so those cases fail unless the file is run in order.
+
+### Live result
+
+Not required. No protocol or wire change.
+
+### Next
+
+Slice 2.95 (multisig output scan).
