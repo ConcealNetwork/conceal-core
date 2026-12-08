@@ -121,8 +121,7 @@ void CryptoNoteProtocolHandler::onConnectionClosed(CryptoNoteConnectionContext &
     m_observerManager.notify(&ICryptoNoteProtocolObserver::peerCountUpdated, m_peersCount.load());
   }
 
-  crypto::Hash pendingHash = NULL_HASH;
-  bool scheduleFallback = false;
+  std::vector<crypto::Hash> abandonedHashes;
   const boost::uuids::uuid closedId = context.m_connectionId;
   {
     std::lock_guard<std::mutex> lock(m_fallbackMutex);
@@ -142,18 +141,17 @@ void CryptoNoteProtocolHandler::onConnectionClosed(CryptoNoteConnectionContext &
     m_peerRates.erase(closedId);
     if (context.m_pendingLiteBlock)
     {
-      scheduleFallback = true;
-      pendingHash = context.m_pendingLiteBlock->expectedBlockHash;
+      abandonedHashes.push_back(context.m_pendingLiteBlock->expectedBlockHash);
       context.m_pendingLiteBlock = boost::none;
     }
     for (auto it = m_inflightBlockRequests.begin(); it != m_inflightBlockRequests.end();)
     {
       if (it->second.peerId == closedId)
       {
-        if (!scheduleFallback)
+        // Pending hash is usually also in inflight; map keys are otherwise unique.
+        if (abandonedHashes.empty() || abandonedHashes.front() != it->first)
         {
-          scheduleFallback = true;
-          pendingHash = it->first;
+          abandonedHashes.push_back(it->first);
         }
         it = m_inflightBlockRequests.erase(it);
       }
@@ -163,9 +161,12 @@ void CryptoNoteProtocolHandler::onConnectionClosed(CryptoNoteConnectionContext &
       }
     }
   }
-  if (scheduleFallback && !m_stop)
+  if (!m_stop)
   {
-    startFullBlockFallback(pendingHash, closedId);
+    for (size_t i = 0; i < abandonedHashes.size(); ++i)
+    {
+      startFullBlockFallback(abandonedHashes[i], closedId);
+    }
   }
 }
 

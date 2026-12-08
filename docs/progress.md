@@ -555,3 +555,30 @@ cmake --build build --target UnitTests -j$(nproc)
 ### Next
 
 Slice 2.95 (multisig output scan). P2P advertise bump to 3 is a separate slice after 2.9 is released and adopted.
+
+## 2026-12-07 — Slice 2.9 (connection-close reschedules every abandoned hash)
+
+Corrective. Closing a peer that held several inflight lite/fallback requests now starts a full-block fallback for every abandoned hash, not only the first one collected.
+
+### What changed
+
+- `onConnectionClosed` collects the pending lite hash (if any) and every `m_inflightBlockRequests` entry for that peer, erases those entries, then calls `startFullBlockFallback` once per unique hash outside the mutex.
+- `ConnectionCloseReschedulesEveryAbandonedHash` drives two incomplete missing-tx paths onto the same fallback peer, closes that peer, and checks both hashes move to the remaining announcer.
+
+### Checks
+
+Passed 2026-12-07: 23 tests, filter `LiteBlockRelay*`. From the repo root:
+
+```text
+cmake -S . -B build -DBUILD_TESTS=ON
+cmake --build build --target UnitTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter='LiteBlockRelay*'
+```
+
+### Live result
+
+Not required. Multi-hash abandonment on one disconnect is covered by the unit test above. Prior private-chain runs already exercised single-hash missing-tx and full-block fallback.
+
+### Next
+
+Slice 2.95 (multisig output scan). P2P advertise bump to 3 is a separate slice after 2.9 is released and adopted.
