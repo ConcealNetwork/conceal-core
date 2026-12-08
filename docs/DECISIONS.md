@@ -874,3 +874,60 @@ No consensus change. Nodes that previously accepted unsigned TXT answers no long
 - This entry.
 
 ---
+
+### DEC-0013: HTTP RPC receive bounds and walletd loopback bind
+
+- Date: 2026-12-08
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: finding F-03 in the findings catalog; [progress.md](progress.md) (2026-12-08 HTTP RPC receive bounds)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`HttpServer::acceptLoop` reads the whole request in `HttpParser::receiveRequest` before `authenticate` runs. Daemon RPC has no password. The parser had no cap on the request line, header fields, header count, or body, and parsed `Content-Length` with `std::stoul`, which accepts a sign and trailing junk. The server spawned one handler per connection with no ceiling and no idle timeout. `conceal-walletd` defaulted `--bind-address` to `0.0.0.0` with an empty RPC password.
+
+#### Decision
+
+- Constants live in `src/HTTP/HttpLimits.h`.
+- Server request: start line 8 KiB, each header field 8 KiB, 100 header lines, body 16 MiB.
+- `Content-Length` is decimal digits only, with optional surrounding spaces or tabs. A sign, list, or trailing junk is `BAD_REQUEST`. A value that does not fit in 64 bits is `BAD_REQUEST`. A value over the cap is `CONTENT_TOO_LARGE`. Two different values are `BAD_REQUEST`.
+- Any `Transfer-Encoding` is `BAD_REQUEST`. The parser does not implement chunked framing. This is a deliberate limit, not chunked support.
+- The server writes a best-effort `400 Bad Request` or `413 Content Too Large`, then closes without reading the rest of the body. End of stream and socket errors get no reply.
+- The 16 KiB AI-discovery cap stays and now answers 413.
+- `HttpServer` holds at most 32 connections. An accepted connection past that is closed at once and no handler is spawned.
+- An `HttpServer` connection is closed after 60 seconds with no new socket bytes. The deadline is a constructor argument on `TcpStreambuf`; only `HttpServer` passes it.
+- `receiveResponse`, used by `HttpClient`, caps one reply at 512 MiB and has no read deadline.
+- `conceal-walletd --bind-address` defaults to `127.0.0.1`. The help text says to bind a LAN address only if other machines must reach it.
+- Daemon and simple-wallet `--rpc-bind-ip` stay at `127.0.0.1`. P2P stays on `0.0.0.0`.
+
+#### Rationale
+
+Authentication cannot protect the parser, because it runs after the read. 16 MiB is far above a hash list or one transaction. The response ceiling is separate because `/getblocks.bin` returns up to 1000 blocks. Three live mainnet 1000-block windows summed to 4.46 MiB, 3.69 MiB, and 1.78 MiB of block blobs, and 1000 copies of the largest block seen (120,647 bytes) is about 115 MiB. The client stays untimed because a daemon may pause before it streams a reply. The timeout is not in `TcpConnection::read` because P2P uses that path. `OperationTimeout` is not used because it never interrupts a blocked read.
+
+#### Consequences
+
+- A client that sends a few bytes inside each 60 seconds still holds one of the 32 slots. A peer that sends a request and then stops reading the response also holds one. Neither is handled here.
+- More than 32 simultaneous RPC clients on one daemon or walletd are refused.
+- A walletd that other machines reached only through the old default now needs an explicit `--bind-address`.
+- `HttpParser::parseResponseStatusFromString` also accepts 400 and 413.
+
+#### Compatibility impact
+
+No consensus or wire-format change. Our clients send one decimal `Content-Length` and no `Transfer-Encoding`, so they are unaffected. A chunked reply from a proxy in front of a daemon is now an explicit error; before, it was read as an empty body.
+
+#### Evidence
+
+- 2026-12-08: `HttpParserLimits.*` (19) and `HttpServerLimits.*` (4) in `unit_tests`, and the four read-deadline tests in `TcpConnectionTests` in `system_tests`, passed. The full unit and system suites passed. Three tests needed network access and passed outside the sandbox.
+- 2026-12-08, loopback testnet daemon and walletd from this tree: see the progress entry.
+
+#### Documentation impact
+
+- [README.md](README.md) — engineering notes.
+- [ai-provider-discovery.md](ai-provider-discovery.md) — discovery cap now answers 413.
+- [progress.md](progress.md) — 2026-12-08 entry.
+- Findings catalog — F-03 implementation plan.
+- This entry.
+
+---

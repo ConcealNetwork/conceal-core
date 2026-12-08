@@ -29,8 +29,10 @@ These notes are for conceal-core development. They are separate from the wiki te
 
 - [[ai-provider-discovery.md|AI provider discovery]] — DEC-0005. Disabled by default. Existing TCP/Levin port only. CCX address binding, per-second billing, and model digests are part of protocol v1.
 - [[DECISIONS.md|Decisions]]
+- HTTP RPC receive bounds — DEC-0013. `conceal-daemon` and `conceal-walletd` refuse request lines or header fields over 8 KiB, more than 100 header lines, bodies over 16 MiB, and any `Transfer-Encoding`. They hold at most 32 RPC connections and drop one after 60 seconds without new bytes. A daemon reply read by a wallet is capped at 512 MiB and is not timed.
+- `conceal-walletd --bind-address` defaults to `127.0.0.1` — DEC-0013. Bind a LAN address only if other machines must reach it. Do not expose it on all interfaces.
 - [[quic-transport-evaluation.md|QUIC transport evaluation]] — DEC-0004. Not a production transport. The proof of concept is not started, and QUIC is unmeasured.
 - [[p2p-naming-align.md|P2P naming alignment]]
 - [[progress.md|Progress]]
 
-Last updated: 2026-11-30, because the roadmap link was removed. The roadmap stays a developer plan in `docs/roadmap.md`.
+Last updated: 2026-12-08, because HTTP RPC receive bounds and the walletd loopback bind default landed (DEC-0013). The roadmap stays a developer plan in `docs/roadmap.md`.

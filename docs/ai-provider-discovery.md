@@ -202,7 +202,7 @@ Response:
 
 `/getaiproviders` is readable by any RPC client while the feature is enabled. It returns only data the provider chose to publish.
 
-Both paths are capped at 16 KiB before the HTTP body is read, using `Content-Length`. A request without that header is not given this early cap.
+Both paths are capped at 16 KiB before the HTTP body is read, using `Content-Length`. A request without that header is read as an empty body. Since [DEC-0013](DECISIONS.md), a discovery request over 16 KiB gets `413 Content Too Large` before the connection closes, and every other RPC path has the general 16 MiB request cap.
 
 ## Limits
 

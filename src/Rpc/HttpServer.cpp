@@ -1,8 +1,9 @@
 // Copyright (c) 2012-2016, The CryptoNote developers, The Bytecoin developers
 // Copyright (c) 2014-2016 XDN developers
 // Copyright (c) 2016-2018 Karbowanec developers
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
-// This file is part of Karbo.
+// Part of this file comes from the Karbo project.
 //
 // Karbo is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Lesser General Public License as published by
@@ -21,7 +22,9 @@
 #include <boost/scope_exit.hpp>
 
 #include <Common/Base64.h>
+#include <HTTP/HttpLimits.h>
 #include <HTTP/HttpParser.h>
+#include <HTTP/HttpParserErrorCodes.h>
 #include <System/InterruptedException.h>
 #include <System/TcpStream.h>
 #include <System/Ipv4Address.h>
@@ -34,6 +37,42 @@ namespace {
 		response.addHeader("WWW-Authenticate", "Basic realm=\"RPC\"");
 		response.addHeader("Content-Type", "text/plain");
 		response.setBody("Authorization required");
+	}
+
+	// End of stream and socket errors get no reply.
+	bool parseErrorStatus(const std::error_code& code, cn::HttpResponse::HTTP_STATUS& status) {
+		if (code.category() != cn::error::HttpParserErrorCategory::INSTANCE) {
+			return false;
+		}
+
+		switch (code.value()) {
+		case cn::error::CONTENT_TOO_LARGE:
+			status = cn::HttpResponse::STATUS_413;
+			return true;
+		case cn::error::BAD_REQUEST:
+		case cn::error::UNEXPECTED_SYMBOL:
+		case cn::error::EMPTY_HEADER:
+			status = cn::HttpResponse::STATUS_400;
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	// Best effort: the rest of the request body is not drained, so a client still sending may never read it.
+	void writeParseError(std::iostream& stream, const std::error_code& code) {
+		cn::HttpResponse::HTTP_STATUS status;
+		if (!parseErrorStatus(code, status)) {
+			return;
+		}
+
+		cn::HttpResponse response;
+		response.setStatus(status);
+		response.addHeader("Connection", "close");
+		response.addHeader("Content-Type", "text/plain");
+		stream.clear();
+		stream << response;
+		stream.flush();
 	}
 }
 
@@ -66,12 +105,20 @@ void HttpServer::acceptLoop() {
     while (!accepted) {
       try {
         connection = m_listener.accept();
-        accepted = true;
       } catch (platform_system::InterruptedException&) {
         throw;
       } catch (std::exception& e) {
         logger(WARNING) << "Exception while trying to accept the loop, trying again.";
+        continue;
       }
+
+      if (m_connections.size() >= HTTP_MAX_SERVER_CONNECTIONS) {
+        logger(DEBUGGING) << "Refusing RPC connection, " << m_connections.size() << " already open";
+        connection = platform_system::TcpConnection();
+        continue;
+      }
+
+      accepted = true;
     }
 
     m_connections.insert(&connection);
@@ -92,7 +139,7 @@ void HttpServer::acceptLoop() {
 
     logger(DEBUGGING) << "Incoming connection from " << addr.first.toDottedDecimal() << ":" << addr.second;
 
-    platform_system::TcpStreambuf streambuf(connection);
+    platform_system::TcpStreambuf streambuf(connection, &m_dispatcher, HTTP_SERVER_READ_SILENCE);
     std::iostream stream(&streambuf);
     HttpParser parser;
 
@@ -102,7 +149,12 @@ void HttpServer::acceptLoop() {
 	  resp.addHeader("Access-Control-Allow-Origin", "*");
 	  resp.addHeader("Content-Type", "application/json");
 	
-      parser.receiveRequest(stream, req);
+      try {
+        parser.receiveRequest(stream, req);
+      } catch (const std::system_error& e) {
+        writeParseError(stream, e.code());
+        throw;
+      }
       req.setPeerAddress(peerValue);
 				if (authenticate(req)) {
 					processRequest(req, resp);

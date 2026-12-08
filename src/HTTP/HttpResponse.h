@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -17,9 +17,11 @@ namespace cn {
   public:
     enum HTTP_STATUS {
       STATUS_200,
+      STATUS_400,
       STATUS_401,
       STATUS_403,
       STATUS_404,
+      STATUS_413,
       STATUS_500
     };
 

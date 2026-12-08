@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -17,12 +17,16 @@ namespace {
     {
     case cn::HttpResponse::STATUS_200:
       return "200 OK";
+    case cn::HttpResponse::STATUS_400:
+      return "400 Bad Request";
     case cn::HttpResponse::STATUS_401:
       return "401 Unauthorized";
     case cn::HttpResponse::STATUS_403:
       return "403 Forbidden";
     case cn::HttpResponse::STATUS_404:
       return "404 Not Found";
+    case cn::HttpResponse::STATUS_413:
+      return "413 Content Too Large";
     case cn::HttpResponse::STATUS_500:
       return "500 Internal Server Error";
     default:
@@ -34,12 +38,16 @@ namespace {
   {
     switch (status)
     {
+    case cn::HttpResponse::STATUS_400:
+      return "Bad request\n";
     case cn::HttpResponse::STATUS_401:
       return "Authorization required\n";
     case cn::HttpResponse::STATUS_403:
       return "Forbidden\n";
     case cn::HttpResponse::STATUS_404:
       return "Requested url is not found\n";
+    case cn::HttpResponse::STATUS_413:
+      return "Request body is too large\n";
     case cn::HttpResponse::STATUS_500:
       return "Internal server error is occurred\n";
     default:

@@ -770,3 +770,44 @@ The testnet checkpoint name validated under the DS in `DNSSEC_CHECKPOINT_TRUST_A
 ### Next
 
 Slice 2.95 (multisig output scan).
+
+## 2026-12-08 — HTTP RPC receive bounds (finding F-03)
+
+Status: done. Not a roadmap slice. See [DEC-0013](DECISIONS.md). The implementation plan is recorded under F-03 in the findings catalog.
+
+### What changed
+
+- `src/HTTP/HttpLimits.h` holds the caps. `HttpParser` caps the start line, each header field, the header count, and the body. It parses `Content-Length` as digits only and rejects `Transfer-Encoding`.
+- `HttpParserErrorCodes` gains `BAD_REQUEST` and `CONTENT_TOO_LARGE`. `HttpResponse` gains `STATUS_400` and `STATUS_413`.
+- `HttpServer::acceptLoop` closes connections past 32, answers parser errors with 400 or 413, and builds its `TcpStreambuf` with a 60-second read deadline.
+- `TcpStreambuf` takes an optional dispatcher and read deadline. `HttpClient` passes neither.
+- `conceal-walletd --bind-address` defaults to `127.0.0.1`.
+
+### Checks
+
+Passed 2026-12-08, from the repo root:
+
+```text
+cmake --build build --target UnitTests SystemTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter='Http*'
+./build/tests/system_tests --gtest_filter='TcpConnectionTests.*'
+```
+
+23 HTTP tests and 12 `TcpConnectionTests` passed, including the read-deadline cases. The deadline tests use 300 ms, and `ServerReadSilenceIsSixtySeconds` checks the server constant. The full unit suite with the CTest filter passed 1080 tests and the full system suite passed. `DnsCheckpointTxt.AcceptsSignedTestnetPins` and two `TcpConnectorTests` interrupt cases need network access; inside the sandbox they failed, and outside it they passed.
+
+### Live result
+
+A loopback testnet `conceal-daemon` and `conceal-walletd` from this tree, RPC on port 26600:
+
+- `GET /getinfo` returned normally.
+- `Content-Length: 16777217` with no body got `413 Content Too Large` at once.
+- `Content-Length: -1` and a chunked request each got `400 Bad Request`.
+- With 32 connections held, connection 33 was closed after 0.07 seconds.
+- An idle connection was closed after 60.0 seconds.
+- `conceal-walletd` with no `--bind-address` listened on `127.0.0.1:28070`.
+- Its `getStatus` `blockCount` rose from 117,095 to 321,438 in about four minutes while it synced through `/getblocks.bin`.
+- Neither log had an error or exception line.
+
+### Next
+
+Slice 2.95 (multisig output scan). Not handled by this change: a client that sends a few bytes inside each 60 seconds, and a peer that stops reading its response, still hold an RPC slot.
