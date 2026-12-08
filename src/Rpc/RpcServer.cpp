@@ -7,6 +7,7 @@
 
 #include "RpcServer.h"
 
+#include <cstring>
 #include <future>
 #include <unordered_map>
 
@@ -1375,17 +1376,20 @@ bool RpcServer::on_getblockcount(const COMMAND_RPC_GETBLOCKCOUNT::request&, COMM
 }
 
 namespace {
-  uint64_t slow_memmem(void* start_buff, size_t buflen, void* pat, size_t patlen)
-  {
-    void* buf = start_buff;
-    void* end = (char*)buf + buflen - patlen;
-    while ((buf = memchr(buf, ((char*)pat)[0], buflen)))
-    {
-      if (buf>end)
-        return 0;
-      if (memcmp(buf, pat, patlen) == 0)
-        return (char*)buf - (char*)start_buff;
-      buf = (char*)buf + 1;
+  uint64_t slow_memmem(const void* startBuff, size_t bufferLength, const void* pattern,
+                       size_t patternLength) {
+    if (patternLength == 0 || bufferLength < patternLength) {
+      return 0;
+    }
+
+    const char* buffer = static_cast<const char*>(startBuff);
+    const char* needle = static_cast<const char*>(pattern);
+    const size_t lastStart = bufferLength - patternLength;
+    for (size_t offset = 0; offset <= lastStart; ++offset) {
+      if (buffer[offset] == needle[0] &&
+          std::memcmp(buffer + offset, needle, patternLength) == 0) {
+        return static_cast<uint64_t>(offset);
+      }
     }
     return 0;
   }

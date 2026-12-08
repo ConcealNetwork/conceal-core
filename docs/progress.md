@@ -852,3 +852,25 @@ Nothing was listening on port 16000. The same daemon then answered `heights: [10
 ### Next
 
 Slice 2.95 (multisig output scan). Not handled by this change: the plain HTTP route still closes the connection when this handler throws.
+
+## 2026-12-08 — getblocktemplate search bounds (finding F-06)
+
+Status: code updated. Not a roadmap slice. `getblocktemplate` with `reserve_size` in `1..255` calls file-local `slow_memmem` in `src/Rpc/RpcServer.cpp`.
+
+### What changed
+
+- The search walks indexes from 0 through `bufferLength - patternLength` and compares with `std::memcmp`. Each compare ends at or before the last byte of the block blob.
+- An empty pattern or a buffer shorter than the pattern returns 0 before any read.
+- A hit still returns that byte offset. `reserved_offset` is still that offset plus `sizeof(tx_pub_key) + 3`. A match at offset 0 still looks like "not found" to the caller.
+
+### Checks
+
+A mainnet daemon on `127.0.0.1:16000` at height 2216645 answered `getblocktemplate` with `reserve_size` 1. `status` was `OK` and `reserved_offset` was 164. The key starts at byte 129, and `129 + 32 + 3` is 164, which is the same addition the handler used before this search change.
+
+### Live result
+
+The call reached `slow_memmem`. The search found the coinbase public key inside the block blob and returned a non-zero offset.
+
+### Next
+
+Slice 2.95 (multisig output scan). A public key at byte 0 of the blob still returns offset 0, which this handler treats as not found.
