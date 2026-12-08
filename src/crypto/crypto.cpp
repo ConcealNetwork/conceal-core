@@ -120,19 +120,31 @@ namespace crypto {
     hash_to_scalar(&buf, end - reinterpret_cast<char *>(&buf), res);
   }
 
-  static void derivation_to_scalar(const KeyDerivation &derivation, size_t output_index, const uint8_t* suffix, size_t suffixLength, EllipticCurveScalar &res) {
-    assert(suffixLength <= 32);
+  static bool derivation_to_scalar(const KeyDerivation &derivation, size_t output_index, const uint8_t* suffix, size_t suffixLength, EllipticCurveScalar &res) {
+    // Stack buffer reserves varint space plus at most 32 suffix bytes.
+    enum { maxSuffixLength = 32, varintCapacity = (sizeof(size_t) * 8 + 6) / 7 };
+    if (suffixLength > static_cast<size_t>(maxSuffixLength)) {
+      return false;
+    }
+    if (suffixLength != 0 && suffix == nullptr) {
+      return false;
+    }
     struct {
       KeyDerivation derivation;
-      char output_index[(sizeof(size_t) * 8 + 6) / 7 + 32];
+      char output_index[varintCapacity + maxSuffixLength];
     } buf;
     char *end = buf.output_index;
     buf.derivation = derivation;
     tools::write_varint(end, output_index);
-    assert(end <= buf.output_index + sizeof buf.output_index);
-    size_t bufSize = end - reinterpret_cast<char *>(&buf);
-    memcpy(end, suffix, suffixLength);
+    if (end > buf.output_index + varintCapacity) {
+      return false;
+    }
+    size_t bufSize = static_cast<size_t>(end - reinterpret_cast<char *>(&buf));
+    if (suffixLength != 0) {
+      memcpy(end, suffix, suffixLength);
+    }
     hash_to_scalar(&buf, bufSize + suffixLength, res);
+    return true;
   }
 
   bool crypto_ops::derive_public_key(const KeyDerivation &derivation, size_t output_index,
@@ -166,7 +178,9 @@ namespace crypto {
     if (ge_frombytes_vartime(&point1, reinterpret_cast<const unsigned char*>(&base)) != 0) {
       return false;
     }
-    derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar);
+    if (!derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar)) {
+      return false;
+    }
     ge_scalarmult_base(&point2, reinterpret_cast<unsigned char*>(&scalar));
     ge_p3_to_cached(&point3, &point2);
     ge_add(&point4, &point1, &point3);
@@ -202,12 +216,15 @@ namespace crypto {
     sc_add(reinterpret_cast<unsigned char*>(&derived_key), reinterpret_cast<const unsigned char*>(&base), reinterpret_cast<unsigned char*>(&scalar));
   }
 
-  void crypto_ops::derive_secret_key(const KeyDerivation &derivation, size_t output_index,
+  bool crypto_ops::derive_secret_key(const KeyDerivation &derivation, size_t output_index,
     const SecretKey &base, const uint8_t* suffix, size_t suffixLength, SecretKey &derived_key) {
     EllipticCurveScalar scalar;
     assert(sc_check(reinterpret_cast<const unsigned char*>(&base)) == 0);
-    derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar);
+    if (!derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar)) {
+      return false;
+    }
     sc_add(reinterpret_cast<unsigned char*>(&derived_key), reinterpret_cast<const unsigned char*>(&base), reinterpret_cast<unsigned char*>(&scalar));
+    return true;
   }
 
 
@@ -243,7 +260,9 @@ namespace crypto {
       return false;
     }
 
-    derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar);
+    if (!derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar)) {
+      return false;
+    }
     ge_scalarmult_base(&point2, reinterpret_cast<unsigned char*>(&scalar));
     ge_p3_to_cached(&point3, &point2);
     ge_sub(&point4, &point1, &point3);

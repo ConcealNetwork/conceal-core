@@ -687,3 +687,46 @@ None for this decision. The private-chain three-daemon run is recorded in [progr
 - This entry.
 
 ---
+
+### DEC-0009: Runtime bounds on StringBuffer and crypto suffix derivation
+
+- Date: 2026-12-07
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: roadmap slice 2.91; [progress.md](progress.md) (2026-12-07 slice 2.91)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+A scan for classic C string overflow APIs found no `strcpy`/`sprintf` in `src/`, but two fixed stack buffers used `assert` only before `memcpy`. Those checks disappear under `NDEBUG`.
+
+#### Decision
+
+- `common::StringBuffer` capacity violations throw (`std::length_error`, and `std::invalid_argument` / `std::out_of_range` where applicable) so release builds keep the guard.
+- Suffix-aware key derivation rejects `suffixLength > 32` (and null suffix with non-zero length) and returns failure; suffix `derive_secret_key` returns `bool` for that reason.
+
+#### Rationale
+
+Assert-only bounds are not a security control in production builds. Throwing / returning `false` is the smallest change that preserves existing happy-path behavior.
+
+#### Consequences
+
+- Oversized `StringBuffer` use fails loudly instead of overflowing.
+- Callers of suffix `derive_secret_key` can detect rejection; there were no in-tree production callers of that overload.
+
+#### Compatibility impact
+
+Low. No wire or consensus change. ABI/source: suffix `derive_secret_key` return type changed from `void` to `bool` (call sites that ignored the result remain valid).
+
+#### Evidence
+
+Static review of `src/Common/StringBuffer.h` and `src/crypto/crypto.cpp`.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.91 ✅.
+- [progress.md](progress.md) — 2026-12-07 slice 2.91 entry.
+- This entry.
+
+---

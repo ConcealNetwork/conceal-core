@@ -603,3 +603,29 @@ Not required. No behavior change. The flag can still only be set from `--disable
 ### Next
 
 Slice 2.95 (multisig output scan). P2P advertise bump to 3 is a separate slice after 2.9 is released and adopted.
+
+## 2026-12-07 — Slice 2.91 (code hygiene)
+
+Corrective hygiene after a classic unsafe-API scan (`strcpy`/`sprintf` absent in `src/`). Two assert-gated stack copies could overflow in `NDEBUG` builds. See [DEC-0009](DECISIONS.md). Roadmap: slice 2.91 ✅.
+
+### What changed
+
+- `common::StringBuffer`: capacity paths throw `std::length_error` / `std::invalid_argument` / `std::out_of_range` instead of relying on `assert` before `memcpy`/`memmove`.
+- `crypto::derivation_to_scalar` (suffix overload): rejects `suffixLength > 32` or null suffix with non-zero length and returns `false`; suffix-aware `derive_public_key` / `underive_public_key` / `derive_secret_key` propagate that. Suffix `derive_secret_key` now returns `bool`.
+
+### Checks
+
+Passed 2026-12-07: 34 tests, filter `StringBufferTests*`. `crypto` rebuilt cleanly with the change. From the repo root:
+
+```text
+cmake --build build --target UnitTests -j$(nproc)
+./build/tests/unit_tests --gtest_filter='StringBufferTests*'
+```
+
+### Live result
+
+Not required. No protocol or wire change.
+
+### Next
+
+Slice 2.95 (multisig output scan).
