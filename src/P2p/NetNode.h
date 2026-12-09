@@ -2,7 +2,7 @@
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
 // Copyright (c) 2018-2019 The TurtleCoin developers
 // Copyright (c) 2016-2020 The Karbo developers
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -10,32 +10,33 @@
 #pragma once
 
 #include <functional>
+#include <list>
 #include <unordered_map>
 
 #include <boost/functional/hash.hpp>
-#include <list>
 #include <boost/uuid/uuid.hpp>
 
 #include <System/Context.h>
 #include <System/ContextGroup.h>
 #include <System/Dispatcher.h>
 #include <System/Event.h>
-#include <System/Timer.h>
 #include <System/TcpConnection.h>
 #include <System/TcpListener.h>
+#include <System/Timer.h>
 
+#include "Common/CommandLine.h"
+#include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/OnceInInterval.h"
 #include "CryptoNoteProtocol/CryptoNoteProtocolHandler.h"
-#include "Common/CommandLine.h"
 #include "Logging/LoggerRef.h"
 
+#include "AiDiscoveryService.h"
 #include "ConnectionContext.h"
 #include "LevinProtocol.h"
 #include "NetNodeCommon.h"
 #include "NetNodeConfig.h"
-#include "P2pProtocolDefinitions.h"
-#include "AiDiscoveryService.h"
 #include "P2pNetworks.h"
+#include "P2pProtocolDefinitions.h"
 #include "PeerListManager.h"
 
 namespace platform_system {
@@ -93,10 +94,15 @@ namespace cn
     AiConnectionState aiDiscovery;
 
     uint64_t writeDuration(TimePoint now) const;
+    uint64_t connectedDuration(TimePoint now) const;
+    uint64_t readIdleDuration(TimePoint now) const;
+    void noteReadActivity();
 
   private:
     logging::LoggerRef logger;
     TimePoint writeOperationStartTime;
+    TimePoint m_connectedTime = Clock::now();
+    TimePoint m_lastReadTime = Clock::now();
     platform_system::Event queueEvent;
     std::vector<P2pMessage> writeQueue;
     size_t writeQueueSize = 0;
@@ -126,7 +132,12 @@ namespace cn
     void logAiProviders() const;
     bool logConnections() const;
     uint64_t getConnectionsCount() override;
+    size_t getIncomingConnectionsCount() const;
     size_t getOutgoingConnectionsCount() const;
+    void setConnectionLimits(size_t maxIncomingConnections,
+                             uint64_t handshakeTimeoutMs,
+                             uint64_t readIdleTimeoutMs,
+                             uint64_t timeoutPollIntervalMs = 10 * 1000);
 
     cn::PeerlistManager& getPeerlistManager() { return m_peerlist; }
 
@@ -279,6 +290,10 @@ namespace cn
     uint64_t m_peerLivetime;
     boost::uuids::uuid m_networkId = CRYPTONOTE_NETWORK;
     std::map<uint32_t, uint64_t> m_hostFailsScore;
+    size_t m_maxIncomingConnections = P2P_DEFAULT_MAX_INCOMING_CONNECTIONS;
+    uint64_t m_handshakeTimeoutMs = P2P_DEFAULT_INCOMING_HANDSHAKE_TIMEOUT;
+    uint64_t m_readIdleTimeoutMs = P2P_DEFAULT_READ_IDLE_TIMEOUT;
+    uint64_t m_timeoutPollIntervalMs = 10 * 1000;
     mutable std::mutex mutex;
   };
 }

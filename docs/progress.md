@@ -905,3 +905,13 @@ Added a recursion depth limit (`MAX_PARSE_DEPTH = 64`) in `src/Serialization/KVB
 
 Added a per-parse `JsonValue` container-insertion budget (`MAX_PARSE_ELEMENTS = 2 * 1024 * 1024`) in `src/Serialization/KVBinaryInputStreamSerializer.cpp` alongside the existing depth bound, rejecting both upfront declared counts exceeding remaining budget and cumulative insertions across sections and arrays with `std::runtime_error` (caught by `LevinProtocol::decode` and `loadFromBinaryKeyValue`). Added boundary, multi-container, nested-section, and standard P2P message decode tests in `tests/UnitTests/SerializationKV.cpp`. `unit_tests --gtest_filter="KVSerialize.*"` passed (8/8) and `*Levin*:*AiDiscovery*:*Serializ*` passed (15/15). `security/findings-reviewed.json` left unchanged pending human approval to mark SG-002 `fixed`.
 
+## 2026-12-09 — P2P inbound connection cap, idle/handshake deadlines, and incremental Levin read (SG-003)
+
+Bounded inbound P2P connection admission and per-connection resource use across `src/CryptoNoteConfig.h`, `src/P2p/NetNode.h`, `src/P2p/NetNode.cpp`, and `src/P2p/LevinProtocol.cpp`:
+
+- Added `P2P_DEFAULT_MAX_INCOMING_CONNECTIONS = 64` (leaving `P2P_DEFAULT_CONNECTIONS_COUNT = 8` as the outgoing target), `P2P_DEFAULT_INCOMING_HANDSHAKE_TIMEOUT = 15000` ms, and `P2P_DEFAULT_READ_IDLE_TIMEOUT = 600000` ms.
+- `NodeServer::acceptLoop` closes accepted sockets without inserting into `m_connections` or spawning a handler once `getIncomingConnectionsCount() >= m_maxIncomingConnections`.
+- `NodeServer::timeoutLoop` interrupts inbound connections remaining in `stateBeforeHandshake` past the handshake deadline (measured from connection acceptance `m_connectedTime`, so non-handshake commands cannot extend it) and any connection past the read-idle deadline (`m_lastReadTime`, refreshed on completed `readCommand`).
+- `LevinProtocol::readCommand` grows and initializes the body buffer incrementally in 64 KiB chunks (geometric capacity growth capped at the declared body size) instead of upfront 100 MB allocation/value-initialization before reading body bytes.
+- Added loopback tests in `tests/UnitTests/P2pServerLimits.cpp` (linked `libminiupnpc-static` into `UnitTests`). `unit_tests --gtest_filter="LevinProtocolLimits.*:P2pServerLimits.*"` passed (9/9), `ConcealDaemon` built cleanly, and `ctest -R "^UnitTests$"` passed 1105/1106 (only offline `DnsCheckpointTxt.AcceptsSignedTestnetPins` failed without external DNS). `security/findings-reviewed.json` left unchanged pending human approval to mark SG-003 `fixed`.
+

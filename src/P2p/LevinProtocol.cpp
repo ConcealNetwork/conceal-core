@@ -1,13 +1,17 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "LevinProtocol.h"
-#include "AiDiscoveryLimits.h"
+
+#include <algorithm>
+
 #include <System/TcpConnection.h>
+
+#include "AiDiscoveryLimits.h"
 
 using namespace cn;
 
@@ -17,6 +21,7 @@ const uint64_t LEVIN_SIGNATURE = 0x0101010101012101LL;  //Bender's nightmare
 const uint32_t LEVIN_PACKET_REQUEST = 0x00000001;
 const uint32_t LEVIN_PACKET_RESPONSE = 0x00000002;
 const uint32_t LEVIN_DEFAULT_MAX_PACKET_SIZE = 100000000;      //100MB by default
+const size_t LEVIN_BODY_CHUNK_SIZE = 64 * 1024;
 const uint32_t LEVIN_PROTOCOL_VER_1 = 1;
 
 #pragma pack(push)
@@ -86,9 +91,28 @@ bool LevinProtocol::readCommand(Command& cmd) {
   BinaryArray buf;
 
   if (head.m_cb != 0) {
-    buf.resize(head.m_cb);
-    if (!readStrict(&buf[0], head.m_cb)) {
-      return false;
+    // Grow and initialize the body buffer incrementally as bytes arrive so a peer
+    // declaring up to LEVIN_DEFAULT_MAX_PACKET_SIZE cannot force an upfront 100 MB
+    // allocation before sending the body.
+    const size_t bodySize = static_cast<size_t>(head.m_cb);
+    size_t offset = 0;
+    while (offset < bodySize) {
+      const size_t chunk = std::min<size_t>(LEVIN_BODY_CHUNK_SIZE, bodySize - offset);
+      if (offset + chunk > buf.capacity()) {
+        size_t nextCapacity = buf.capacity() == 0 ? chunk : buf.capacity() * 2;
+        if (nextCapacity < offset + chunk) {
+          nextCapacity = offset + chunk;
+        }
+        if (nextCapacity > bodySize) {
+          nextCapacity = bodySize;
+        }
+        buf.reserve(nextCapacity);
+      }
+      buf.resize(offset + chunk);
+      if (!readStrict(&buf[offset], chunk)) {
+        return false;
+      }
+      offset += chunk;
     }
   }
 

@@ -51,7 +51,7 @@ if (MSVC)
   target_link_libraries(CoreTests ws2_32)
 endif ()
 target_link_libraries(TransfersTests IntegrationTestLibrary Wallet gtest_main InProcessNode NodeRpcProxy P2P Rpc Http BlockchainExplorer CryptoNoteCore Serialization System Logging Transfers Common crypto libminiupnpc-static ${Boost_LIBRARIES})
-target_link_libraries(UnitTests TestGenerator PaymentGate Wallet NodeRpcProxy InProcessNode P2P Rpc Http Transfers Serialization System CryptoNoteCore Logging Common crypto BlockchainExplorer gtest ${Boost_LIBRARIES})
+target_link_libraries(UnitTests TestGenerator PaymentGate Wallet NodeRpcProxy InProcessNode P2P Rpc Http Transfers Serialization System CryptoNoteCore Logging Common crypto BlockchainExplorer gtest libminiupnpc-static ${Boost_LIBRARIES})
 target_link_libraries(ChainAudit CryptoNoteCore Serialization System Logging Common crypto BlockchainExplorer ${Boost_LIBRARIES})
 
 target_link_libraries(DifficultyTests CryptoNoteCore Serialization crypto Logging Common ${Boost_LIBRARIES})

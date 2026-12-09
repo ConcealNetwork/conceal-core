@@ -251,6 +251,24 @@ namespace cn
     return writeOperationStartTime == TimePoint() ? 0 : std::chrono::duration_cast<std::chrono::milliseconds>(now - writeOperationStartTime).count();
   }
 
+  uint64_t P2pConnectionContext::connectedDuration(TimePoint now) const { // in milliseconds
+    if (now <= m_connectedTime) {
+      return 0;
+    }
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - m_connectedTime).count());
+  }
+
+  uint64_t P2pConnectionContext::readIdleDuration(TimePoint now) const { // in milliseconds
+    if (now <= m_lastReadTime) {
+      return 0;
+    }
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastReadTime).count());
+  }
+
+  void P2pConnectionContext::noteReadActivity() {
+    m_lastReadTime = Clock::now();
+  }
+
   void P2pConnectionContext::interrupt() {
     logger(DEBUGGING) << *this << "P2pConnectionContext::interrupt()";
     assert(context != nullptr);
@@ -1167,6 +1185,17 @@ namespace cn
     }
 
     //-----------------------------------------------------------------------------------
+    size_t NodeServer::getIncomingConnectionsCount() const
+    {
+      size_t count = 0;
+      for (const auto& cntxt : m_connections)
+      {
+        if (cntxt.second.m_isIncoming)
+          ++count;
+      }
+      return count;
+    }
+
     size_t NodeServer::getOutgoingConnectionsCount() const
     {
       size_t count = 0;
@@ -1176,6 +1205,17 @@ namespace cn
           ++count;
       }
       return count;
+    }
+
+    void NodeServer::setConnectionLimits(size_t maxIncomingConnections,
+                                         uint64_t handshakeTimeoutMs,
+                                         uint64_t readIdleTimeoutMs,
+                                         uint64_t timeoutPollIntervalMs)
+    {
+      m_maxIncomingConnections = maxIncomingConnections;
+      m_handshakeTimeoutMs = handshakeTimeoutMs;
+      m_readIdleTimeoutMs = readIdleTimeoutMs;
+      m_timeoutPollIntervalMs = std::max<uint64_t>(1, timeoutPollIntervalMs);
     }
 
     //-----------------------------------------------------------------------------------
@@ -1635,7 +1675,14 @@ namespace cn
   void NodeServer::acceptLoop() {
     for (;;) {
       try {
-        P2pConnectionContext ctx(m_dispatcher, logger.getLogger(), m_listener.accept());
+        platform_system::TcpConnection accepted = m_listener.accept();
+        if (getIncomingConnectionsCount() >= m_maxIncomingConnections) {
+          logger(DEBUGGING) << "Incoming connection limit reached (" << m_maxIncomingConnections
+                            << "), closing connection";
+          continue;
+        }
+
+        P2pConnectionContext ctx(m_dispatcher, logger.getLogger(), std::move(accepted));
         ctx.m_connectionId = boost::uuids::random_generator()();
         ctx.m_isIncoming = true;
         ctx.m_started = time(nullptr);
@@ -1681,13 +1728,28 @@ namespace cn
   void NodeServer::timeoutLoop() {
     try {
       while (!m_stop) {
-        m_timeoutTimer.sleep(std::chrono::seconds(10));
+        m_timeoutTimer.sleep(std::chrono::milliseconds(m_timeoutPollIntervalMs));
         auto now = P2pConnectionContext::Clock::now();
 
         for (auto& kv : m_connections) {
           auto& ctx = kv.second;
+          if (ctx.context == nullptr) {
+            continue;
+          }
           if (ctx.writeDuration(now) > P2P_DEFAULT_INVOKE_TIMEOUT) {
             logger(DEBUGGING) << ctx << "write operation timed out, stopping connection";
+            safeInterrupt(ctx);
+            continue;
+          }
+          const bool handshakePending =
+            ctx.m_isIncoming && ctx.m_state == CryptoNoteConnectionContext::stateBeforeHandshake;
+          if (handshakePending) {
+            if (ctx.connectedDuration(now) > m_handshakeTimeoutMs) {
+              logger(DEBUGGING) << ctx << "handshake timed out, stopping connection";
+              safeInterrupt(ctx);
+            }
+          } else if (ctx.readIdleDuration(now) > m_readIdleTimeoutMs) {
+            logger(DEBUGGING) << ctx << "read idle timed out, stopping connection";
             safeInterrupt(ctx);
           }
         }
@@ -1738,6 +1800,7 @@ namespace cn
           if (!proto.readCommand(cmd)) {
             break;
           }
+          ctx.noteReadActivity();
 
           BinaryArray response;
           bool handled = false;
