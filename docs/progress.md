@@ -943,6 +943,41 @@ Status: verified on `macos-15` CI (`b93a3854`); matrix consolidation and Apple C
 
 Re-verify consolidated `build-macos` matrix (`macOS` and `macOS (Apple Silicon)`) on GitHub Actions after pushing `development`.
 
+## 2026-12-09 — Slice 2.95 (multisig output scan)
+
+Status: done. Mainnet has no stored multisig output with `requiredSignatureCount == 0`, duplicate keys, or an empty `keys[]` through height 2213685. Unspent value of those shapes is 0. No validation code changed. A pre-fork pool reject was not adopted. Scan ran 2026-12-05 on a separate mainnet node; results logged here when the slice was closed.
+
+### What changed
+
+- Read-only walk with `tmp/slice295-multisig-scan/scan_multisig_outputs.py` against local mainnet RPC. `getrawtransactionsbyheights` ranges are half-open, 1000 heights at a time, miner transactions included. Spends are applied before new outputs, in block order. Each new multisig output's global index matched the node's `output_indexes`. Unresolved spends: 0.
+- No `src/` change. No DECISIONS.md entry. `tmp/` is in `.gitignore`, so the script and its output stay on disk and are not committed.
+
+### Live result
+
+Daemon 6.7.6. Genesis `b9dc432e56e37b52771970ce014dd23fda517cfd4fc5a9b296f1954b7d4505de`. Tip height 2213685, tip hash `bc422099e01c6f42cab6dd446ff51e0412d2ebc3b91150d1a893997f2d5779d5`. Scan end is exclusive height 2213686. This is a snapshot. A later block can still create one of these outputs.
+
+| Shape | Count | Total value | Unspent count | Unspent value |
+| --- | --- | --- | --- | --- |
+| `requiredSignatureCount == 0` | 0 | 0 | 0 | 0 |
+| duplicate keys in `keys[]` | 0 | 0 | 0 | 0 |
+| empty `keys[]` | 0 | 0 | 0 | 0 |
+
+Overlaps of those three shapes: none. Flagged list: empty.
+
+Context, not flagged: 16230 multisig outputs. `term == 0`: 14. `term > 0`: 16216. Spends: 14136. Outputs not marked spent: 2094. Unspent here means the multisig index is not used. It does not mean the output is spendable.
+
+Spot check, heights 2207842–2207894: five `term == 0` outputs, each with `required_signatures` 1, 2, or 3 and distinct keys. Example: height 2207842, `dfc3481d186c43921c3f066603fcaef69970e1e2f85349809a7a50fdfbbd8392`, output 0, amount 100000, 2-of-2.
+
+Pretty-amount appendix for slice 3, same pass, same tip. An amount is pretty when it is in the decomposed-amount set. Key outputs (type `0x02`): 24993992 total, 24991394 pretty, 2598 not pretty. Multisig outputs were counted in the same pass (7354 pretty, 8876 not pretty) and are not part of the rule. Corrected the same day: `is_valid_decomposed_amount` is for new key outputs only. The 2598 historical key outputs that are not pretty stay valid. Multisig amounts do not block the check.
+
+### Checks
+
+The script's self-test passed. The full walk exited 0. Summary: `tmp/slice295-multisig-scan/out/summary.json`.
+
+### Next
+
+Slice 3 is not started. Slices 3.5 and 3.6 remain planned and now have the scan link. The shared upgrade height is still not chosen.
+
 ## 2026-12-10 — Security check workflow fix
 
 Status: CI only; not a roadmap slice.
