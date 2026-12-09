@@ -39,6 +39,9 @@ external/FTXUI/
 # Local agent / tooling (not tracked)
 .repo-kit/
 
+
+# Extra docs
+docs/pq
 security/
 # repo-kit py-indexer
 .repo-kit/tools/py-indexer/repos.json
