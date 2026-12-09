@@ -915,3 +915,26 @@ Bounded inbound P2P connection admission and per-connection resource use across 
 - `LevinProtocol::readCommand` grows and initializes the body buffer incrementally in 64 KiB chunks (geometric capacity growth capped at the declared body size) instead of upfront 100 MB allocation/value-initialization before reading body bytes.
 - Added loopback tests in `tests/UnitTests/P2pServerLimits.cpp` (linked `libminiupnpc-static` into `UnitTests`). `unit_tests --gtest_filter="LevinProtocolLimits.*:P2pServerLimits.*"` passed (9/9), `ConcealDaemon` built cleanly, and `ctest -R "^UnitTests$"` passed 1105/1106 (only offline `DnsCheckpointTxt.AcceptsSignedTestnetPins` failed without external DNS). `security/findings-reviewed.json` left unchanged pending human approval to mark SG-003 `fixed`.
 
+## 2026-12-09 — Native Apple Silicon (arm64) macOS build and CMake capability probes
+
+Status: implemented; Linux regression check passed; `macos-15` CI verification pending.
+
+### What changed
+
+- Added separate `build-macos-arm64` job (`runs-on: macos-15`, deployment target `11.0`, `brew install boost openssl@3`) to `.github/workflows/check.yml`, leaving Intel `build-macos` (`macos-15-intel`) unchanged.
+- Added separate tag-release workflow `.github/workflows/macOS-arm64.yml` producing `ccx-cli-macOS-arm64-v<ver>.zip` with post-`strip` ad-hoc `codesign --force --sign -` and `codesign --verify --strict`, leaving `.github/workflows/macOS.yml` unchanged.
+- Replaced x86-only `src/Platform/OSX/System/asm.s` with preprocessed `asm.S` and updated `Context.h` / `Context.c` for Apple Silicon AAPCS64 context switching (callee-saved `x19`–`x28`, `fp`, `lr`, `sp`, `pc`, `d8`–`d15`, leaving `x18` untouched, with compile-time `_Static_assert` offset checks).
+- Moved ARMv8 AES intrinsic and runtime OS API checks (`vaeseq_u8`/`vaesmcq_u8`, `HAVE_SYSCTLBYNAME`, `HAVE_GETAUXVAL_HWCAP_AES`) into `arm.cmake` (`CheckCXXSourceCompiles` + `CMakePushCheckState`), scoping the AES compile flag to `src/crypto/pow_hash/cn_slow_hash_hard_arm.cpp` in `src/CMakeLists.txt` and guarding `hardware_hash_3` with `HAS_ARM_HW`. Kept runtime CPU feature checks (`sysctlbyname("hw.optional.arm.FEAT_AES", ...)` / `getauxval`) in `cn_slow_hash.hpp` and forced software AES for `cryptonight.cpp` on `ARM`.
+- Forwarded `CMAKE_OSX_DEPLOYMENT_TARGET` / `MACOSX_DEPLOYMENT_TARGET` into `expat_ext` and `unbound_ext` in `cmake/Unbound.cmake`.
+- Updated `docs/packaging.md`, `docs/binary-naming.md`, and `README.md`.
+
+### Checks
+
+- YAML validation passed on `.github/workflows/check.yml` and `.github/workflows/macOS-arm64.yml`.
+- Local Linux GCC Release build (`ctest -R UnitTests --output-on-failure` in `build-gcc/tests`): `1/1 Test #8: UnitTests ... Passed 72.63 sec` (100% passed, 0 failed).
+
+### Next
+
+Verify `build-macos-arm64` on a GitHub-hosted `macos-15` Apple Silicon runner (compile, link, and `core_tests` / `difficulty_tests` / `performance_tests` / `unit_tests`).
+
+

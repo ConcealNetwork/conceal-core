@@ -212,7 +212,7 @@ old names produces incomplete artifacts or false-green install tests.
 | Install test | `package/test-install.sh` (`bins=(…)` + version/help smoke) |
 | Package workflows | `.github/workflows/archlinux.yml`, `.github/workflows/debian.yml` (content checks + artifact `README.txt` text) |
 | Dev CI staging | `.github/workflows/check.yml` (`mv build/src/conceald` / `concealwallet` / `walletd` / `optimizer` into `build/conceal` on multiple jobs) |
-| Tag release workflows | `.github/workflows/ubuntu22.yml`, `ubuntu24.yml`, `ubuntu26.yml`, `macOS.yml` copy all executable files under `src/` by discovery; `.github/workflows/windows.yml` zips/copies `*.exe` from `src/Release` — no change needed since no aliases ship (2026-11-04) |
+| Tag release workflows | `.github/workflows/ubuntu22.yml`, `ubuntu24.yml`, `ubuntu26.yml`, `macOS.yml`, `macOS-arm64.yml` copy all executable files under `src/` by discovery; `.github/workflows/windows.yml` zips/copies `*.exe` from `src/Release` — no change needed since no aliases ship (2026-11-04; `macOS-arm64.yml` added 2026-12-09, pending first arm64 CI run) |
 | Deploy helper | `tools/deploy.sh` (`WALLETBIN="concealwallet"`, `which conceald`) — updated 2026-11-04 to `conceal-*` names |
 | User-facing strings | e.g. messages under `src/ConcealWallet/` that quote `"concealwallet"` |
 | Docs | this file, `docs/packaging.md`, package READMEs; root `README.md` if it lists binary names |

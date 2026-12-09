@@ -49,6 +49,14 @@ rename history is unchanged. Same day: `package/deb/control`,
 `libunbound-dev` so Debian builds match the Arch `unbound` dependency and
 [DEC-0012](DECISIONS.md).
 
+Last updated because: 2026-12-09 — added native Apple Silicon (arm64) macOS CI
+job (`build-macos-arm64` in `.github/workflows/check.yml`) and separate tag
+release workflow (`.github/workflows/macOS-arm64.yml`, targeting `macos-15`
+with deployment target `11.0`, ad-hoc `codesign` after `strip`, and archive
+name `ccx-cli-macOS-arm64-v<ver>.zip`). Intel `macOS.yml` and
+`ccx-cli-macOS-v<ver>.zip` are unchanged. CI verification on `macos-15` is
+pending. Linux packages are not affected.
+
 ## Channels
 
 | Package | Built by | Who installs it | Distribution |
@@ -75,7 +83,10 @@ rename history is unchanged. Same day: `package/deb/control`,
   upload, not these binaries (see Versions below).
 - The tag-triggered Ubuntu (22.04, 24.04, and since 2026-11-04 26.04 as
   `ccx-cli-ubuntu-2604`), Windows, and macOS release workflows ship the same
-  four binaries in their archives.
+  four binaries in their archives. macOS has two tag release workflows:
+  `macOS.yml` for Intel (`ccx-cli-macOS-v<ver>.zip`) and `macOS-arm64.yml`
+  (added 2026-12-09, pending first arm64 CI run) for Apple Silicon
+  (`ccx-cli-macOS-arm64-v<ver>.zip`).
 - Flatpak is out of scope. A blockchain node needs network access and a large
   persistent data directory, so a sandboxed package needs its own permission
   design. Omarchy installs ordinary Arch packages, so the Arch package is the

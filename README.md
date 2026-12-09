@@ -149,6 +149,8 @@ CMake also looks in `MINGW_PREFIX` and the usual `ucrt64`, `mingw64`, and `clang
 
 ### macOS
 
+Both Intel (`x86_64`) and Apple Silicon (`arm64`) Macs are supported using the steps below.
+
 #### Prerequisites
 
 -   In order to install prerequisites, [XCode](https://developer.apple.com/xcode/) and [Homebrew](https://brew.sh/) needs to be installed.

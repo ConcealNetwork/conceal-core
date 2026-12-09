@@ -60,10 +60,10 @@ else()
 	endif()
 endif()
 
-include(arm.cmake)
-
 # Check support for AES
 option(NO_AES "Explicitly disable AES support" ${NO_AES})
+
+include(arm.cmake)
 
 if(NO_AES) # No AES
 	message(STATUS "AES support explicitly disabled")

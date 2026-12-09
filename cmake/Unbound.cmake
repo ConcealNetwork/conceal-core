@@ -145,6 +145,13 @@ function(conceal_use_unbound target)
     endforeach()
   endif()
 
+  set(CONCEAL_OSX_TARGET_CMAKE_ARG "")
+  set(CONCEAL_OSX_TARGET_ENV "")
+  if(APPLE AND CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CONCEAL_OSX_TARGET_CMAKE_ARG "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    set(CONCEAL_OSX_TARGET_ENV "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  endif()
+
   set(CONCEAL_EXPAT_PREFIX "${CMAKE_BINARY_DIR}/expat-install")
   # The macOS SDK expat is a tbd under a prefix ./configure will not use.
   # Build the static library there. Other Unix systems may use the system copy.
@@ -166,6 +173,7 @@ function(conceal_use_unbound target)
         -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
         -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+        ${CONCEAL_OSX_TARGET_CMAKE_ARG}
         -DEXPAT_BUILD_TOOLS=OFF
         -DEXPAT_BUILD_EXAMPLES=OFF
         -DEXPAT_BUILD_TESTS=OFF
@@ -179,12 +187,19 @@ function(conceal_use_unbound target)
 
   include(ExternalProject)
   find_program(CONCEAL_MAKE_EXECUTABLE NAMES gmake make REQUIRED)
+  if(CONCEAL_OSX_TARGET_ENV)
+    set(CONCEAL_UNBOUND_BUILD_COMMAND
+      ${CMAKE_COMMAND} -E env ${CONCEAL_OSX_TARGET_ENV} ${CONCEAL_MAKE_EXECUTABLE} -j2)
+  else()
+    set(CONCEAL_UNBOUND_BUILD_COMMAND ${CONCEAL_MAKE_EXECUTABLE} -j2)
+  endif()
   set(CONCEAL_UNBOUND_PREFIX "${CMAKE_BINARY_DIR}/unbound-install")
   ExternalProject_Add(unbound_ext
     URL "https://nlnetlabs.nl/downloads/unbound/unbound-${CONCEAL_UNBOUND_VERSION}.tar.gz"
     URL_HASH "SHA256=${CONCEAL_UNBOUND_SHA256}"
     BUILD_IN_SOURCE 1
     CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env
+      ${CONCEAL_OSX_TARGET_ENV}
       CC=${CMAKE_C_COMPILER}
       CFLAGS=-fPIC
       ./configure
@@ -197,7 +212,7 @@ function(conceal_use_unbound target)
         --disable-rpath
         --with-ssl=${CONCEAL_OPENSSL_PREFIX}
         --with-libexpat=${CONCEAL_EXPAT_PREFIX}
-    BUILD_COMMAND ${CONCEAL_MAKE_EXECUTABLE} -j2
+    BUILD_COMMAND ${CONCEAL_UNBOUND_BUILD_COMMAND}
     INSTALL_COMMAND ${CONCEAL_MAKE_EXECUTABLE} install
     BUILD_BYPRODUCTS "${CONCEAL_UNBOUND_PREFIX}/lib/libunbound.a"
     UPDATE_COMMAND ""

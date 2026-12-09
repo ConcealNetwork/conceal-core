@@ -34,6 +34,12 @@ endif()
 
 source_group("" FILES $${Common} ${crypto} ${CryptoNoteCore} ${CryptoNoteProtocol} ${Daemon} ${JsonRpcServer} ${Http} ${Logging} ${NodeRpcProxy} ${P2p} ${Rpc} ${Serialization} ${ConcealWallet} ${System} ${Transfers} ${Wallet} ${WalletLegacy})
 
+if(ARM_AES_COMPILE_FLAG)
+  set_property(
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/crypto/pow_hash/cn_slow_hash_hard_arm.cpp"
+    APPEND_STRING PROPERTY COMPILE_FLAGS " ${ARM_AES_COMPILE_FLAG}")
+endif()
+
 add_library(BlockchainExplorer STATIC ${BlockchainExplorer})
 add_library(Common STATIC ${Common})
 add_library(crypto STATIC ${crypto})
