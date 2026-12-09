@@ -15,6 +15,7 @@
 #include "gtest/gtest.h"
 
 #include "Common/MemoryInputStream.h"
+#include "CryptoNoteProtocol/CryptoNoteProtocolDefinitions.h"
 #include "P2p/LevinProtocol.h"
 #include "P2p/P2pProtocolDefinitions.h"
 #include "Serialization/KVBinaryCommon.h"
@@ -183,6 +184,81 @@ BinaryArray buildNestedArrays(size_t nestedLevels) {
   return body;
 }
 
+void appendVarint(BinaryArray& body, size_t value) {
+  if (value <= 63) {
+    body.push_back(static_cast<uint8_t>((value << 2) | PORTABLE_RAW_SIZE_MARK_BYTE));
+  } else if (value <= 16383) {
+    const uint16_t encoded = static_cast<uint16_t>((value << 2) | PORTABLE_RAW_SIZE_MARK_WORD);
+    body.push_back(static_cast<uint8_t>(encoded & 0xffu));
+    body.push_back(static_cast<uint8_t>((encoded >> 8) & 0xffu));
+  } else if (value <= 1073741823u) {
+    const uint32_t encoded = static_cast<uint32_t>((value << 2) | PORTABLE_RAW_SIZE_MARK_DWORD);
+    for (size_t i = 0; i < 4; ++i) {
+      body.push_back(static_cast<uint8_t>((encoded >> (i * 8)) & 0xffu));
+    }
+  } else {
+    const uint64_t encoded = (static_cast<uint64_t>(value) << 2) | PORTABLE_RAW_SIZE_MARK_INT64;
+    for (size_t i = 0; i < 8; ++i) {
+      body.push_back(static_cast<uint8_t>((encoded >> (i * 8)) & 0xffu));
+    }
+  }
+}
+
+BinaryArray buildInt8ArrayBody(size_t elementCount, bool includePayload) {
+  BinaryArray body;
+  body.reserve(32 + (includePayload ? elementCount : 0));
+  appendStorageHeader(body);
+
+  appendVarint(body, 1);
+  body.push_back(1);
+  body.push_back(static_cast<uint8_t>('a'));
+  body.push_back(static_cast<uint8_t>(BIN_KV_SERIALIZE_FLAG_ARRAY | BIN_KV_SERIALIZE_TYPE_INT8));
+  appendVarint(body, elementCount);
+  if (includePayload) {
+    body.resize(body.size() + elementCount, 0);
+  }
+  return body;
+}
+
+BinaryArray buildMultiInt8ArraysBody(size_t arrayCount, size_t elementsPerArray) {
+  BinaryArray body;
+  body.reserve(32 + arrayCount * (12 + elementsPerArray));
+  appendStorageHeader(body);
+
+  appendVarint(body, arrayCount);
+  for (size_t i = 0; i < arrayCount; ++i) {
+    const std::string name = "a" + std::to_string(i);
+    body.push_back(static_cast<uint8_t>(name.size()));
+    body.insert(body.end(), name.begin(), name.end());
+    body.push_back(static_cast<uint8_t>(BIN_KV_SERIALIZE_FLAG_ARRAY | BIN_KV_SERIALIZE_TYPE_INT8));
+    appendVarint(body, elementsPerArray);
+    body.resize(body.size() + elementsPerArray, 0);
+  }
+  return body;
+}
+
+BinaryArray buildArrayOfSectionsBody(size_t sectionCount, size_t elementsPerSection) {
+  BinaryArray body;
+  body.reserve(32 + sectionCount * (12 + elementsPerSection));
+  appendStorageHeader(body);
+
+  appendVarint(body, 1);
+  body.push_back(1);
+  body.push_back(static_cast<uint8_t>('r'));
+  body.push_back(static_cast<uint8_t>(BIN_KV_SERIALIZE_FLAG_ARRAY | BIN_KV_SERIALIZE_TYPE_OBJECT));
+  appendVarint(body, sectionCount);
+
+  for (size_t i = 0; i < sectionCount; ++i) {
+    appendVarint(body, 1);
+    body.push_back(1);
+    body.push_back(static_cast<uint8_t>('b'));
+    body.push_back(static_cast<uint8_t>(BIN_KV_SERIALIZE_FLAG_ARRAY | BIN_KV_SERIALIZE_TYPE_INT8));
+    appendVarint(body, elementsPerSection);
+    body.resize(body.size() + elementsPerSection, 0);
+  }
+  return body;
+}
+
 }
 
 TEST(KVSerialize, ObjectNestingDepthBoundary) {
@@ -237,4 +313,99 @@ TEST(KVSerialize, LevinDecodeRejectsDeepNesting) {
 
   const BinaryArray overDeepArrays = buildNestedArrays(32);
   EXPECT_FALSE(LevinProtocol::decode(overDeepArrays, rejected));
+}
+
+TEST(KVSerialize, ElementBudgetBoundary) {
+  const size_t maxElements = 2 * 1024 * 1024;
+
+  // Root section consumes 1 insertion; array consumes maxElements - 1.
+  const BinaryArray atLimit = buildInt8ArrayBody(maxElements - 1, true);
+  common::MemoryInputStream atLimitStream(atLimit.data(), atLimit.size());
+  EXPECT_NO_THROW({
+    KVBinaryInputStreamSerializer serializer(atLimitStream);
+  });
+
+  // Root section (1) + array (maxElements) exceeds the budget by 1.
+  const BinaryArray overLimit = buildInt8ArrayBody(maxElements, true);
+  common::MemoryInputStream overLimitStream(overLimit.data(), overLimit.size());
+  try {
+    KVBinaryInputStreamSerializer serializer(overLimitStream);
+    FAIL() << "Expected std::runtime_error for over-budget element count";
+  } catch (const std::runtime_error& ex) {
+    EXPECT_STREQ("KVBinary element budget exceeded", ex.what());
+  }
+
+  // Declared count over budget without backing payload fails on budget, not EOF.
+  const BinaryArray declaredOnly = buildInt8ArrayBody(maxElements + 1000, false);
+  common::MemoryInputStream declaredOnlyStream(declaredOnly.data(), declaredOnly.size());
+  try {
+    KVBinaryInputStreamSerializer serializer(declaredOnlyStream);
+    FAIL() << "Expected std::runtime_error for oversized declared count";
+  } catch (const std::runtime_error& ex) {
+    EXPECT_STREQ("KVBinary element budget exceeded", ex.what());
+  }
+}
+
+TEST(KVSerialize, ElementBudgetAcrossMultipleContainers) {
+  // Each individual array is half the budget, but together they exceed it.
+  const BinaryArray multiArrays = buildMultiInt8ArraysBody(2, 1024 * 1024);
+  common::MemoryInputStream multiArraysStream(multiArrays.data(), multiArrays.size());
+  try {
+    KVBinaryInputStreamSerializer serializer(multiArraysStream);
+    FAIL() << "Expected std::runtime_error across split arrays";
+  } catch (const std::runtime_error& ex) {
+    EXPECT_STREQ("KVBinary element budget exceeded", ex.what());
+  }
+
+  // Every container count is small, yet cumulative insertions exceed the global budget.
+  const BinaryArray nestedSections = buildArrayOfSectionsBody(1000, 2100);
+  common::MemoryInputStream nestedSectionsStream(nestedSections.data(), nestedSections.size());
+  try {
+    KVBinaryInputStreamSerializer serializer(nestedSectionsStream);
+    FAIL() << "Expected std::runtime_error across nested sections";
+  } catch (const std::runtime_error& ex) {
+    EXPECT_STREQ("KVBinary element budget exceeded", ex.what());
+  }
+}
+
+TEST(KVSerialize, LevinDecodeElementBudgetAndStandardMessages) {
+  COMMAND_PING::response pingRsp{};
+  pingRsp.status = PING_OK_RESPONSE_STATUS_TEXT;
+  pingRsp.peer_id = 77;
+  COMMAND_PING::response decodedPing{};
+  ASSERT_TRUE(LevinProtocol::decode(LevinProtocol::encode(pingRsp), decodedPing));
+  EXPECT_EQ(pingRsp.status, decodedPing.status);
+  EXPECT_EQ(pingRsp.peer_id, decodedPing.peer_id);
+
+  COMMAND_TIMED_SYNC::request syncReq{};
+  syncReq.payload_data.current_height = 42000;
+  COMMAND_TIMED_SYNC::request decodedSync{};
+  ASSERT_TRUE(LevinProtocol::decode(LevinProtocol::encode(syncReq), decodedSync));
+  EXPECT_EQ(syncReq.payload_data.current_height, decodedSync.payload_data.current_height);
+
+  NOTIFY_NEW_TRANSACTIONS::request txNotify{};
+  txNotify.txs.push_back(std::string(64, 'x'));
+  txNotify.txs.push_back(std::string(128, 'y'));
+  NOTIFY_NEW_TRANSACTIONS::request decodedTxNotify{};
+  ASSERT_TRUE(LevinProtocol::decode(LevinProtocol::encode(txNotify), decodedTxNotify));
+  EXPECT_EQ(txNotify.txs, decodedTxNotify.txs);
+
+  NOTIFY_NEW_BLOCK::request blockNotify{};
+  blockNotify.b.block = std::string(128, 'b');
+  blockNotify.b.txs.push_back(std::string(64, 't'));
+  blockNotify.current_blockchain_height = 42001;
+  blockNotify.hop = 1;
+  NOTIFY_NEW_BLOCK::request decodedBlockNotify{};
+  ASSERT_TRUE(LevinProtocol::decode(LevinProtocol::encode(blockNotify), decodedBlockNotify));
+  EXPECT_EQ(blockNotify.b.block, decodedBlockNotify.b.block);
+  EXPECT_EQ(blockNotify.b.txs, decodedBlockNotify.b.txs);
+  EXPECT_EQ(blockNotify.current_blockchain_height, decodedBlockNotify.current_blockchain_height);
+  EXPECT_EQ(blockNotify.hop, decodedBlockNotify.hop);
+
+  const BinaryArray overBudgetSingle = buildInt8ArrayBody(2 * 1024 * 1024, true);
+  COMMAND_HANDSHAKE::request rejected{};
+  EXPECT_FALSE(LevinProtocol::decode(overBudgetSingle, rejected));
+
+  const BinaryArray overBudgetSplit = buildMultiInt8ArraysBody(2, 1024 * 1024);
+  EXPECT_FALSE(LevinProtocol::decode(overBudgetSplit, rejected));
 }

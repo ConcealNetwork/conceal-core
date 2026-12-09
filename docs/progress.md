@@ -901,3 +901,7 @@ Commit the prep when ready, push `development`, then tag `6.7.7` and paste [rele
 
 Added a recursion depth limit (`MAX_PARSE_DEPTH = 64`) in `src/Serialization/KVBinaryInputStreamSerializer.cpp` to bound `LevinProtocol::decode` nesting depth, with boundary and decode-containment tests in `tests/UnitTests/SerializationKV.cpp`. `unit_tests --gtest_filter="KVSerialize.*"` passed (5/5).
 
+## 2026-12-09 — KVBinary deserialization element budget (SG-002)
+
+Added a per-parse `JsonValue` container-insertion budget (`MAX_PARSE_ELEMENTS = 2 * 1024 * 1024`) in `src/Serialization/KVBinaryInputStreamSerializer.cpp` alongside the existing depth bound, rejecting both upfront declared counts exceeding remaining budget and cumulative insertions across sections and arrays with `std::runtime_error` (caught by `LevinProtocol::decode` and `loadFromBinaryKeyValue`). Added boundary, multi-container, nested-section, and standard P2P message decode tests in `tests/UnitTests/SerializationKV.cpp`. `unit_tests --gtest_filter="KVSerialize.*"` passed (8/8) and `*Levin*:*AiDiscovery*:*Serializ*` passed (15/15). `security/findings-reviewed.json` left unchanged pending human approval to mark SG-002 `fixed`.
+
