@@ -1,7 +1,7 @@
 # QUIC transport evaluation
 
 Status: Evaluation only. No transport migration, no production listener change, and no discovery dependency on QUIC.
-Last updated: 2026-11-16, because AI discovery must stay on the existing TCP/Levin path until a maintainer explicitly approves a separate transport experiment.
+Last updated: 2026-12-09, because the missing incoming-connection cap on `NodeServer::acceptLoop` is reviewed finding SG-003. The transport decision in this note is unchanged.
 Decision: [DEC-0004](DECISIONS.md).
 Audience: Conceal Core. conceal-desktop clones this tree and uses `NodeServer` unchanged. This note does not change that contract.
 
@@ -96,7 +96,7 @@ Two limits are easy to misuse in a new transport:
 - `network_config::packet_max_size` is set to `P2P_DEFAULT_PACKET_MAX_SIZE` (50,000,000) and the comment next to the assignment says "20 MB". Nothing in the read path consults that field.
 - `LevinProtocol::readCommand` rejects a body larger than `LEVIN_DEFAULT_MAX_PACKET_SIZE` (100,000,000) and then allocates the body. The configured 50 MB value is not the cap that runs.
 
-`NodeServer::acceptLoop` has no application-level incoming-connection cap. Outgoing fan-out targets `P2P_DEFAULT_CONNECTIONS_COUNT` (8), plus anchor peers. A write that stays in `write()` longer than `P2P_DEFAULT_INVOKE_TIMEOUT` (120 s) is interrupted by `timeoutLoop`.
+`NodeServer::acceptLoop` has no application-level incoming-connection cap (reviewed finding SG-003). Outgoing fan-out targets `P2P_DEFAULT_CONNECTIONS_COUNT` (8), plus anchor peers. A write that stays in `write()` longer than `P2P_DEFAULT_INVOKE_TIMEOUT` (120 s) is interrupted by `timeoutLoop`.
 
 ## Can a small boundary serve both transports?
 
