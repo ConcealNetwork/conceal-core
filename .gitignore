@@ -3,6 +3,7 @@
 *.ycm_extra_conf.pyc
 
 build/
+build-tests/
 tags/
 Release/
 Debug/

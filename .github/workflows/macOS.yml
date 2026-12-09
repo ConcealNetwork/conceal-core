@@ -7,8 +7,22 @@ on:
       
 jobs:
   build-macos:
-    name: macOS
-    runs-on: macos-15-intel
+    name: macOS (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Intel keeps the original asset name so existing links keep working
+          - os: macos-15-intel
+            label: Intel
+            asset_suffix: ""
+            macos_min: "10.12"
+          # Apple Silicon; arm64 binaries require macOS 11 or later
+          - os: macos-15
+            label: Apple Silicon
+            asset_suffix: "-arm64"
+            macos_min: "11.0"
     permissions:
       contents: write
     steps:
@@ -19,11 +33,11 @@ jobs:
         run: |
           build_folder="build/"
           ccx_version=$(echo ${{ github.ref }} | sed 's|refs/tags/||')
-          release_name="ccx-cli-macOS-v$ccx_version"
+          release_name="ccx-cli-macOS${{ matrix.asset_suffix }}-v$ccx_version"
           brew install gcc boost
           mkdir "$build_folder"
           cd "$build_folder"
-          cmake -DCMAKE_C_FLAGS="-mmacosx-version-min=10.12" -DCMAKE_CXX_FLAGS="-mmacosx-version-min=10.12" -DCMAKE_BUILD_TYPE=Release -DSTATIC=ON -DBOOST_ROOT="$(brew --prefix boost)" ..
+          cmake -DCMAKE_C_FLAGS="-mmacosx-version-min=${{ matrix.macos_min }}" -DCMAKE_CXX_FLAGS="-mmacosx-version-min=${{ matrix.macos_min }}" -DCMAKE_BUILD_TYPE=Release -DSTATIC=ON -DBOOST_ROOT="$(brew --prefix boost)" ..
           make -j2
           mkdir "$release_name"
           exeFiles=()
@@ -43,7 +57,7 @@ jobs:
           files: ${{ steps.build.outputs.asset_path }}
           name: Conceal Core CLI v${{ steps.build.outputs.ccx_version }}
           body: |
-            [Download for macOS](../../releases/download/${{ steps.build.outputs.ccx_version }}/${{ steps.build.outputs.release_name }}) **${{ steps.build.outputs.release_name }}**
+            [Download for macOS (${{ matrix.label }})](../../releases/download/${{ steps.build.outputs.ccx_version }}/${{ steps.build.outputs.release_name }}) **${{ steps.build.outputs.release_name }}**
             `SHA256 : ${{ steps.build.outputs.sha256 }}`
           append_body: true
         env:

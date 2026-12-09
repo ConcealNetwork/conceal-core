@@ -42,6 +42,12 @@ SHAs (`softprops/action-gh-release@efb35369…` = v3.0.3;
 `actions/checkout@fbc6f399…` = v5.1.0). Arch/Debian package workflows already
 pinned release/checkout and keep those pins.
 
+Last updated because: 2026-12-09 — native Apple Silicon (arm64) macOS build.
+`macOS.yml` and the `check.yml` macOS job also run on the arm64 runner
+`macos-15`; the tag release adds `ccx-cli-macOS-arm64-v<ver>.zip` next to
+the unchanged Intel `ccx-cli-macOS-v<ver>.zip`. Linux packages are not
+affected.
+
 ## Channels
 
 | Package | Built by | Who installs it | Distribution |
@@ -68,7 +74,9 @@ pinned release/checkout and keep those pins.
   upload, not these binaries (see Versions below).
 - The tag-triggered Ubuntu (22.04, 24.04, and since 2026-11-04 26.04 as
   `ccx-cli-ubuntu-2604`), Windows, and macOS release workflows ship the same
-  four binaries in their archives.
+  four binaries in their archives. macOS ships two archives since 2026-12-09:
+  Intel `ccx-cli-macOS-v<ver>.zip` and Apple Silicon
+  `ccx-cli-macOS-arm64-v<ver>.zip`.
 - Flatpak is out of scope. A blockchain node needs network access and a large
   persistent data directory, so a sandboxed package needs its own permission
   design. Omarchy installs ordinary Arch packages, so the Arch package is the

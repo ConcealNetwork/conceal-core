@@ -130,6 +130,8 @@ If the build is successful the binaries will be in the `src/Release` folder.
 
 ### macOS
 
+Both Intel and Apple Silicon (M-series) Macs are supported; the steps are the same.
+
 #### Prerequisites
 
 -   In order to install prerequisites, [XCode](https://developer.apple.com/xcode/) and [Homebrew](https://brew.sh/) needs to be installed.

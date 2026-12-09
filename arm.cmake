@@ -43,6 +43,14 @@ if(ARM7) # ARMv7 Pi 3/4 32Bit
     message(STATUS "Setting march=armv7-a for ARMv7")
     set(ARCH_FLAG "-march=armv7-a")
   endif()
+elseif(ARM8 AND APPLE) # Apple Silicon: every chip has the AES extension
+  # clang ignores the "#pragma GCC target" that enables AES for GCC, so the
+  # hardware AES code (cn_slow_hash_hard_arm.cpp) needs it on the command line
+  CHECK_CXX_ACCEPTS_FLAG("-march=armv8-a+fp+simd+aes" TRY_ARCH)
+  if(TRY_ARCH)
+    message(STATUS "Setting -march=armv8-a+fp+simd+aes for Apple Silicon")
+    set(ARCH_FLAG "-march=armv8-a+fp+simd+aes")
+  endif()
 elseif(ARM8) # ARMv8 Pi 3/4 64Bit
   CHECK_CXX_ACCEPTS_FLAG("-march=armv8-a+fp+simd" TRY_ARCH)
   if(TRY_ARCH)

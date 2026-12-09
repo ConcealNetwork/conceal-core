@@ -12,6 +12,13 @@ makecontext(uctx *ucp, void (*func)(void), intptr_t arg)
   long *sp;
   
   memset(&ucp->uc_mcontext, 0, sizeof ucp->uc_mcontext);
+#if defined(__aarch64__)
+  (void)sp;
+  ucp->uc_mcontext.mc_x0 = (long)arg;
+  /* top of the stack, 16-aligned as AAPCS64 requires; fp and lr stay 0 */
+  ucp->uc_mcontext.mc_sp = (long)(((uintptr_t)ucp->uc_stack.ss_sp + ucp->uc_stack.ss_size) & ~(uintptr_t)15);
+  ucp->uc_mcontext.mc_pc = (long)func;
+#else
   ucp->uc_mcontext.mc_rdi = (long)arg;
   sp = (long*)ucp->uc_stack.ss_sp+ucp->uc_stack.ss_size/sizeof(long);
   sp -= 1;
@@ -19,6 +26,7 @@ makecontext(uctx *ucp, void (*func)(void), intptr_t arg)
   *--sp = 0;	/* return address */
   ucp->uc_mcontext.mc_rip = (long)func;
   ucp->uc_mcontext.mc_rsp = (long)sp;
+#endif
 }
 
 int

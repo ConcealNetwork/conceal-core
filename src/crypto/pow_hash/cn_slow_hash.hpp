@@ -101,7 +101,15 @@ inline bool check_avx2()
  */
 inline bool hw_check_aes()
 {
+#if defined(__APPLE__)
+	int val = 0;
+	size_t len = sizeof(val);
+	if(sysctlbyname("hw.optional.arm.FEAT_AES", &val, &len, nullptr, 0) != 0)
+		return false;
+	return val != 0;
+#else
 	return (getauxval(AT_HWCAP) & HWCAP_AES) != 0;
+#endif
 }
 #endif
 

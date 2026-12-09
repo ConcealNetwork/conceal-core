@@ -33,6 +33,25 @@ extern	void		makecontext(uctx*, void(*)(void), intptr_t);
 extern	int		getmcontext(mctx*);
 extern	void		setmcontext(const mctx*);
 
+#if defined(__aarch64__)
+/*
+ * ARM64 (AAPCS64): only what a voluntary context switch must keep: the
+ * callee-saved registers x19-x28, fp (x29), lr (x30), sp, the resume address
+ * and the low halves of v8-v15 (d8-d15). x0 carries the start argument for a
+ * new context and the return value 1 for a resumed one. Offsets are used by
+ * asm.S and must not change.
+ */
+struct mcontext {
+  long	mc_x0;			/*   0 */
+  long	mc_x19_x28[10];		/*   8 */
+  long	mc_fp;			/*  88 */
+  long	mc_lr;			/*  96 */
+  long	mc_sp;			/* 104 */
+  long	mc_pc;			/* 112 */
+  double	mc_d8_d15[8];		/* 120 */
+  long	mc_spare[8];		/* 184 */
+};
+#else
 struct mcontext {
   /*
    * The first 20 fields must match the definition of
@@ -79,6 +98,7 @@ struct mcontext {
   long	mc_fpstate[64];
   long	mc_spare[8];
 };
+#endif
 
 struct ucontext {
   /*

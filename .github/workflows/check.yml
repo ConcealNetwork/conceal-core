@@ -427,8 +427,17 @@ jobs:
           ctest -R UnitTests --output-on-failure
 
   build-macos:
-    name: macOS
-    runs-on: macos-15-intel
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Intel keeps the job name "macOS" (status check name)
+          - os: macos-15-intel
+            name: macOS
+          - os: macos-15
+            name: macOS (Apple Silicon)
     permissions:
       contents: write
     steps:
@@ -437,7 +446,7 @@ jobs:
       - name: Prepare version
         id: setup
         run: |
-          os=macos-15-intel
+          os=${{ matrix.os }}
           ccx_version=${GITHUB_SHA::7}
           release_name=ccx-cli-"$os"-dev-"$ccx_version"
           echo "release_name=${release_name}" >> $GITHUB_OUTPUT

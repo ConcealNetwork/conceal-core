@@ -44,8 +44,12 @@
 #endif
 
 #if defined(__aarch64__)
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#else
 #include <asm/hwcap.h>
 #include <sys/auxv.h>
+#endif
 #define HAS_ARM_HW
 #endif
 
