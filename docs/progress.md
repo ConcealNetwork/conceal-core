@@ -896,3 +896,8 @@ None for this note. Package CI and the tag push are still open.
 ### Next
 
 Commit the prep when ready, push `development`, then tag `6.7.7` and paste [releases/6.7.7.md](releases/6.7.7.md) into the GitHub Release. Slice 2.95 remains next roadmap work.
+
+## 2026-12-09 — LevinProtocol / KVBinary deserialization depth bound (SG-001)
+
+Added a recursion depth limit (`MAX_PARSE_DEPTH = 64`) in `src/Serialization/KVBinaryInputStreamSerializer.cpp` to bound `LevinProtocol::decode` nesting depth, with boundary and decode-containment tests in `tests/UnitTests/SerializationKV.cpp`. `unit_tests --gtest_filter="KVSerialize.*"` passed (5/5).
+
