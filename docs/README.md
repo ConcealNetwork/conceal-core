@@ -35,5 +35,6 @@ These notes are for conceal-core development. They are separate from the wiki te
 - [[p2p-naming-align.md|P2P naming alignment]]
 - [[progress.md|Progress]]
 - [[releases/6.7.7.md|Release 6.7.7]] — paste-ready GitHub Release text for the pre-fork patch tag.
+- RPC OpenAPI under `docs/rpc/openapi/` — version `6.7.7`; height-range JSON-RPC `-1`/`-2` and empty `output_indexes` noted on the by-heights methods.
 
-Last updated: 2026-12-08, because the 6.7.7 release draft was added. HTTP RPC receive bounds and the walletd loopback bind default remain DEC-0013. The roadmap stays a developer plan in `docs/roadmap.md`.
+Last updated: 2026-12-08, because the 6.7.7 RPC OpenAPI/HTML docs were refreshed with the release draft. HTTP RPC receive bounds and the walletd loopback bind default remain DEC-0013. The roadmap stays a developer plan in `docs/roadmap.md`.

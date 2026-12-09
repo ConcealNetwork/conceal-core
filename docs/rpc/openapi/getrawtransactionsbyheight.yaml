@@ -1,7 +1,7 @@
 openapi: 3.0.0
 info:
   title: Conceal Core API Documentation
-  version: "6.7.6"
+  version: "6.7.7"
   description: API documentation for Conceal Core
   contact:
     name: Conceal Help Desk
@@ -20,7 +20,13 @@ paths:
   /json_rpc:
     post:
       summary: Get Raw Transactions by Heights
-      description: Get raw transactions by block heights using JSON-RPC.
+      description: >
+        Get raw transactions by block heights using JSON-RPC. When range is
+        true, heights is a half-open interval [start, end). A reversed range
+        returns JSON-RPC error -1 (WRONG_PARAM). A start above the current
+        chain height returns -2 (TOO_BIG_HEIGHT). Those codes are not rewritten
+        to internal error -5. A stored transaction with zero outputs may appear
+        with an empty output_indexes list and status OK.
       operationId: getRawTransactionsByHeights
       tags: ["JSON-RPC"]
       requestBody:
@@ -30,7 +36,7 @@ paths:
               $ref: "#/components/schemas/GetTransactionsByHeightsRequest"
       responses:
         "200":
-          description: Successful response.
+          description: Successful response, or a JSON-RPC error object with code -1 or -2.
           content:
             application/json:
               schema:
@@ -75,7 +81,11 @@ components:
           example: true
         range:
           type: boolean
-          description: When true, heights is a half-open range [start, end), clamped to the current chain height. A start above the chain height is rejected.
+          description: >
+            When true, heights is a half-open range [start, end), clamped to the
+            current chain height. A start equal to the chain height returns an
+            empty success. A start above the chain height returns JSON-RPC -2.
+            A reversed range returns JSON-RPC -1.
           example: false
 
     GetTransactionsByHeightsResponse:
@@ -139,7 +149,9 @@ components:
           type: array
           items:
             type: integer
-          description: List of output indexes.
+          description: >
+            Global output indexes for the transaction. Empty when the stored
+            transaction has zero outputs.
           example:
             - 12269
 

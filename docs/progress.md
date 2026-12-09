@@ -886,6 +886,7 @@ Status: prep complete for tag. Intermediate release of closed pre-fork work (roa
 - Packaging examples and recipe targets in `docs/packaging.md`, `package/arch/PKGBUILD`, `package/arch/README.md`, and `package/deb/changelog` use `6.7.7`. The 6.7.6 binary-rename history is unchanged.
 - Debian `Build-Depends`, the local Ubuntu build apt line, and `.github/workflows/debian.yml` include `libunbound-dev` (slice 2.94).
 - Paste-ready GitHub Release text is in [releases/6.7.7.md](releases/6.7.7.md). AI provider discovery is omitted from that text (still off by default).
+- `docs/rpc/openapi/*.yaml` version is `6.7.7`. `getrawtransactionsbyheights` / `POST /get_raw_transactions_by_heights` document JSON-RPC `-1`/`-2` and empty `output_indexes` for zero-output transactions. HTML under `docs/rpc/` was regenerated from those YAML files.
 - Finding F-06 is marked done in this file.
 
 ### Checks
