@@ -34,5 +34,6 @@ These notes are for conceal-core development. They are separate from the wiki te
 - [[quic-transport-evaluation.md|QUIC transport evaluation]] — DEC-0004. Not a production transport. The proof of concept is not started, and QUIC is unmeasured.
 - [[p2p-naming-align.md|P2P naming alignment]]
 - [[progress.md|Progress]]
+- [[releases/6.7.7.md|Release 6.7.7]] — paste-ready GitHub Release text for the pre-fork patch tag.
 
-Last updated: 2026-12-08, because HTTP RPC receive bounds and the walletd loopback bind default landed (DEC-0013). The roadmap stays a developer plan in `docs/roadmap.md`.
+Last updated: 2026-12-08, because the 6.7.7 release draft was added. HTTP RPC receive bounds and the walletd loopback bind default remain DEC-0013. The roadmap stays a developer plan in `docs/roadmap.md`.

@@ -855,7 +855,7 @@ Slice 2.95 (multisig output scan). Not handled by this change: the plain HTTP ro
 
 ## 2026-12-08 — getblocktemplate search bounds (finding F-06)
 
-Status: code updated. Not a roadmap slice. `getblocktemplate` with `reserve_size` in `1..255` calls file-local `slow_memmem` in `src/Rpc/RpcServer.cpp`.
+Status: done. Not a roadmap slice. `getblocktemplate` with `reserve_size` in `1..255` calls file-local `slow_memmem` in `src/Rpc/RpcServer.cpp`.
 
 ### What changed
 
@@ -874,3 +874,24 @@ The call reached `slow_memmem`. The search found the coinbase public key inside 
 ### Next
 
 Slice 2.95 (multisig output scan). A public key at byte 0 of the blob still returns offset 0, which this handler treats as not found.
+
+## 2026-12-08 — Prepare 6.7.7 (pre-fork patch)
+
+Status: prep complete for tag. Intermediate release of closed pre-fork work (roadmap slices 0–2.94 plus the same-day RPC/crypto hardening). No consensus height. Slice 2.95 and fork slices stay open.
+
+### What changed
+
+- CMake `VERSION` is `6.7.7`. `VERSION_BUILD_NO` stays `Trebopala`.
+- `SECURITY.md` lists 6.7.7 and points vulnerability reports at `ccx@conceal.network`.
+- Packaging examples and recipe targets in `docs/packaging.md`, `package/arch/PKGBUILD`, `package/arch/README.md`, and `package/deb/changelog` use `6.7.7`. The 6.7.6 binary-rename history is unchanged.
+- Debian `Build-Depends`, the local Ubuntu build apt line, and `.github/workflows/debian.yml` include `libunbound-dev` (slice 2.94).
+- Paste-ready GitHub Release text is in [releases/6.7.7.md](releases/6.7.7.md). AI provider discovery is omitted from that text (still off by default).
+- Finding F-06 is marked done in this file.
+
+### Checks
+
+None for this note. Package CI and the tag push are still open.
+
+### Next
+
+Commit the prep when ready, push `development`, then tag `6.7.7` and paste [releases/6.7.7.md](releases/6.7.7.md) into the GitHub Release. Slice 2.95 remains next roadmap work.

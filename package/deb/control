@@ -6,6 +6,7 @@ Build-Depends: debhelper-compat (= 13),
                cmake,
                git,
                libboost-all-dev,
+               libunbound-dev,
                python3-dev
 Standards-Version: 4.6.0
 Homepage: https://github.com/ConcealNetwork/conceal-core
