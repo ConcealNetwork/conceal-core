@@ -403,9 +403,16 @@ TEST_F(P2pServerLimits, DropsPreHandshakePeerSendingNonHandshakeCommandsAfterDea
   ASSERT_TRUE(waitUntilIncomingCount(1, 500));
 
   // Repeated pings without a handshake must not extend the pre-handshake deadline.
+  // On macOS and Windows/MinGW, writing or reading after the server closes the
+  // socket can throw ECONNRESET / WSAECONNABORTED instead of returning EOF.
   bool closedByServer = false;
   for (int i = 0; i < 15; ++i) {
-    if (!sendPing(peer)) {
+    try {
+      if (!sendPing(peer)) {
+        closedByServer = true;
+        break;
+      }
+    } catch (const std::exception&) {
       closedByServer = true;
       break;
     }
