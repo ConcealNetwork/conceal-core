@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include <boost/filesystem.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/utility/value_init.hpp>
 #include <boost/uuid/uuid.hpp>
 
@@ -274,7 +276,9 @@ protected:
     config.setExternalPort(0);
     config.setAllowLocalIp(true);
     config.setHideMyPort(true);
-    config.setConfigFolder("/tmp/conceal_p2p_server_limits_test");
+    const auto folderStamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    m_configFolder = "conceal-p2p-server-limits-" + std::to_string(folderStamp);
+    config.setConfigFolder(m_configFolder);
 
     // Point exclusive node at an unused local port so connectionsMaker never dials external seeds.
     cn::NetworkAddress localUnused;
@@ -292,6 +296,10 @@ protected:
     if (m_serverContext) {
       m_serverContext->get();
       m_serverContext.reset();
+    }
+    if (!m_configFolder.empty()) {
+      boost::system::error_code ec;
+      boost::filesystem::remove_all(m_configFolder, ec);
     }
   }
 
@@ -349,6 +357,7 @@ protected:
   cn::CryptoNoteProtocolHandler m_protocol;
   cn::NodeServer m_server;
   std::unique_ptr<Context<>> m_serverContext;
+  std::string m_configFolder;
 };
 
 const size_t P2pServerLimits::TEST_INCOMING_CAP;

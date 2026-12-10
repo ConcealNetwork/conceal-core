@@ -951,6 +951,7 @@ Status: CI only; not a roadmap slice.
 - Bumped `actions/checkout` to the pinned v5.1.0 used elsewhere and `actions/dependency-review-action` to v5.0.1 (`bbc44d14a204704ccc493733616cd1e93a0321ec`). Both run on Node 24, and both are pinned to a commit so a moved tag cannot change the job.
 - Dropped unused `security-events: write`.
 - Added `.gitleaks.toml`: default rules plus an allowlist of exact public test-vector and placeholder values, and the removed vendored `external/rocksdb/` path. gitleaks loads it automatically from the scan root.
+- Follow-up: both gitleaks `curl` downloads use `--proto '=https' --tlsv1.2`, so a redirect cannot leave HTTPS before the checksum check. `P2pServerLimits` keeps its data directory in the working directory (`conceal-p2p-server-limits-<stamp>`) and deletes it when the fixture stops, instead of a fixed path under `/tmp`. The peer-id `crypto::rand` Sonar warning was left unchanged: that helper is seeded from the system CSPRNG.
 
 ### Checks
 

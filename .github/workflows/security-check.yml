@@ -31,8 +31,8 @@ jobs:
           base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
           tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           sums="gitleaks_${GITLEAKS_VERSION}_checksums.txt"
-          curl -fsSLO "$base/$tarball"
-          curl -fsSLO "$base/$sums"
+          curl --proto '=https' --tlsv1.2 -fsSLO "$base/$tarball"
+          curl --proto '=https' --tlsv1.2 -fsSLO "$base/$sums"
           grep " ${tarball}\$" "$sums" | sha256sum -c -
           tar -xzf "$tarball" gitleaks
       - name: Gitleaks
