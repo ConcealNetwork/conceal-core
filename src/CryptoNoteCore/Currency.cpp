@@ -562,6 +562,55 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
+  bool Currency::isTermZeroMultisigSpend(const Transaction &tx)
+  {
+    if (is_coinbase(tx))
+    {
+      return false;
+    }
+
+    bool hasMultisigInput = false;
+    for (const auto &in : tx.inputs)
+    {
+      if (in.type() == typeid(MultisignatureInput))
+      {
+        if (boost::get<MultisignatureInput>(in).term != 0)
+        {
+          return false;
+        }
+        hasMultisigInput = true;
+      }
+    }
+
+    return hasMultisigInput;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  bool Currency::isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut) const
+  {
+    uint64_t fee = 0;
+    const bool feeOk = getTransactionFee(tx, fee, height);
+    if (feeOut != nullptr)
+    {
+      *feeOut = feeOk ? fee : 0;
+    }
+
+    if (!isUpgradeV9Active(height))
+    {
+      return true;
+    }
+
+    if (isTermZeroMultisigSpend(tx))
+    {
+      return feeOk && fee >= m_minimumFeeV2;
+    }
+
+    return true;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
   size_t Currency::maxBlockCumulativeSize(uint64_t height) const
   {
     assert(height <= std::numeric_limits<uint64_t>::max() / m_maxBlockSizeGrowthSpeedNumerator);
@@ -1426,6 +1475,7 @@ namespace cn
     upgradeHeightV6(parameters::UPGRADE_HEIGHT_V6);
     upgradeHeightV7(parameters::UPGRADE_HEIGHT_V7);
     upgradeHeightV8(parameters::UPGRADE_HEIGHT_V8);
+    upgradeHeightV9(parameters::UPGRADE_HEIGHT_V9);
     upgradeVotingThreshold(parameters::UPGRADE_VOTING_THRESHOLD);
     upgradeVotingWindow(parameters::UPGRADE_VOTING_WINDOW);
     upgradeWindow(parameters::UPGRADE_WINDOW);

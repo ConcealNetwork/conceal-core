@@ -312,6 +312,11 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
     }
   }
 
+  if (!m_currency.isTransactionFeeValid(tx, height)) {
+    logger(ERROR) << "tx with insufficient fee, rejected for tx id= " << getObjectHash(tx);
+    return false;
+  }
+
   //check if tx use different key images
   if (!check_tx_inputs_keyimages_diff(tx)) {
     logger(ERROR) << "tx has a few inputs with identical keyimages";

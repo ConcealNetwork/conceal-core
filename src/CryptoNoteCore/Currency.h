@@ -133,6 +133,8 @@ namespace cn
     uint64_t mempoolTxBlobBytesLimit() const { return m_mempoolTxBlobBytesLimit; }
 
     uint64_t upgradeHeight(uint8_t majorVersion) const;
+    uint64_t upgradeHeightV9() const { return m_upgradeHeightV9; }
+    bool isUpgradeV9Active(uint64_t height) const { return height >= m_upgradeHeightV9; }
     unsigned int upgradeVotingThreshold() const { return m_upgradeVotingThreshold; }
     uint32_t upgradeVotingWindow() const { return m_upgradeVotingWindow; }
     uint32_t upgradeWindow() const { return m_upgradeWindow; }
@@ -167,6 +169,8 @@ namespace cn
     uint64_t getTransactionAllInputsAmount(const Transaction &tx, uint32_t height) const;
     bool getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height) const;
     uint64_t getTransactionFee(const Transaction &tx, uint32_t height) const;
+    static bool isTermZeroMultisigSpend(const Transaction &tx);
+    bool isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut = nullptr) const;
     size_t maxBlockCumulativeSize(uint64_t height) const;
 
     bool constructMinerTx(uint32_t height, size_t medianSize, uint64_t alreadyGeneratedCoins, size_t currentBlockSize,
@@ -279,6 +283,7 @@ namespace cn
     uint64_t m_upgradeHeightV6;
     uint64_t m_upgradeHeightV7;
     uint64_t m_upgradeHeightV8;
+    uint64_t m_upgradeHeightV9;
 
     unsigned int m_upgradeVotingThreshold;
     uint32_t m_upgradeVotingWindow;
@@ -593,6 +598,11 @@ namespace cn
       m_currency.m_upgradeHeightV8 = val;
       return *this;
     }
+    CurrencyBuilder &upgradeHeightV9(uint64_t val)
+    {
+      m_currency.m_upgradeHeightV9 = val;
+      return *this;
+    }
 
     CurrencyBuilder &upgradeVotingThreshold(unsigned int val);
     CurrencyBuilder &upgradeVotingWindow(uint32_t val)
@@ -674,6 +684,7 @@ namespace cn
         upgradeHeightV6(parameters::TESTNET_UPGRADE_HEIGHT_V6);
         upgradeHeightV7(parameters::TESTNET_UPGRADE_HEIGHT_V7);
         upgradeHeightV8(parameters::TESTNET_UPGRADE_HEIGHT_V8);
+        upgradeHeightV9(parameters::TESTNET_UPGRADE_HEIGHT_V9);
       }
       return *this;
     }

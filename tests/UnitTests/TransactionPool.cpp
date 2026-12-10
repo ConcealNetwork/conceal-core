@@ -13,6 +13,7 @@
 #include "SecureTempDirectory.h"
 
 #include "CryptoNoteCore/Account.h"
+#include "CryptoNoteCore/Blockchain.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/Currency.h"
@@ -994,4 +995,421 @@ TEST_F(TxPool_FillBlockTemplate, TxPoolContinuesToAddOrdinaryTransactionsUpTo125
     fusionTxCount,
     TEST_MAX_TX_COUNT_PER_BLOCK - fusionTxCount,
     fusionTxCount));
+}
+
+TEST(UpgradeV9ZeroOutputs, BlockchainRejectsZeroOutputAtAndAboveV9) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger).upgradeHeightV9(v9Height).currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+  Blockchain blockchain(currency, pool, logger, false, false);
+
+  Transaction zeroOutTx = boost::value_initialized<Transaction>();
+  zeroOutTx.version = TRANSACTION_VERSION_1;
+  KeyInput keyIn = boost::value_initialized<KeyInput>();
+  keyIn.amount = currency.minimumFeeV2();
+  keyIn.outputIndexes = {0};
+  zeroOutTx.inputs.push_back(keyIn);
+  zeroOutTx.signatures.push_back(std::vector<crypto::Signature>(1));
+
+  ASSERT_TRUE(blockchain.check_tx_outputs(zeroOutTx, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(zeroOutTx, v9Height));
+  ASSERT_FALSE(blockchain.check_tx_outputs(zeroOutTx, v9Height + 1));
+
+  // Coinbase is excluded from the non-coinbase zero-output rule.
+  Transaction coinbaseTx = boost::value_initialized<Transaction>();
+  coinbaseTx.version = TRANSACTION_VERSION_1;
+  coinbaseTx.inputs.push_back(BaseInput{v9Height});
+  ASSERT_TRUE(blockchain.check_tx_outputs(coinbaseTx, v9Height));
+
+  // Non-coinbase transaction with a valid key output stays accepted at V9.
+  Transaction validTx = zeroOutTx;
+  crypto::PublicKey outKey;
+  crypto::SecretKey outSecret;
+  crypto::generate_keys(outKey, outSecret);
+  validTx.outputs.push_back(TransactionOutput{1000, KeyOutput{outKey}});
+  ASSERT_TRUE(blockchain.check_tx_outputs(validTx, v9Height));
+}
+
+TEST(UpgradeV9ZeroOutputs, PoolAdmissionTemplateAndReorgSafety) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger).upgradeHeightV9(v9Height).currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+
+  auto makeZeroOutTx = [&](uint8_t tag) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_1;
+    KeyInput in = boost::value_initialized<KeyInput>();
+    in.amount = currency.minimumFeeV2();
+    in.outputIndexes = {0};
+    in.keyImage.data[0] = tag;
+    tx.inputs.push_back(in);
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  // Pre-V9 admission succeeds.
+  Transaction preV9Tx = makeZeroOutTx(1);
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(preV9Tx, tvc, false, v9Height - 1));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  // Template at V9 - 1 includes the pre-V9 zero-output tx.
+  Block preBlock;
+  size_t totalSize = 0;
+  uint64_t totalFee = 0;
+  uint32_t preHeight = v9Height - 1;
+  ASSERT_TRUE(pool.fill_block_template(preBlock, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, preHeight));
+  ASSERT_EQ(1u, preBlock.transactionHashes.size());
+
+  // Template at V9 skips the pre-V9 zero-output tx so miners do not build invalid V9 blocks.
+  Block v9Block;
+  uint32_t atV9Height = v9Height;
+  ASSERT_TRUE(pool.fill_block_template(v9Block, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, atV9Height));
+  ASSERT_TRUE(v9Block.transactionHashes.empty());
+
+  // Direct admission at V9 rejects a new zero-output tx.
+  Transaction atV9Tx = makeZeroOutTx(2);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_FALSE(pool.add_tx(atV9Tx, tvc, false, v9Height));
+  ASSERT_TRUE(tvc.m_verification_failed);
+  ASSERT_FALSE(tvc.m_added_to_pool);
+
+  // Reorg rollback (keptByBlock = true) stays accepted so saveTransactions never throws.
+  Transaction reorgTx = makeZeroOutTx(3);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(reorgTx, tvc, true, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+}
+
+TEST(UpgradeV9TermZeroFee, CurrencyEnforcesMinFeeV2OnlyOnTermZeroMultisigAtV9) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger).upgradeHeightV9(v9Height).currency();
+
+  auto makeMultisigSpend = [](uint64_t inAmount, uint64_t outAmount, uint32_t term, uint32_t outputIndex) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    tx.inputs.push_back(MultisignatureInput{inAmount, 1, outputIndex, term});
+    if (outAmount > 0) {
+      crypto::PublicKey outKey;
+      crypto::SecretKey outSecret;
+      crypto::generate_keys(outKey, outSecret);
+      tx.outputs.push_back(TransactionOutput{outAmount, KeyOutput{outKey}});
+    }
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  // Pure term==0 multisig spend with fee == 0 and fee == minimumFeeV2 - 1.
+  Transaction zeroFeeTx = makeMultisigSpend(10000, 10000, 0, 1);
+  Transaction belowFloorTx = makeMultisigSpend(10000, 10000 - (currency.minimumFeeV2() - 1), 0, 2);
+  uint64_t fee = 0;
+
+  ASSERT_TRUE(currency.isTransactionFeeValid(zeroFeeTx, v9Height - 1, &fee));
+  ASSERT_EQ(0u, fee);
+  ASSERT_FALSE(currency.isTransactionFeeValid(zeroFeeTx, v9Height, &fee));
+  ASSERT_FALSE(currency.isTransactionFeeValid(zeroFeeTx, v9Height + 1, &fee));
+
+  ASSERT_TRUE(currency.isTransactionFeeValid(belowFloorTx, v9Height - 1, &fee));
+  ASSERT_EQ(currency.minimumFeeV2() - 1, fee);
+  ASSERT_FALSE(currency.isTransactionFeeValid(belowFloorTx, v9Height, &fee));
+
+  // Pure term==0 multisig spend meeting or exceeding minimumFeeV2 passes at V9.
+  Transaction exactFloorTx = makeMultisigSpend(10000, 10000 - currency.minimumFeeV2(), 0, 3);
+  Transaction aboveFloorTx = makeMultisigSpend(10000, 10000 - (2 * currency.minimumFeeV2()), 0, 4);
+  ASSERT_TRUE(currency.isTransactionFeeValid(exactFloorTx, v9Height, &fee));
+  ASSERT_EQ(currency.minimumFeeV2(), fee);
+  ASSERT_TRUE(currency.isTransactionFeeValid(aboveFloorTx, v9Height, &fee));
+  ASSERT_EQ(2 * currency.minimumFeeV2(), fee);
+
+  // Mixed KeyInput + term==0 MultisignatureInput still requires minimumFeeV2 at V9.
+  Transaction mixedKeyAndTermZero = makeMultisigSpend(5000, 10000, 0, 5);
+  KeyInput keyIn = boost::value_initialized<KeyInput>();
+  keyIn.amount = 5000;
+  keyIn.outputIndexes = {0};
+  mixedKeyAndTermZero.inputs.push_back(keyIn);
+  mixedKeyAndTermZero.signatures.push_back(std::vector<crypto::Signature>(1));
+  ASSERT_TRUE(currency.isTransactionFeeValid(mixedKeyAndTermZero, v9Height - 1, &fee));
+  ASSERT_FALSE(currency.isTransactionFeeValid(mixedKeyAndTermZero, v9Height, &fee));
+
+  // Deposit withdrawal (term != 0) keeps current fee path, including MINIMUM_FEE shortcut when outputs > inputs.
+  Transaction depositWithdraw = makeMultisigSpend(10000, 12000, 21900, 6);
+  ASSERT_TRUE(currency.isTransactionFeeValid(depositWithdraw, v9Height, &fee));
+  ASSERT_EQ(parameters::MINIMUM_FEE, fee);
+
+  // Mixed term!=0 and term==0 multisig inputs is a deposit withdrawal -> keeps current fee path.
+  Transaction mixedWithdraw = depositWithdraw;
+  mixedWithdraw.inputs.push_back(MultisignatureInput{5000, 1, 7, 0});
+  mixedWithdraw.signatures.push_back(std::vector<crypto::Signature>(1));
+  ASSERT_TRUE(currency.isTransactionFeeValid(mixedWithdraw, v9Height, &fee));
+
+  // Key-only 0-fee transaction (e.g. fusion / TTL) stays accepted at V9.
+  Transaction keyOnlyZeroFee = boost::value_initialized<Transaction>();
+  keyOnlyZeroFee.version = TRANSACTION_VERSION_1;
+  keyOnlyZeroFee.inputs.push_back(keyIn);
+  keyOnlyZeroFee.outputs.push_back(TransactionOutput{5000, KeyOutput{}});
+  keyOnlyZeroFee.signatures.push_back(std::vector<crypto::Signature>(1));
+  ASSERT_TRUE(currency.isTransactionFeeValid(keyOnlyZeroFee, v9Height, &fee));
+  ASSERT_EQ(0u, fee);
+}
+
+TEST(UpgradeV9TermZeroFee, PoolAdmissionRelayTemplateAndReorgSafety) {
+  const uint32_t v8Height = 100;
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger)
+    .upgradeHeightV8(v8Height)
+    .upgradeHeightV9(v9Height)
+    .currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+
+  auto makeTermZeroTx = [](uint64_t inAmount, uint64_t fee, uint32_t outputIndex) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    tx.inputs.push_back(MultisignatureInput{inAmount, 1, outputIndex, 0});
+    crypto::PublicKey outKey;
+    crypto::SecretKey outSecret;
+    crypto::generate_keys(outKey, outSecret);
+    tx.outputs.push_back(TransactionOutput{inAmount - fee, KeyOutput{outKey}});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  // Pre-V9: 0-fee term==0 multisig spend is admitted, relayed, and included in V9 - 1 template.
+  Transaction preV9ZeroFee = makeTermZeroTx(10000, 0, 1);
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(preV9ZeroFee, tvc, false, v9Height - 1));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+  ASSERT_TRUE(tvc.m_should_be_relayed);
+
+  Block preBlock;
+  size_t totalSize = 0;
+  uint64_t totalFee = 0;
+  uint32_t preHeight = v9Height - 1;
+  ASSERT_TRUE(pool.fill_block_template(preBlock, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, preHeight));
+  ASSERT_EQ(1u, preBlock.transactionHashes.size());
+
+  // At V9: template skips the pre-V9 0-fee term==0 spend.
+  Block v9Block;
+  uint32_t atV9Height = v9Height;
+  ASSERT_TRUE(pool.fill_block_template(v9Block, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, atV9Height));
+  ASSERT_TRUE(v9Block.transactionHashes.empty());
+
+  // At V9: new 0-fee term==0 spend is rejected at pool admission with m_tx_fee_too_small.
+  Transaction atV9ZeroFee = makeTermZeroTx(10000, 0, 2);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_FALSE(pool.add_tx(atV9ZeroFee, tvc, false, v9Height));
+  ASSERT_TRUE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_tx_fee_too_small);
+  ASSERT_FALSE(tvc.m_added_to_pool);
+
+  // At V9: term==0 spend paying minimumFeeV2 or above is admitted and relayed.
+  Transaction atV9ValidMin = makeTermZeroTx(10000, currency.minimumFeeV2(), 3);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(atV9ValidMin, tvc, false, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+  ASSERT_TRUE(tvc.m_should_be_relayed);
+
+  Transaction atV9ValidAbove = makeTermZeroTx(10000, 2 * currency.minimumFeeV2(), 4);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(atV9ValidAbove, tvc, false, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+  ASSERT_TRUE(tvc.m_should_be_relayed);
+
+  // At V9: reorg rollback (keptByBlock = true) stays accepted but is not relayed.
+  Transaction reorgTx = makeTermZeroTx(10000, 0, 5);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(reorgTx, tvc, true, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+  ASSERT_FALSE(tvc.m_should_be_relayed);
+}
+
+TEST(UpgradeV9PrettyAmounts, BlockchainEnforcesPrettyKeyOutputsOnlyAtV9) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger).upgradeHeightV9(v9Height).currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+  Blockchain blockchain(currency, pool, logger, false, false);
+
+  auto makeKeyOutTx = [](uint64_t amount) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_1;
+    KeyInput keyIn = boost::value_initialized<KeyInput>();
+    keyIn.amount = amount + 1000;
+    keyIn.outputIndexes = {0};
+    tx.inputs.push_back(keyIn);
+    crypto::PublicKey outKey;
+    crypto::SecretKey outSecret;
+    crypto::generate_keys(outKey, outSecret);
+    tx.outputs.push_back(TransactionOutput{amount, KeyOutput{outKey}});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  // Non-pretty KeyOutput: accepted pre-V9, rejected at and after V9.
+  Transaction nonPrettyKeyTx = makeKeyOutTx(1234);
+  ASSERT_TRUE(blockchain.check_tx_outputs(nonPrettyKeyTx, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(nonPrettyKeyTx, v9Height));
+  ASSERT_FALSE(blockchain.check_tx_outputs(nonPrettyKeyTx, v9Height + 1));
+
+  // Pretty KeyOutput amounts stay accepted at V9 (including dust 1..9, 10, and powers of 10).
+  const uint64_t prettyAmounts[] = {1, 9, 10, 1000, 6000000};
+  for (uint64_t amount : prettyAmounts) {
+    Transaction prettyTx = makeKeyOutTx(amount);
+    ASSERT_TRUE(blockchain.check_tx_outputs(prettyTx, v9Height));
+  }
+
+  // Coinbase KeyOutput follows the same V9 decomposed-amount rule.
+  Transaction nonPrettyCoinbase = boost::value_initialized<Transaction>();
+  nonPrettyCoinbase.version = TRANSACTION_VERSION_1;
+  nonPrettyCoinbase.inputs.push_back(BaseInput{v9Height});
+  crypto::PublicKey coinbaseKey;
+  crypto::SecretKey coinbaseSecret;
+  crypto::generate_keys(coinbaseKey, coinbaseSecret);
+  nonPrettyCoinbase.outputs.push_back(TransactionOutput{6001234, KeyOutput{coinbaseKey}});
+  ASSERT_TRUE(blockchain.check_tx_outputs(nonPrettyCoinbase, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(nonPrettyCoinbase, v9Height));
+
+  Transaction prettyCoinbase = boost::value_initialized<Transaction>();
+  prettyCoinbase.version = TRANSACTION_VERSION_1;
+  prettyCoinbase.inputs.push_back(BaseInput{v9Height});
+  prettyCoinbase.outputs.push_back(TransactionOutput{6000000, KeyOutput{coinbaseKey}});
+  prettyCoinbase.outputs.push_back(TransactionOutput{1000, KeyOutput{coinbaseKey}});
+  ASSERT_TRUE(blockchain.check_tx_outputs(prettyCoinbase, v9Height));
+
+  // Non-pretty MultisignatureOutput (term == 0 and deposit) stays accepted at V9.
+  auto makeMultisigOutTx = [](uint64_t amount, uint32_t term) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    KeyInput keyIn = boost::value_initialized<KeyInput>();
+    keyIn.amount = amount + 1000;
+    keyIn.outputIndexes = {0};
+    tx.inputs.push_back(keyIn);
+    crypto::PublicKey msigKey;
+    crypto::SecretKey msigSecret;
+    crypto::generate_keys(msigKey, msigSecret);
+    MultisignatureOutput msigOut;
+    msigOut.keys.push_back(msigKey);
+    msigOut.requiredSignatureCount = 1;
+    msigOut.term = term;
+    tx.outputs.push_back(TransactionOutput{amount, msigOut});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  Transaction nonPrettyTermZeroMsig = makeMultisigOutTx(1234, 0);
+  ASSERT_TRUE(blockchain.check_tx_outputs(nonPrettyTermZeroMsig, v9Height));
+
+  Transaction nonPrettyDepositMsig = makeMultisigOutTx(currency.depositMinAmount() + 1234, currency.depositMinTerm());
+  ASSERT_TRUE(blockchain.check_tx_outputs(nonPrettyDepositMsig, v9Height));
+}
+
+TEST(UpgradeV9PrettyAmounts, PoolAdmissionTemplateAndReorgSafety) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger).upgradeHeightV9(v9Height).currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+
+  auto makeKeyOutTx = [&](uint64_t outAmount, uint8_t tag) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_1;
+    KeyInput keyIn = boost::value_initialized<KeyInput>();
+    keyIn.amount = outAmount + currency.minimumFeeV2();
+    keyIn.outputIndexes = {0};
+    keyIn.keyImage.data[0] = tag;
+    tx.inputs.push_back(keyIn);
+    crypto::PublicKey outKey;
+    crypto::SecretKey outSecret;
+    crypto::generate_keys(outKey, outSecret);
+    tx.outputs.push_back(TransactionOutput{outAmount, KeyOutput{outKey}});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  // Pre-V9: non-pretty KeyOutput tx is admitted and included in V9 - 1 template.
+  Transaction preV9NonPretty = makeKeyOutTx(1234, 1);
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(preV9NonPretty, tvc, false, v9Height - 1));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  Block preBlock;
+  size_t totalSize = 0;
+  uint64_t totalFee = 0;
+  uint32_t preHeight = v9Height - 1;
+  ASSERT_TRUE(pool.fill_block_template(preBlock, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, preHeight));
+  ASSERT_EQ(1u, preBlock.transactionHashes.size());
+
+  // At V9: template skips the pre-V9 non-pretty KeyOutput tx.
+  Block v9Block;
+  uint32_t atV9Height = v9Height;
+  ASSERT_TRUE(pool.fill_block_template(v9Block, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, atV9Height));
+  ASSERT_TRUE(v9Block.transactionHashes.empty());
+
+  // At V9: new non-pretty KeyOutput tx is rejected at pool admission.
+  Transaction atV9NonPretty = makeKeyOutTx(5678, 2);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_FALSE(pool.add_tx(atV9NonPretty, tvc, false, v9Height));
+  ASSERT_TRUE(tvc.m_verification_failed);
+  ASSERT_FALSE(tvc.m_added_to_pool);
+
+  // At V9: pretty KeyOutput tx is admitted.
+  Transaction atV9Pretty = makeKeyOutTx(5000, 3);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(atV9Pretty, tvc, false, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  // At V9: non-pretty MultisignatureOutput tx is admitted (rule applies to KeyOutput only).
+  Transaction atV9Msig = boost::value_initialized<Transaction>();
+  atV9Msig.version = TRANSACTION_VERSION_2;
+  KeyInput msigKeyIn = boost::value_initialized<KeyInput>();
+  msigKeyIn.amount = 1234 + currency.minimumFeeV2();
+  msigKeyIn.outputIndexes = {0};
+  msigKeyIn.keyImage.data[0] = 4;
+  atV9Msig.inputs.push_back(msigKeyIn);
+  crypto::PublicKey msigKey;
+  crypto::SecretKey msigSecret;
+  crypto::generate_keys(msigKey, msigSecret);
+  MultisignatureOutput msigOut;
+  msigOut.keys.push_back(msigKey);
+  msigOut.requiredSignatureCount = 1;
+  msigOut.term = 0;
+  atV9Msig.outputs.push_back(TransactionOutput{1234, msigOut});
+  atV9Msig.signatures.push_back(std::vector<crypto::Signature>(1));
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(atV9Msig, tvc, false, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  // At V9: reorg rollback (keptByBlock = true) stays accepted so saveTransactions never throws.
+  Transaction reorgTx = makeKeyOutTx(9876, 5);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(reorgTx, tvc, true, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
 }

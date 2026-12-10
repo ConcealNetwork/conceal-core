@@ -1006,6 +1006,26 @@ Status: docs only. Added [v9-impact.md](v9-impact.md) so V8 keeps reward/LWMA/Po
 
 Start slice 3 wiring using section A of [v9-impact.md](v9-impact.md); resolve activation semantics before coding rules.
 
+## 2026-12-09 — Slice 3 section A (V9 height-only wiring)
+
+Status: done (plumbing only; slice 3 rules still open).
+
+### What changed
+
+- Confirmed height-only V9 (keep `BLOCK_MAJOR_VERSION_8`; no `BasicUpgradeDetector` or `serializeBlockHeader` bump) with inclusive activation (`height >= upgradeHeightV9()`). Recorded in [DEC-0014](DECISIONS.md) and [v9-impact.md](v9-impact.md).
+- Added `UPGRADE_HEIGHT_V9 = 2245000` and `TESTNET_UPGRADE_HEIGHT_V9 = 1194000` in `src/CryptoNoteConfig.h`.
+- Added `m_upgradeHeightV9`, `upgradeHeightV9()`, `isUpgradeV9Active(uint64_t)`, builder setter, and testnet override in `src/CryptoNoteCore/Currency.h` and `src/CryptoNoteCore/Currency.cpp`.
+- Added `CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate` in `tests/UnitTests/TestCurrency.cpp`.
+
+### Checks
+
+- `cmake --build build --target UnitTests -j$(nproc --ignore=2)` built cleanly.
+- `./build/tests/unit_tests --gtest_filter="CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate"`: 1/1 passed.
+
+### Next
+
+Implement the three slice 3 rules behind `isUpgradeV9Active(height)` (section B of [v9-impact.md](v9-impact.md)): zero outputs, term-0 fee floor, pretty key amounts.
+
 ## 2026-12-10 — Security check workflow fix
 
 Status: CI only; not a roadmap slice.

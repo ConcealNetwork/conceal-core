@@ -450,6 +450,12 @@ namespace cn
         return false;
       }
 
+      if (m_currency.isUpgradeV9Active(m_height) && !is_valid_decomposed_amount(m_amount))
+      {
+        m_error = "output with invalid decomposed amount";
+        return false;
+      }
+
       return true;
     }
     bool operator()(const MultisignatureOutput &out) const

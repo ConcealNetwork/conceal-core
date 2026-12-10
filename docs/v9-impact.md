@@ -1,6 +1,6 @@
 # V9 impact map (slices 3, 3.5, 3.6, 4)
 
-Status: living inventory. Last updated 2026-12-09.
+Status: living inventory. Last updated 2026-12-10.
 
 Track every site that must change, inherit, or stay untouched for the shared V9 fork. Adjust rows as each slice lands. Heights: [DEC-0014](DECISIONS.md). Roadmap: [roadmap.md](roadmap.md). Detail notes: [multisig-term0-unlock.md](multisig-term0-unlock.md), [multisig-output-validation.md](multisig-output-validation.md).
 
@@ -13,7 +13,7 @@ Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until
 | Mainnet | `UPGRADE_HEIGHT_V9` | 2245000 | ~2027-01-15 |
 | Testnet | `TESTNET_UPGRADE_HEIGHT_V9` | 1194000 | ~2027-01-12 |
 
-**Activation semantics (open until coded):** detector paths today use `height > upgradeHeight` for major version (first new major at `height + 1`). Slice rules say “at and after” the height. Prefer gating tx / interest rules with `height >= UPGRADE_HEIGHT_V9` (or set the constant so detector `>` matches DEC intent). Resolve in the wiring pass and note the choice here.
+**Activation semantics (decided 2026-12-09):** height-only gate — **keep `BLOCK_MAJOR_VERSION_8`** (no `BLOCK_MAJOR_VERSION_9`, no `BasicUpgradeDetector`, no `serializeBlockHeader` bump). All V9 rules check **`m_currency.isUpgradeV9Active(height)`** (`height >= m_upgradeHeightV9`), active **inclusively at** block 2245000 (mainnet) / 1194000 (testnet).
 
 ## Scope split: V8 vs V9
 
@@ -21,22 +21,24 @@ Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until
 
 | Area | Evidence | Action |
 | --- | --- | --- |
+| Block header major version | `BLOCK_MAJOR_VERSION_8` + `m_upgradeDetectorV8` + `serializeBlockHeader` max 8 | Leave (V9 is height-only, matching V4/V5/deposit upgrades) |
 | Reward after halving | `Currency::baseRewardFunction` uses `height > m_upgradeHeightV8` | Leave |
 | LWMA1 startup guess | `nextDifficultyLWMA1` uses `m_upgradeHeightV8` … `+ N` | Leave |
-| Difficulty window / block count | `>= BLOCK_MAJOR_VERSION_8` in `Currency.cpp` / `Currency.h` | Leave; V9 inherits via `>= 8` once major version is 9 |
-| PoW / CN-GPU | V8 major version path | Leave; V9 inherits V8 PoW |
+| Difficulty window / block count | `>= BLOCK_MAJOR_VERSION_8` in `Currency.cpp` / `Currency.h` | Leave |
+| PoW / CN-GPU | `get_block_longhash` (`>= 8`) | Leave |
 | Block reward unit tests | `tests/UnitTests/BlockReward.cpp` (`UPGRADE_HEIGHT_V8` / `+1`) | Leave |
 
-**V9 scope** is only: upgrade plumbing plus the consensus rules in slices 3, 3.5, 3.6, and 4.
+**V9 scope** is only: height plumbing (`UPGRADE_HEIGHT_V9` / `isUpgradeV9Active`) plus the consensus rules in slices 3, 3.5, 3.6, and 4.
 
 ## Status legend
 
 | Status | Meaning |
 | --- | --- |
 | planned | Known site; not started |
-| wiring | Needed for V9 major version / height only |
+| coded | Implemented in `src/` / `tests/`; awaiting build & test run |
+| wiring | Needed for V9 height plumbing |
 | rule | Consensus / pool rule for a named slice |
-| inherit | No edit expected; behaves correctly once V9 major exists |
+| inherit | No edit expected; behaves correctly as-is |
 | leave | Explicitly out of V9 (V8 or other) |
 | done | Implemented and verified |
 | open | Decision still needed |
@@ -47,15 +49,14 @@ Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until
 
 | Status | Slice | Symbol / site | File | Notes |
 | --- | --- | --- | --- | --- |
-| planned | wiring | `UPGRADE_HEIGHT_V9`, `TESTNET_UPGRADE_HEIGHT_V9`, `BLOCK_MAJOR_VERSION_9` | `src/CryptoNoteConfig.h` | Values from DEC-0014 |
-| planned | wiring | `m_upgradeHeightV9`, `upgradeHeightV9()`, testnet override | `src/CryptoNoteCore/Currency.h` | Mirror V8 builder pattern |
-| planned | wiring | builder default `upgradeHeightV9(...)` | `src/CryptoNoteCore/Currency.cpp` | Near `upgradeHeightV8` |
-| planned | wiring | `Currency::upgradeHeight` arm for major 9 | `src/CryptoNoteCore/Currency.cpp` | Switch today ends at V8 |
-| planned | wiring | `m_upgradeDetectorV9` | `src/CryptoNoteCore/Blockchain.h` | |
-| planned | wiring | ctor, `init`, version-for-height ×2, `blockPushed`, `blockPopped` | `src/CryptoNoteCore/Blockchain.cpp` | Same sites as `m_upgradeDetectorV8` |
-| planned | wiring | max major version check | `src/CryptoNoteCore/CryptoNoteSerialization.cpp` | Today rejects `> BLOCK_MAJOR_VERSION_8` — must bump |
-| inherit | wiring | `core::get_block_template` major/minor | `src/CryptoNoteCore/Core.cpp` | Uses `get_block_major_version_for_height`; minor branch only for `< V7` |
-| open | wiring | inclusive height vs detector `>` | (DEC vs code) | Record decision when wiring lands |
+| done | wiring | `UPGRADE_HEIGHT_V9` (2245000), `TESTNET_UPGRADE_HEIGHT_V9` (1194000) | `src/CryptoNoteConfig.h` | Height-only; no `BLOCK_MAJOR_VERSION_9` |
+| done | wiring | `m_upgradeHeightV9`, `upgradeHeightV9()`, `isUpgradeV9Active(height)`, builder & testnet override | `src/CryptoNoteCore/Currency.h` | Inclusive `height >= m_upgradeHeightV9` |
+| done | wiring | builder default `upgradeHeightV9(parameters::UPGRADE_HEIGHT_V9)` | `src/CryptoNoteCore/Currency.cpp` | Near `upgradeHeightV8` |
+| leave | wiring | `Currency::upgradeHeight(uint8_t)` | `src/CryptoNoteCore/Currency.cpp` | Major-version detector switch stays at V8 |
+| leave | wiring | `m_upgradeDetectorV9` / `Blockchain` detector lifecycle | `src/CryptoNoteCore/Blockchain.h`, `.cpp` | Not needed without major-version bump |
+| leave | wiring | max major version check (`> BLOCK_MAJOR_VERSION_8`) | `src/CryptoNoteCore/CryptoNoteSerialization.cpp` | Stays at V8 |
+| leave | wiring | `core::get_block_template` major/minor | `src/CryptoNoteCore/Core.cpp` | Stays on V8 |
+| done | wiring | height-only + inclusive boundary (`>=`) | [DEC-0014](DECISIONS.md) | Decided 2026-12-09 |
 
 ---
 
@@ -63,11 +64,11 @@ Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until
 
 | Status | Rule | Symbol / site | File | Notes |
 | --- | --- | --- | --- | --- |
-| planned | zero outputs | `check_outs_valid` / callers | `src/CryptoNoteCore/CryptoNoteFormatUtils.cpp`, `Transaction*.cpp`, `Blockchain.cpp` | Reject non-coinbase with zero outputs at/after height |
-| planned | term-0 fee floor | fee / pool admission | `src/CryptoNoteCore/TransactionPool.cpp` (~`upgradeHeight(V8)` fee/relay today), fee helpers on `Currency` | All multisig inputs `term == 0` → fee ≥ `minimumFeeV2`. Deposit withdraw (`term != 0`) keeps current path |
-| open | term-0 fee floor | whether pool V8 fee gate stays, moves, or coexists | `TransactionPool.cpp` | Decide when implementing; do not silently change V8 fee/relay |
-| planned | pretty key amounts | `is_valid_decomposed_amount` | `src/CryptoNoteCore/CryptoNoteFormatUtils.cpp` | New **key** outputs only; scan note already in [progress.md](progress.md) |
-| planned | pretty key amounts | `Blockchain::check_tx_outputs` (or visitor) | `src/CryptoNoteCore/Blockchain.cpp` | Height gate for decomposed amounts |
+| done | zero outputs | `Blockchain::check_tx_outputs`, `tx_memory_pool::add_tx` (`!keptByBlock`), `tx_memory_pool::fill_block_template` | `src/CryptoNoteCore/Blockchain.cpp`, `src/CryptoNoteCore/TransactionPool.cpp` | Reject non-coinbase `outputs.empty()` at/after V9; `check_outs_valid` stays height-agnostic so pre-V9 sync (incl. slice 0 tx) stays valid; `keptByBlock` stays allowed for reorg `saveTransactions`; `UpgradeV9ZeroOutputs.*` 2/2 passed 2026-12-09 |
+| done | term-0 fee floor | `Currency::isTermZeroMultisigSpend`, `Currency::isTransactionFeeValid`, `Blockchain::pushBlock`, `Core::check_tx_semantic`, `tx_memory_pool::add_tx` (`!keptByBlock`), `tx_memory_pool::fill_block_template` | `src/CryptoNoteCore/Currency.h`, `.cpp`, `Blockchain.cpp`, `Core.cpp`, `TransactionPool.cpp` | Non-coinbase with 1+ multisig input and all multisig `term == 0` requires `fee >= minimumFeeV2` at/after V9; deposit withdrawal (`term != 0`) keeps current path incl. `MINIMUM_FEE` shortcut; key-only (fusion/TTL) unaffected; `UpgradeV9TermZeroFee.*` 2/2 passed 2026-12-10 |
+| done | term-0 fee floor (pool relay) | V8 relay check + V9 term-0 multisig relay gate | `src/CryptoNoteCore/TransactionPool.cpp` | V8 relay policy stays intact for key txs and deposit withdrawals; at V9+, term-0 multisig relays only when `fee >= minimumFeeV2` (supports `>=`, not just `== 1000`); pre-V9 unchanged; verified 2026-12-10 |
+| done | pretty key amounts | `is_valid_decomposed_amount` via `check_tx_outputs_visitor::operator()(const KeyOutput&)` | `src/CryptoNoteCore/Blockchain.h`, `src/CryptoNoteCore/CryptoNoteFormatUtils.cpp` | New **key** outputs only (incl. coinbase) at/after V9; `MultisignatureOutput` untouched; `check_outs_valid` stays height-agnostic so pre-V9 historical outputs stay valid; scan note in [progress.md](progress.md); `UpgradeV9PrettyAmounts.*` 2/2 passed 2026-12-10 |
+| done | pretty key amounts (pool) | `hasNonDecomposedKeyOutput` in `tx_memory_pool::add_tx` (`!keptByBlock`) and `fill_block_template` | `src/CryptoNoteCore/TransactionPool.cpp` | Reject new non-pretty key outputs at V9+ pool admission; skip pre-V9 pooled non-pretty key outputs in V9+ templates; `keptByBlock` stays allowed for reorg safety; verified 2026-12-10 |
 
 ---
 
@@ -114,8 +115,10 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 
 | Status | Area | File / suite | Notes |
 | --- | --- | --- | --- |
-| planned | wiring | optional `TestUpgradeDetector` case | Only if useful |
-| planned | slice 3 | accept below V9 / reject at+above | Zero outs, term-0 fee, pretty key amounts |
+| done | wiring | `CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate` (`tests/UnitTests/TestCurrency.cpp`) | Mainnet/testnet defaults, builder override, inclusive `>=` boundary; passed 2026-12-09 |
+| done | slice 3 (rule 1) | `UpgradeV9ZeroOutputs.*` (`tests/UnitTests/TransactionPool.cpp`) | Zero outputs: accept `< V9`, reject `>= V9`, coinbase excluded, template skips at V9, `keptByBlock` safe; 2/2 passed 2026-12-09 |
+| done | slice 3 (rule 2) | `UpgradeV9TermZeroFee.*` (`tests/UnitTests/TransactionPool.cpp`) | Term-0 fee floor: accept `< V9`, reject `< minimumFeeV2` at/after V9, deposit withdrawal & key-only unchanged, relay & template & `keptByBlock` covered; 2/2 passed 2026-12-10 |
+| done | slice 3 (rule 3) | `UpgradeV9PrettyAmounts.*` (`tests/UnitTests/TransactionPool.cpp`) | Pretty key amounts: accept `< V9`, reject non-pretty `KeyOutput` at/after V9 (incl. coinbase), keep `MultisignatureOutput` exempt, pool admission & template skip & `keptByBlock` covered; 2/2 passed 2026-12-10 |
 | planned | slice 3.5 | pre/post fork unlock | Key inputs and `term > 0` unchanged; no `lastFailed` stick |
 | planned | slice 3.6 | pre/post fork outs | Key outs / valid multisig / deposits unchanged |
 | planned | slice 4 | v3/v4 compare + lock-height switch | Month count stays integer |
@@ -128,3 +131,6 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | Date | Note |
 | --- | --- |
 | 2026-12-09 | Initial map from V8 pattern inventory + slice 3 / 3.5 / 3.6 / 4 docs. Heights from DEC-0014. No `src/` change. |
+| 2026-12-09 | Decided height-only V9 (keep `BLOCK_MAJOR_VERSION_8`) + inclusive `isUpgradeV9Active(height)` (`>=`). Section A implemented and `CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate` passed. |
+| 2026-12-09 | Section B rule 1 (zero outputs) verified (`UpgradeV9ZeroOutputs.*` 2/2 passed). Coded Section B rule 2 (term-0 multisig fee floor + V9 pool relay alignment); awaiting build/test. |
+| 2026-12-10 | Section B rule 2 (term-0 multisig fee floor) and rule 3 (pretty key output amounts via `is_valid_decomposed_amount`) verified (7/7 V9 unit tests passed). |

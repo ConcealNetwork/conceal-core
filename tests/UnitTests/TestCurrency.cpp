@@ -313,6 +313,24 @@ TEST_F(CurrencyTest, validateOutputRejectsIllegalDepositTerm)
   ASSERT_TRUE(defaultCurrency.validateOutput(amount, MultisignatureOutput{{}, 1, 0}, height));
 }
 
+TEST_F(CurrencyTest, upgradeHeightV9DefaultsAndInclusiveGate)
+{
+  ASSERT_EQ(defaultCurrency.upgradeHeightV9(), parameters::UPGRADE_HEIGHT_V9);
+  ASSERT_FALSE(defaultCurrency.isUpgradeV9Active(parameters::UPGRADE_HEIGHT_V9 - 1));
+  ASSERT_TRUE(defaultCurrency.isUpgradeV9Active(parameters::UPGRADE_HEIGHT_V9));
+  ASSERT_TRUE(defaultCurrency.isUpgradeV9Active(parameters::UPGRADE_HEIGHT_V9 + 1));
+
+  Currency testnetCurrency = CurrencyBuilder(m_logger).testnet(true).currency();
+  ASSERT_EQ(testnetCurrency.upgradeHeightV9(), parameters::TESTNET_UPGRADE_HEIGHT_V9);
+  ASSERT_FALSE(testnetCurrency.isUpgradeV9Active(parameters::TESTNET_UPGRADE_HEIGHT_V9 - 1));
+  ASSERT_TRUE(testnetCurrency.isUpgradeV9Active(parameters::TESTNET_UPGRADE_HEIGHT_V9));
+
+  Currency customCurrency = CurrencyBuilder(m_logger).upgradeHeightV9(500).currency();
+  ASSERT_EQ(customCurrency.upgradeHeightV9(), 500u);
+  ASSERT_FALSE(customCurrency.isUpgradeV9Active(499));
+  ASSERT_TRUE(customCurrency.isUpgradeV9Active(500));
+}
+
 const size_t TEST_FUSION_TX_MAX_SIZE = 6000;
 const size_t TEST_FUSION_TX_MIN_INPUT_COUNT = 6;
 const size_t TEST_FUSION_TX_MIN_IN_OUT_COUNT_RATIO = 3;

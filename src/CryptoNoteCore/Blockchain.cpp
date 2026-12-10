@@ -20,6 +20,7 @@
 #include "Common/StdOutputStream.h"
 #include "Rpc/CoreRpcServerCommandsDefinitions.h"
 #include "Serialization/BinarySerializationTools.h"
+#include "CryptoNoteBasicImpl.h"
 #include "CryptoNoteTools.h"
 #include "TransactionExtra.h"
 #include "CryptoNoteConfig.h"
@@ -2391,6 +2392,12 @@ namespace cn
 
   bool Blockchain::check_tx_outputs(const Transaction &tx, uint32_t height) const
   {
+    if (m_currency.isUpgradeV9Active(height) && !is_coinbase(tx) && tx.outputs.empty())
+    {
+      logger(ERROR, BRIGHT_WHITE) << getObjectHash(tx) << ": transaction has no outputs";
+      return false;
+    }
+
     std::string error;
     for (const TransactionOutput &out : tx.outputs)
     {
@@ -2719,9 +2726,14 @@ namespace cn
       block.transactions.back().tx = transactions[i];
       size_t blob_size = toBinaryArray(transactions[i]).size();
 
-      uint64_t fee = m_currency.getTransactionFee(transactions[i], block.height);
-
+      uint64_t fee = 0;
       bool isTransactionValid = true;
+      if (!m_currency.isTransactionFeeValid(transactions[i], block.height, &fee))
+      {
+        isTransactionValid = false;
+        logger(INFO, BRIGHT_WHITE) << "Block " << blockHash << " has transaction with insufficient fee: " << tx_id;
+      }
+
       if (block.bl.majorVersion == BLOCK_MAJOR_VERSION_1 && transactions[i].version > TRANSACTION_VERSION_1)
       {
         isTransactionValid = false;

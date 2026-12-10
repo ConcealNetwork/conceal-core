@@ -953,6 +953,7 @@ Slices 3, 3.5, 3.6, and 4 share one consensus upgrade after V8. The height must 
   - `UPGRADE_HEIGHT_V9` = **2245000**
   - `TESTNET_UPGRADE_HEIGHT_V9` = **1194000**
 - Both networks get a V9 height. Do not publish these constants in a release until slices 3, 3.5, 3.6, and 4 are all included.
+- Activation wiring (decided 2026-12-09): **height-only gate, keeping `BLOCK_MAJOR_VERSION_8`** (no `BLOCK_MAJOR_VERSION_9` and no `BasicUpgradeDetector` entry), matching earlier tx/deposit upgrades (`UPGRADE_HEIGHT_V4`, `UPGRADE_HEIGHT_V5`, `DEPOSIT_HEIGHT_V3`, `DEPOSIT_HEIGHT_V4`). Every V9 rule checks **`Currency::isUpgradeV9Active(height)`** (`height >= m_upgradeHeightV9`), active inclusively at 2245000 / 1194000.
 - If the ship date slips past the tip projection, recompute from a fresh tip with the same calendar targets and update this entry and [progress.md](progress.md) before cutting the binary.
 
 #### Rationale
@@ -966,7 +967,7 @@ One shared height keeps the transaction rules, term-0 unlock, multisig output va
 
 #### Compatibility impact
 
-Consensus change at and above the heights once shipped. Nodes that do not upgrade will fork away when the first V9 block appears.
+Consensus change at and above the heights once shipped. Because `BLOCK_MAJOR_VERSION_8` stays unchanged, mining pools and miners see no block-header version change; nodes that do not upgrade will fork when a post-V9 block contains a transaction or deposit withdrawal that violates/differs under the new rules.
 
 #### Evidence
 

@@ -20,6 +20,7 @@
 #include "Serialization/SerializationTools.h"
 #include "Serialization/BinarySerializationTools.h"
 
+#include "CryptoNoteBasicImpl.h"
 #include "CryptoNoteFormatUtils.h"
 #include "CryptoNoteTools.h"
 #include "CryptoNoteConfig.h"
@@ -34,6 +35,21 @@ using namespace logging;
 
 namespace cn
 {
+
+  namespace
+  {
+    bool hasNonDecomposedKeyOutput(const Transaction &tx)
+    {
+      for (const TransactionOutput &out : tx.outputs)
+      {
+        if (out.target.type() == typeid(KeyOutput) && !is_valid_decomposed_amount(out.amount))
+        {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
 
   //---------------------------------------------------------------------------------
   // BlockTemplate
@@ -128,16 +144,32 @@ namespace cn
       return false;
     }
 
+    if (!keptByBlock && m_currency.isUpgradeV9Active(height) && !is_coinbase(tx) && tx.outputs.empty())
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id << " has no outputs, rejected";
+      tvc.m_verification_failed = true;
+      return false;
+    }
+
+    if (!keptByBlock && m_currency.isUpgradeV9Active(height) && hasNonDecomposedKeyOutput(tx))
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id << " has non-decomposed key output amount, rejected";
+      tvc.m_verification_failed = true;
+      return false;
+    }
+
     bool isWithdrawalTransaction = false;
 
     for (const auto &in : tx.inputs)
     {
-      const auto &inputType = in.type();
-      if (inputType == typeid(MultisignatureInput))
+      if (in.type() == typeid(MultisignatureInput) && boost::get<MultisignatureInput>(in).term != 0)
       {
         isWithdrawalTransaction = true;
+        break;
       }
     }
+
+    const bool isTermZeroMultisig = Currency::isTermZeroMultisigSpend(tx);
 
     uint64_t inputs_amount = m_currency.getTransactionAllInputsAmount(tx, height);
     uint64_t outputs_amount = get_outs_money_amount(tx);
@@ -159,7 +191,16 @@ namespace cn
       ttl.ttl = 0;
     }
 
-    const uint64_t fee = m_currency.getTransactionFee(tx, height);
+    uint64_t fee = 0;
+    const bool feeValid = m_currency.isTransactionFeeValid(tx, height, &fee);
+    if (!keptByBlock && !feeValid)
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id << " has insufficient fee (" << m_currency.formatAmount(fee) << "), rejected";
+      tvc.m_verification_failed = true;
+      tvc.m_tx_fee_too_small = true;
+      return false;
+    }
+
     bool isFusionTransaction = fee == 0 && m_currency.isFusionTransaction(tx, blobSize);
 
     if (ttl.ttl != 0 && !keptByBlock)
@@ -285,8 +326,10 @@ namespace cn
 
     if (height >= m_currency.upgradeHeight(BLOCK_MAJOR_VERSION_8))
     {
+      const bool multisigRelayOk = isWithdrawalTransaction ||
+                                   (isTermZeroMultisig && (!m_currency.isUpgradeV9Active(height) || fee >= m_currency.minimumFeeV2()));
       tvc.m_added_to_pool = true;
-      tvc.m_should_be_relayed = inputsValid && (fee == 1000 || isFusionTransaction || isWithdrawalTransaction || ttl.ttl != 0);
+      tvc.m_should_be_relayed = inputsValid && (fee == 1000 || isFusionTransaction || multisigRelayOk || ttl.ttl != 0);
       tvc.m_verification_failed = true;
     }
     else
@@ -539,6 +582,24 @@ namespace cn
 
       if (m_ttlIndex.count(txd.id) > 0)
       {
+        continue;
+      }
+
+      if (m_currency.isUpgradeV9Active(height) && !is_coinbase(txd.tx) && txd.tx.outputs.empty())
+      {
+        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has no outputs and will not be included in the block template";
+        continue;
+      }
+
+      if (!m_currency.isTransactionFeeValid(txd.tx, height))
+      {
+        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has insufficient fee and will not be included in the block template";
+        continue;
+      }
+
+      if (m_currency.isUpgradeV9Active(height) && hasNonDecomposedKeyOutput(txd.tx))
+      {
+        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has non-decomposed key output amount and will not be included in the block template";
         continue;
       }
 
