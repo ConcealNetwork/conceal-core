@@ -1418,6 +1418,8 @@ namespace cn
     mempoolTxLiveTime(parameters::CRYPTONOTE_MEMPOOL_TX_LIVETIME);
     mempoolTxFromAltBlockLiveTime(parameters::CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME);
     numberOfPeriodsToForgetTxDeletedFromPool(parameters::CRYPTONOTE_NUMBER_OF_PERIODS_TO_FORGET_TX_DELETED_FROM_POOL);
+    mempoolTxCountLimit(parameters::CRYPTONOTE_MEMPOOL_TX_COUNT_LIMIT);
+    mempoolTxBlobBytesLimit(parameters::CRYPTONOTE_MEMPOOL_TX_BLOB_BYTES_LIMIT);
 
     upgradeHeightV2(parameters::UPGRADE_HEIGHT_V2);
     upgradeHeightV3(parameters::UPGRADE_HEIGHT_V3);

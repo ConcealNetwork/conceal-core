@@ -35,7 +35,7 @@ targeting:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential python3-dev gcc g++ git cmake libboost-all-dev debhelper lintian
+sudo apt-get install -y build-essential python3-dev gcc g++ git cmake libboost-all-dev libunbound-dev debhelper lintian
 
 . /etc/os-release
 pkgver=$(sed -n 's/^set(VERSION "\(.*\)")$/\1/p' CMakeLists.txt)

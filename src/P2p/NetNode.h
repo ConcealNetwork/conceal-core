@@ -2,7 +2,7 @@
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
 // Copyright (c) 2018-2019 The TurtleCoin developers
 // Copyright (c) 2016-2020 The Karbo developers
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -10,31 +10,33 @@
 #pragma once
 
 #include <functional>
+#include <list>
 #include <unordered_map>
 
 #include <boost/functional/hash.hpp>
-#include <list>
 #include <boost/uuid/uuid.hpp>
 
 #include <System/Context.h>
 #include <System/ContextGroup.h>
 #include <System/Dispatcher.h>
 #include <System/Event.h>
-#include <System/Timer.h>
 #include <System/TcpConnection.h>
 #include <System/TcpListener.h>
+#include <System/Timer.h>
 
+#include "Common/CommandLine.h"
+#include "CryptoNoteConfig.h"
 #include "CryptoNoteCore/OnceInInterval.h"
 #include "CryptoNoteProtocol/CryptoNoteProtocolHandler.h"
-#include "Common/CommandLine.h"
 #include "Logging/LoggerRef.h"
 
+#include "AiDiscoveryService.h"
 #include "ConnectionContext.h"
 #include "LevinProtocol.h"
 #include "NetNodeCommon.h"
 #include "NetNodeConfig.h"
-#include "P2pProtocolDefinitions.h"
 #include "P2pNetworks.h"
+#include "P2pProtocolDefinitions.h"
 #include "PeerListManager.h"
 
 namespace platform_system {
@@ -53,8 +55,8 @@ namespace cn
       NOTIFY
     };
 
-    P2pMessage(Type type, uint32_t command, const BinaryArray& buffer, int32_t returnCode = 0) :
-      type(type), command(command), buffer(buffer), returnCode(returnCode) {
+    P2pMessage(Type type, uint32_t command, const BinaryArray& buffer, int32_t returnCode = 0, bool discoveryMessage = false) :
+      type(type), command(command), buffer(buffer), returnCode(returnCode), discovery(discoveryMessage) {
     }
 
     size_t size() const {
@@ -65,6 +67,7 @@ namespace cn
     uint32_t command;
     const BinaryArray buffer;
     int32_t returnCode;
+    bool discovery;
   };
 
   struct P2pConnectionContext : public CryptoNoteConnectionContext {
@@ -83,17 +86,27 @@ namespace cn
     }
 
     bool pushMessage(P2pMessage&& msg);
+    // Drops the message when the discovery queue budget is exhausted. Does not interrupt the connection.
+    bool pushDiscoveryMessage(P2pMessage&& msg);
     std::vector<P2pMessage> popBuffer();
     void interrupt();
 
+    AiConnectionState aiDiscovery;
+
     uint64_t writeDuration(TimePoint now) const;
+    uint64_t connectedDuration(TimePoint now) const;
+    uint64_t readIdleDuration(TimePoint now) const;
+    void noteReadActivity();
 
   private:
     logging::LoggerRef logger;
     TimePoint writeOperationStartTime;
+    TimePoint m_connectedTime = Clock::now();
+    TimePoint m_lastReadTime = Clock::now();
     platform_system::Event queueEvent;
     std::vector<P2pMessage> writeQueue;
     size_t writeQueueSize = 0;
+    size_t m_discoveryQueuedBytes = 0;
     bool stopped = false;
   };
 
@@ -101,7 +114,7 @@ namespace cn
   {
   public:
 
-    static void init_options(boost::program_options::options_description& desc);
+    static void initOptions(boost::program_options::options_description& desc);
 
     NodeServer(platform_system::Dispatcher& dispatcher, cn::CryptoNoteProtocolHandler& payload_handler, logging::ILogger& log);
 
@@ -109,18 +122,30 @@ namespace cn
     bool init(const NetNodeConfig& config);
     bool deinit();
     bool sendStopSignal();
-    uint32_t get_this_peer_port() const { return m_listeningPort; }
-    cn::CryptoNoteProtocolHandler& get_payload_object();
+    uint32_t getThisPeerPort() const { return m_listeningPort; }
+    cn::CryptoNoteProtocolHandler& getPayloadObject();
 
     void serialize(ISerializer& s);
 
     // debug functions
-    bool log_peerlist() const;
-    bool log_connections() const;
-    uint64_t get_connections_count() override;
-    size_t get_outgoing_connections_count() const;
+    bool logPeerlist() const;
+    void logAiProviders() const;
+    bool logConnections() const;
+    uint64_t getConnectionsCount() override;
+    size_t getIncomingConnectionsCount() const;
+    size_t getOutgoingConnectionsCount() const;
+    void setConnectionLimits(size_t maxIncomingConnections,
+                             uint64_t handshakeTimeoutMs,
+                             uint64_t readIdleTimeoutMs,
+                             uint64_t timeoutPollIntervalMs = 10 * 1000);
 
     cn::PeerlistManager& getPeerlistManager() { return m_peerlist; }
+
+    bool isAiDiscoveryEnabled() const { return m_aiDiscovery.enabled(); }
+    AiIngestResult submitAiProviderAdvertisement(const AiProviderAdvertisement& ad);
+    AiProviderPage getAiProviders(const AiProviderQuery& query) const;
+    uint64_t listedAiProviderCount() const;
+    uint64_t aiDiscoveryPeerCount() const;
 
   private:
     enum PeerType
@@ -132,20 +157,25 @@ namespace cn
     int handleCommand(const LevinProtocol::Command& cmd, BinaryArray& buff_out, P2pConnectionContext& context, bool& handled);
 
     //----------------- commands handlers ----------------------------------------------
-    int handle_handshake(int command, const COMMAND_HANDSHAKE::request& arg, COMMAND_HANDSHAKE::response& rsp, P2pConnectionContext& context);
-    int handle_timed_sync(int command, const COMMAND_TIMED_SYNC::request& arg, COMMAND_TIMED_SYNC::response& rsp, P2pConnectionContext& context);
-    int handle_ping(int command, const COMMAND_PING::request& arg, COMMAND_PING::response& rsp, const P2pConnectionContext& context) const;
+    int handleHandshake(int command, const COMMAND_HANDSHAKE::request& arg, COMMAND_HANDSHAKE::response& rsp, P2pConnectionContext& context);
+    int handleTimedSync(int command, const COMMAND_TIMED_SYNC::request& arg, COMMAND_TIMED_SYNC::response& rsp, P2pConnectionContext& context);
+    int handlePing(int command, const COMMAND_PING::request& arg, COMMAND_PING::response& rsp, const P2pConnectionContext& context) const;
+
+    bool enqueueAiDiscovery(P2pConnectionContext& context, const AiOutbound& message);
+    void relayAiProviderAdvertisements(const AiProviderAdvertisement& ad, const boost::uuids::uuid* exclude);
+    void maintainAiDiscovery();
+    void observeAiDiscoveryPeers();
 
 #ifdef ALLOW_DEBUG_COMMANDS
-    int handle_get_stat_info(int command, COMMAND_REQUEST_STAT_INFO::request &arg, COMMAND_REQUEST_STAT_INFO::response &rsp, P2pConnectionContext &context);
-    int handle_get_network_state(int command, COMMAND_REQUEST_NETWORK_STATE::request &arg, COMMAND_REQUEST_NETWORK_STATE::response &rsp, P2pConnectionContext &context);
-    int handle_get_peer_id(int command, COMMAND_REQUEST_PEER_ID::request &arg, COMMAND_REQUEST_PEER_ID::response &rsp, P2pConnectionContext &context);
-    bool check_trust(const proof_of_trust &tr);
+    int handleGetStatInfo(int command, COMMAND_REQUEST_STAT_INFO::request &arg, COMMAND_REQUEST_STAT_INFO::response &rsp, P2pConnectionContext &context);
+    int handleGetNetworkState(int command, COMMAND_REQUEST_NETWORK_STATE::request &arg, COMMAND_REQUEST_NETWORK_STATE::response &rsp, P2pConnectionContext &context);
+    int handleGetPeerId(int command, COMMAND_REQUEST_PEER_ID::request &arg, COMMAND_REQUEST_PEER_ID::response &rsp, P2pConnectionContext &context);
+    bool checkTrust(const proof_of_trust &tr);
 #endif
 
-    bool init_config();
-    bool make_default_config();
-    bool store_config();
+    bool initConfig();
+    bool makeDefaultConfig();
+    bool storeConfig();
     void initUpnp();
 
     bool handshake(cn::LevinProtocol& proto, P2pConnectionContext& context, bool just_take_peerlist = false);
@@ -153,45 +183,45 @@ namespace cn
     bool handleTimedSyncResponse(const BinaryArray& in, P2pConnectionContext& context);
     void forEachConnection(const std::function<void(P2pConnectionContext &)> &action);
 
-    void on_connection_new(P2pConnectionContext& context);
-    void on_connection_close(P2pConnectionContext& context);
+    void onConnectionNew(P2pConnectionContext& context);
+    void onConnectionClose(P2pConnectionContext& context);
 
     //----------------- i_p2p_endpoint -------------------------------------------------------------
-    void relay_notify_to_all(int command, const BinaryArray &data_buff, const net_connection_id *excludeConnection) override;
-    bool invoke_notify_to_peer(int command, const BinaryArray &req_buff, const CryptoNoteConnectionContext &context) override;
-    void drop_connection(CryptoNoteConnectionContext &context, bool add_fail) override;
-    void for_each_connection(const std::function<void(cn::CryptoNoteConnectionContext &, PeerIdType)> &f) override;
+    void relayNotifyToAll(int command, const BinaryArray &data_buff, const net_connection_id *excludeConnection) override;
+    bool invokeNotifyToPeer(int command, const BinaryArray &req_buff, const CryptoNoteConnectionContext &context) override;
+    void dropConnection(CryptoNoteConnectionContext &context, bool add_fail) override;
+    void forEachConnection(const std::function<void(cn::CryptoNoteConnectionContext &, PeerIdType)> &f) override;
     void externalRelayNotifyToAll(int command, const BinaryArray &data_buff, const net_connection_id *excludeConnection) override;
     void externalRelayNotifyToList(int command, const BinaryArray &data_buff, const std::list<boost::uuids::uuid> &relayList) override;
     //-----------------------------------------------------------------------------------------------
-    bool handle_command_line(const boost::program_options::variables_map& vm);
-    bool is_addr_recently_failed(const uint32_t address_ip);
+    bool handleCommandLine(const boost::program_options::variables_map& vm);
+    bool isAddrRecentlyFailed(const uint32_t address_ip);
     bool handleConfig(const NetNodeConfig& config);
-    bool append_net_address(std::vector<NetworkAddress>& nodes, const std::string& addr);
-    bool idle_worker();
-    bool handle_remote_peerlist(const std::list<PeerlistEntry>& peerlist, time_t local_time, const CryptoNoteConnectionContext& context);
-    bool get_local_node_data(basic_node_data& node_data) const;
-    bool merge_peerlist_with_local(const std::list<PeerlistEntry>& bs);
-    bool fix_time_delta(std::list<PeerlistEntry>& local_peerlist, time_t local_time, int64_t& delta) const;
+    bool appendNetAddress(std::vector<NetworkAddress>& nodes, const std::string& addr);
+    bool idleWorker();
+    bool handleRemotePeerlist(const std::list<PeerlistEntry>& peerlist, time_t local_time, const CryptoNoteConnectionContext& context);
+    bool getLocalNodeData(basic_node_data& node_data) const;
+    bool mergePeerlistWithLocal(const std::list<PeerlistEntry>& bs);
+    bool fixTimeDelta(std::list<PeerlistEntry>& local_peerlist, time_t local_time, int64_t& delta) const;
 
-    bool connections_maker();
-    bool make_new_connection_from_peerlist(bool use_white_list);
-    bool make_new_connection_from_anchor_peerlist(const std::vector<AnchorPeerlistEntry> &anchor_peerlist);
-    bool try_to_connect_and_handshake_with_new_peer(const NetworkAddress &na, bool just_take_peerlist = false, uint64_t last_seen_stamp = 0, PeerType peer_type = white, uint64_t first_seen_stamp = 0);
-    bool is_peer_used(const PeerlistEntry &peer) const;
-    bool is_peer_used(const AnchorPeerlistEntry &peer) const;
-    bool is_addr_connected(const NetworkAddress& peer) const;
-    bool try_ping(const basic_node_data& node_data, const P2pConnectionContext& context);
-    bool make_expected_connections_count(PeerType peer_type, size_t expected_connections);
-    bool is_priority_node(const NetworkAddress& na);
+    bool connectionsMaker();
+    bool makeNewConnectionFromPeerlist(bool use_white_list);
+    bool makeNewConnectionFromAnchorPeerlist(const std::vector<AnchorPeerlistEntry> &anchor_peerlist);
+    bool tryToConnectAndHandshakeWithNewPeer(const NetworkAddress &na, bool just_take_peerlist = false, uint64_t last_seen_stamp = 0, PeerType peer_type = white, uint64_t first_seen_stamp = 0);
+    bool isPeerUsed(const PeerlistEntry &peer) const;
+    bool isPeerUsed(const AnchorPeerlistEntry &peer) const;
+    bool isAddrConnected(const NetworkAddress& peer) const;
+    bool tryPing(const basic_node_data& node_data, const P2pConnectionContext& context);
+    bool makeExpectedConnectionsCount(PeerType peer_type, size_t expected_connections);
+    bool isPriorityNode(const NetworkAddress& na);
 
-    bool connect_to_peerlist(const std::vector<NetworkAddress>& peers);
+    bool connectToPeerlist(const std::vector<NetworkAddress>& peers);
 
-    bool parse_peers_and_add_to_container(const boost::program_options::variables_map& vm,
+    bool parsePeersAndAddToContainer(const boost::program_options::variables_map& vm,
       const command_line::arg_descriptor<std::vector<std::string> > & arg, std::vector<NetworkAddress>& container) const;
 
     //debug functions
-    std::string print_connections_container() const;
+    std::string printConnectionsContainer() const;
 
     using ConnectionContainer = std::unordered_map<boost::uuids::uuid, P2pConnectionContext, boost::hash<boost::uuids::uuid>>;
     using ConnectionIterator = ConnectionContainer::iterator;
@@ -209,26 +239,26 @@ namespace cn
 
     struct config
     {
-      network_config m_net_config;
-      uint64_t m_peer_id;
+      network_config m_netConfig;
+      uint64_t m_peerId;
 
       void serialize(ISerializer& s) {
-        KV_MEMBER(m_net_config)
-        KV_MEMBER(m_peer_id)
+        s(m_netConfig, "m_net_config");
+        s(m_peerId, "m_peer_id");
       }
     };
 
     config m_config;
-    std::string m_config_folder;
+    std::string m_configFolder;
 
-    bool m_have_address;
-    bool m_first_connection_maker_call;
+    bool m_haveAddress;
+    bool m_firstConnectionMakerCall;
     uint32_t m_listeningPort;
-    uint32_t m_external_port;
-    uint32_t m_ip_address;
-    bool m_allow_local_ip = false;
-    bool m_hide_my_port = false;
-    std::string m_p2p_state_filename;
+    uint32_t m_externalPort;
+    uint32_t m_ipAddress;
+    bool m_allowLocalIp = false;
+    bool m_hideMyPort = false;
+    std::string m_p2pStateFilename;
 
     platform_system::Dispatcher& m_dispatcher;
     platform_system::ContextGroup m_workingContextGroup;
@@ -239,25 +269,31 @@ namespace cn
     logging::LoggerRef logger;
     std::atomic<bool> m_stop{false};
 
-    CryptoNoteProtocolHandler& m_payload_handler;
+    CryptoNoteProtocolHandler& m_payloadHandler;
     PeerlistManager m_peerlist;
+    AiDiscoveryService m_aiDiscovery;
+    bool m_aiDiscoveryPeersNonZero = false;
 
-    OnceInInterval m_connections_maker_interval = OnceInInterval(1);
-    OnceInInterval m_peerlist_store_interval = OnceInInterval(60 * 30, false);
+    OnceInInterval m_connectionsMakerInterval = OnceInInterval(1);
+    OnceInInterval m_peerlistStoreInterval = OnceInInterval(60 * 30, false);
     platform_system::Timer m_timedSyncTimer;
 
-    std::string m_bind_ip;
+    std::string m_bindIp;
     std::string m_port;
 #ifdef ALLOW_DEBUG_COMMANDS
-    uint64_t m_last_stat_request_time;
+    uint64_t m_lastStatRequestTime;
 #endif
-    std::vector<NetworkAddress> m_priority_peers;
-    std::vector<NetworkAddress> m_exclusive_peers;
-    std::vector<NetworkAddress> m_seed_nodes;
-    std::list<PeerlistEntry> m_command_line_peers;
-    uint64_t m_peer_livetime;
-    boost::uuids::uuid m_network_id = CRYPTONOTE_NETWORK;
-    std::map<uint32_t, uint64_t> m_host_fails_score;
+    std::vector<NetworkAddress> m_priorityPeers;
+    std::vector<NetworkAddress> m_exclusivePeers;
+    std::vector<NetworkAddress> m_seedNodes;
+    std::list<PeerlistEntry> m_commandLinePeers;
+    uint64_t m_peerLivetime;
+    boost::uuids::uuid m_networkId = CRYPTONOTE_NETWORK;
+    std::map<uint32_t, uint64_t> m_hostFailsScore;
+    size_t m_maxIncomingConnections = P2P_DEFAULT_MAX_INCOMING_CONNECTIONS;
+    uint64_t m_handshakeTimeoutMs = P2P_DEFAULT_INCOMING_HANDSHAKE_TIMEOUT;
+    uint64_t m_readIdleTimeoutMs = P2P_DEFAULT_READ_IDLE_TIMEOUT;
+    uint64_t m_timeoutPollIntervalMs = 10 * 1000;
     mutable std::mutex mutex;
   };
 }

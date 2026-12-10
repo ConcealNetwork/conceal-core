@@ -121,7 +121,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pacman -S --noconfirm mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-boost-libs
+          pacman -S --noconfirm mingw-w64-ucrt-x86_64-boost mingw-w64-ucrt-x86_64-boost-libs mingw-w64-ucrt-x86_64-unbound
 
       - name: Prepare version
         shell: powershell
@@ -156,6 +156,9 @@ jobs:
           if [ -f /ucrt64/bin/libgcc_s_seh-1.dll ]; then cp /ucrt64/bin/libgcc_s_seh-1.dll build/conceal; fi
           if [ -f /ucrt64/bin/libgcc_s_dw2-1.dll ]; then cp /ucrt64/bin/libgcc_s_dw2-1.dll build/conceal; fi
           if [ -f /ucrt64/bin/libwinpthread-1.dll ]; then cp /ucrt64/bin/libwinpthread-1.dll build/conceal; fi
+          for dll in /ucrt64/bin/libunbound*.dll /ucrt64/bin/libssl*.dll /ucrt64/bin/libcrypto*.dll /ucrt64/bin/libexpat*.dll; do
+            if [ -f "$dll" ]; then cp "$dll" build/conceal; fi
+          done
           cp build/tests/*_tests.exe build/conceal
 
       - name: Upload To GH Artifacts
@@ -427,8 +430,21 @@ jobs:
           ctest -R UnitTests --output-on-failure
 
   build-macos:
-    name: macOS
-    runs-on: macos-15-intel
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Intel keeps the job name "macOS" (status check name)
+          - os: macos-15-intel
+            name: macOS
+            artifact_os: macos-15-intel
+            deployment_target: ""
+          - os: macos-15
+            name: macOS (Apple Silicon)
+            artifact_os: macos-15-arm64
+            deployment_target: "11.0"
     permissions:
       contents: write
     steps:
@@ -436,23 +452,31 @@ jobs:
 
       - name: Prepare version
         id: setup
+        env:
+          ARTIFACT_OS: ${{ matrix.artifact_os }}
         run: |
-          os=macos-15-intel
           ccx_version=${GITHUB_SHA::7}
-          release_name=ccx-cli-"$os"-dev-"$ccx_version"
+          release_name=ccx-cli-"$ARTIFACT_OS"-dev-"$ccx_version"
           echo "release_name=${release_name}" >> $GITHUB_OUTPUT
 
       - name: Install dependencies
         run: |
-          brew install boost
-          brew list --versions boost
+          brew install boost openssl@3
+          brew list --versions boost openssl@3
 
       - name: Build
         id: build
+        env:
+          DEPLOYMENT_TARGET: ${{ matrix.deployment_target }}
         run: |
+          cmake_args=(-DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DSTATIC=ON -DBOOST_ROOT="$(brew --prefix boost)")
+          if [[ -n "$DEPLOYMENT_TARGET" ]]; then
+            export MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
+            cmake_args+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET")
+          fi
           mkdir build
           cd build
-          cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTS=ON -DSTATIC=ON -DBOOST_ROOT="$(brew --prefix boost)"
+          cmake .. "${cmake_args[@]}"
           make -j2
 
       - name: Prepare release

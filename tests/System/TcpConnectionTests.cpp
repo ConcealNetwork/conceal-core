@@ -1,7 +1,11 @@
 // Copyright (c) 2012-2017 The Cryptonote developers
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+#include <chrono>
+#include <istream>
+#include <string>
 
 #include <System/Dispatcher.h>
 #include <System/ContextGroup.h>
@@ -351,4 +355,82 @@ TEST_F(TcpConnectionTests, sendBigChunkThruTcpStream) {
   for (size_t i = 0; i < bufsize; ++i) {
     ASSERT_EQ(buf[i], incoming[i]); //for better output.
   }
+}
+
+TEST_F(TcpConnectionTests, readSilenceEndsTcpStream) {
+  connect();
+  const auto silence = std::chrono::milliseconds(300);
+  TcpStreambuf streambuf(connection2, &dispatcher, silence);
+  std::istream stream(&streambuf);
+
+  const auto start = std::chrono::steady_clock::now();
+  EXPECT_EQ(std::istream::traits_type::eof(), stream.get());
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+
+  EXPECT_GE(elapsed, silence);
+  EXPECT_LT(elapsed, std::chrono::seconds(5));
+}
+
+TEST_F(TcpConnectionTests, socketBytesRestartReadSilence) {
+  connect();
+  const auto silence = std::chrono::milliseconds(300);
+  const auto gap = std::chrono::milliseconds(200);
+
+  contextGroup.spawn([&] {
+    Timer(dispatcher).sleep(gap);
+    connection1.write(reinterpret_cast<const uint8_t*>("a"), 1);
+    Timer(dispatcher).sleep(gap);
+    connection1.write(reinterpret_cast<const uint8_t*>("b"), 1);
+  });
+
+  TcpStreambuf streambuf(connection2, &dispatcher, silence);
+  std::istream stream(&streambuf);
+  const auto start = std::chrono::steady_clock::now();
+  std::string received;
+  for (int c = stream.get(); c != std::istream::traits_type::eof(); c = stream.get()) {
+    received += static_cast<char>(c);
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  contextGroup.wait();
+
+  EXPECT_EQ("ab", received);
+  EXPECT_GE(elapsed, 2 * gap + silence);
+  EXPECT_LT(elapsed, std::chrono::seconds(5));
+}
+
+TEST_F(TcpConnectionTests, interruptStopsReadWithSilence) {
+  connect();
+  bool ended = false;
+  contextGroup.spawn([&] {
+    TcpStreambuf streambuf(connection2, &dispatcher, std::chrono::seconds(60));
+    std::istream stream(&streambuf);
+    ended = stream.get() == std::istream::traits_type::eof();
+  });
+  contextGroup.spawn([&] {
+    Timer(dispatcher).sleep(std::chrono::milliseconds(50));
+    contextGroup.interrupt();
+  });
+
+  const auto start = std::chrono::steady_clock::now();
+  contextGroup.wait();
+
+  EXPECT_TRUE(ended);
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+}
+
+TEST_F(TcpConnectionTests, tcpStreamWithoutSilenceKeepsWaiting) {
+  connect();
+  bool received = false;
+  contextGroup.spawn([&] {
+    TcpStreambuf streambuf(connection2);
+    std::istream stream(&streambuf);
+    received = stream.get() == 'x';
+  });
+  contextGroup.spawn([&] {
+    Timer(dispatcher).sleep(std::chrono::milliseconds(500));
+    connection1.write(reinterpret_cast<const uint8_t*>("x"), 1);
+  });
+
+  contextGroup.wait();
+  EXPECT_TRUE(received);
 }

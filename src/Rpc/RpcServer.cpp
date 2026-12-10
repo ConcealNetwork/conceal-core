@@ -7,6 +7,7 @@
 
 #include "RpcServer.h"
 
+#include <cstring>
 #include <future>
 #include <unordered_map>
 
@@ -23,8 +24,10 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 #include "CryptoNoteProtocol/ICryptoNoteProtocolQuery.h"
 
+#include "P2p/AiDiscoveryLimits.h"
 #include "P2p/NetNode.h"
 
+#include "BlockHeightRange.h"
 #include "CoreRpcServerErrorCodes.h"
 #include "JsonRpc.h"
 #include "version.h"
@@ -99,6 +102,8 @@ std::unordered_map<std::string, RpcServer::RpcHandler<RpcServer::HandlerFunction
 
   // json handlers
   { "/getinfo", { jsonMethod<COMMAND_RPC_GET_INFO>(&RpcServer::on_get_info), true } },
+  { "/registeraiprovider", { jsonMethod<COMMAND_RPC_REGISTER_AI_PROVIDER>(&RpcServer::on_register_ai_provider), true } },
+  { "/getaiproviders", { jsonMethod<COMMAND_RPC_GET_AI_PROVIDERS>(&RpcServer::on_get_ai_providers), true } },
   { "/getheight", { jsonMethod<COMMAND_RPC_GET_HEIGHT>(&RpcServer::on_get_height), true } },
   { "/gettransactions", { jsonMethod<COMMAND_RPC_GET_TRANSACTIONS>(&RpcServer::on_get_transactions), false } },
   { "/sendrawtransaction", { jsonMethod<COMMAND_RPC_SEND_RAW_TX>(&RpcServer::on_send_raw_tx), false } },
@@ -123,6 +128,25 @@ void RpcServer::processRequest(const HttpRequest& request, HttpResponse& respons
   auto it = s_handlers.find(url);
   if (it == s_handlers.end()) {
     response.setStatus(HttpResponse::STATUS_404);
+    return;
+  }
+
+  if (url == "/registeraiprovider" || url == "/getaiproviders") {
+    if (!m_p2p.isAiDiscoveryEnabled()) {
+      response.setStatus(HttpResponse::STATUS_404);
+      return;
+    }
+  }
+  if (url == "/registeraiprovider") {
+    const AiRegistrationAccess access = aiRegistrationAccess(true, request.getPeerAddress());
+    if (access != aiRegistrationAllowed) {
+      response.setStatus(HttpResponse::STATUS_403);
+      return;
+    }
+  }
+  if (request.getBody().size() > AI_DISCOVERY_MAX_MESSAGE_BYTES &&
+      (url == "/registeraiprovider" || url == "/getaiproviders")) {
+    response.setStatus(HttpResponse::STATUS_403);
     return;
   }
 
@@ -200,7 +224,7 @@ bool RpcServer::processJsonRpcRequest(const HttpRequest& request, HttpResponse& 
 }
 
 bool RpcServer::isCoreReady() {
-  return m_core.currency().isTestnet() || m_p2p.get_payload_object().isSynchronized();
+  return m_core.currency().isTestnet() || m_p2p.getPayloadObject().isSynchronized();
 }
 
 bool RpcServer::enableCors(const std::string& domain) {
@@ -465,9 +489,11 @@ bool RpcServer::on_get_txs_with_output_global_indexes(const COMMAND_RPC_GET_TRAN
           std::string("Requested blocks count: ") + std::to_string(range.back() - range.front()) + " exceeded max limit of " + std::to_string(BLOCK_LIST_MAX_COUNT) };
       }
 
-      uint32_t upperBound = std::min(range[1], m_core.get_current_blockchain_height());
-      for (uint32_t i = 0; i < (upperBound - range[0]); i++) {
-        heights.push_back(range[0] + i);
+      const uint32_t currentHeight = m_core.get_current_blockchain_height();
+      if (!appendBlockHeightRange(range[0], range[1], currentHeight, heights)) {
+        throw JsonRpc::JsonRpcError{ CORE_RPC_ERROR_CODE_TOO_BIG_HEIGHT,
+          std::string("Too big height: ") + std::to_string(range[0]) +
+            ", current blockchain height = " + std::to_string(currentHeight) };
       }
     }
     else {
@@ -532,6 +558,9 @@ bool RpcServer::on_get_txs_with_output_global_indexes(const COMMAND_RPC_GET_TRAN
         rsp.missed_txs.push_back(common::podToHex(miss_tx));
       }
     }
+  }
+  catch (const JsonRpc::JsonRpcError&) {
+    throw;
   }
   catch (std::system_error& e) {
     throw JsonRpc::JsonRpcError{ CORE_RPC_ERROR_CODE_INTERNAL_ERROR, e.what() };
@@ -969,8 +998,8 @@ bool RpcServer::on_get_info(const COMMAND_RPC_GET_INFO::request&, COMMAND_RPC_GE
   res.tx_pool_size = m_core.get_pool_transactions_count();
   res.alt_blocks_count = m_core.get_alternative_blocks_count();
   res.fee_address = m_fee_address.empty() ? std::string() : m_fee_address;
-  uint64_t total_conn = m_p2p.get_connections_count();
-  res.outgoing_connections_count = m_p2p.get_outgoing_connections_count();
+  uint64_t total_conn = m_p2p.getConnectionsCount();
+  res.outgoing_connections_count = m_p2p.getOutgoingConnectionsCount();
   res.incoming_connections_count = total_conn - res.outgoing_connections_count;
   res.white_peerlist_size = m_p2p.getPeerlistManager().get_white_peers_count();
   res.grey_peerlist_size = m_p2p.getPeerlistManager().get_gray_peers_count();
@@ -1007,7 +1036,46 @@ bool RpcServer::on_get_info(const COMMAND_RPC_GET_INFO::request&, COMMAND_RPC_GE
   res.last_block_reward = block_header.reward;
   m_core.getBlockDifficulty(last_block_height, res.last_block_difficulty);
 
-  res.connections = m_p2p.get_payload_object().all_connections();
+  res.connections = m_p2p.getPayloadObject().all_connections();
+  res.ai_discovery_enabled = m_p2p.isAiDiscoveryEnabled();
+  res.ai_provider_count = m_p2p.listedAiProviderCount();
+  res.ai_discovery_peers = m_p2p.aiDiscoveryPeerCount();
+  return true;
+}
+
+bool RpcServer::on_register_ai_provider(const COMMAND_RPC_REGISTER_AI_PROVIDER::request& req,
+                                        COMMAND_RPC_REGISTER_AI_PROVIDER::response& res) {
+  if (!m_dispatcher.isOwnerThread()) {
+    res.status = "invalid";
+    res.reason = "dispatcher thread required";
+    return true;
+  }
+  const AiIngestResult ingested = m_p2p.submitAiProviderAdvertisement(req.advertisement);
+  res.status = aiAcceptResultName(ingested.result);
+  res.reason = ingested.reason;
+  return true;
+}
+
+bool RpcServer::on_get_ai_providers(const COMMAND_RPC_GET_AI_PROVIDERS::request& req, COMMAND_RPC_GET_AI_PROVIDERS::response& res) {
+  if (!m_dispatcher.isOwnerThread()) {
+    res.status = "invalid";
+    res.directoryComplete = false;
+    return true;
+  }
+
+  AiProviderQuery query;
+  query.modelId = req.modelId;
+  query.status = req.status;
+  query.minContextTokens = req.minContextTokens;
+  query.billingUnit = req.billingUnit;
+  query.cursor = req.cursor;
+  query.limit = req.limit;
+  const AiProviderPage page = m_p2p.getAiProviders(query);
+  res.status = CORE_RPC_STATUS_OK;
+  res.nextCursor = page.nextCursor;
+  res.pageDone = page.done;
+  res.directoryComplete = false;
+  res.providers = page.providers;
   return true;
 }
 
@@ -1308,17 +1376,20 @@ bool RpcServer::on_getblockcount(const COMMAND_RPC_GETBLOCKCOUNT::request&, COMM
 }
 
 namespace {
-  uint64_t slow_memmem(void* start_buff, size_t buflen, void* pat, size_t patlen)
-  {
-    void* buf = start_buff;
-    void* end = (char*)buf + buflen - patlen;
-    while ((buf = memchr(buf, ((char*)pat)[0], buflen)))
-    {
-      if (buf>end)
-        return 0;
-      if (memcmp(buf, pat, patlen) == 0)
-        return (char*)buf - (char*)start_buff;
-      buf = (char*)buf + 1;
+  uint64_t slow_memmem(const void* startBuff, size_t bufferLength, const void* pattern,
+                       size_t patternLength) {
+    if (patternLength == 0 || bufferLength < patternLength) {
+      return 0;
+    }
+
+    const char* buffer = static_cast<const char*>(startBuff);
+    const char* needle = static_cast<const char*>(pattern);
+    const size_t lastStart = bufferLength - patternLength;
+    for (size_t offset = 0; offset <= lastStart; ++offset) {
+      if (buffer[offset] == needle[0] &&
+          std::memcmp(buffer + offset, needle, patternLength) == 0) {
+        return static_cast<uint64_t>(offset);
+      }
     }
     return 0;
   }

@@ -2,11 +2,9 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
-
 | Version | Supported          |
 | ------- | ------------------ |
+| 6.7.7   | :white_check_mark: |
 | 6.7.6   | :white_check_mark: |
 | 6.7.5   | :white_check_mark: |
 | 6.6.0   | :white_check_mark: |
@@ -15,8 +13,11 @@ currently being supported with security updates.
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+Report security issues privately to **ccx@conceal.network**.
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Do not open a public GitHub issue for an unfixed vulnerability.
+
+You can expect an acknowledgement within a few days when the report is
+received. If the report is accepted, a fix is planned for a supported
+release when one is ready. If it is declined, a short reason is sent when
+possible.

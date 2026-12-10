@@ -43,9 +43,14 @@
 #define HAS_ARM
 #endif
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) && defined(CONCEAL_ARM_AES_SUPPORTED)
+#if defined(HAVE_SYSCTLBYNAME)
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#elif defined(HAVE_GETAUXVAL_HWCAP_AES)
 #include <asm/hwcap.h>
 #include <sys/auxv.h>
+#endif
 #define HAS_ARM_HW
 #endif
 
@@ -55,11 +60,13 @@
 
 #if defined(CN_ADD_TARGETS_AND_HEADERS)
 #if defined(__aarch64__)
+#if defined(HAS_ARM_HW)
 #ifndef __ARM_FEATURE_CRYPTO
 #define __ARM_FEATURE_CRYPTO 1
 #endif
 #ifndef __clang__
 #pragma GCC target("+crypto")
+#endif
 #endif
 #include "arm8_neon.hpp"
 #elif defined(__arm__)

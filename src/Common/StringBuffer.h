@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -9,11 +9,13 @@
 
 #include "StringView.h"
 #include <limits>
+#include <stdexcept>
 #include <string.h>
 
 namespace common {
 
 // 'StringBuffer' is a string of fixed maximum size.
+// Capacity violations throw std::length_error (kept in NDEBUG builds).
 template<size_t MAXIMUM_SIZE_VALUE> class StringBuffer {
 public:
   typedef char Object;
@@ -31,28 +33,35 @@ public:
 
   // Direct constructor.
   // Copies string from 'stringData' to 'StringBuffer'.
-  // The behavior is undefined unless ('stringData' != 'nullptr' || 'stringSize' == 0) && 'stringSize' <= 'MAXIMUM_SIZE'.
-  StringBuffer(const Object* stringData, Size stringSize) : size(stringSize) {
-    assert(stringData != nullptr || size == 0);
-    assert(size <= MAXIMUM_SIZE);
-    memcpy(data, stringData, size);
+  // Throws std::invalid_argument if stringData is null with non-zero size.
+  // Throws std::length_error if stringSize > MAXIMUM_SIZE.
+  StringBuffer(const Object* stringData, Size stringSize) : size(0) {
+    if (stringData == nullptr && stringSize != 0) {
+      throw std::invalid_argument("StringBuffer: null data with non-zero size");
+    }
+    ensureCapacity(stringSize);
+    if (stringSize != 0) {
+      memcpy(data, stringData, stringSize);
+    }
+    size = stringSize;
   }
 
   // Constructor from C array.
-  // Copies string from 'stringData' to 'StringBuffer'.
-  // The behavior is undefined unless ('stringData' != 'nullptr' || 'stringSize' == 0) && 'stringSize' <= 'MAXIMUM_SIZE'. Input state can be malformed using poiner conversions.
+  // Copies string from 'stringData' to 'StringBuffer' (excluding trailing '\0' in the array extent).
   template<Size stringSize> explicit StringBuffer(const Object(&stringData)[stringSize]) : size(stringSize - 1) {
-    assert(stringData != nullptr || size == 0);
-    assert(size <= MAXIMUM_SIZE);
+    static_assert(stringSize > 0, "StringBuffer: empty C array");
+    static_assert(stringSize - 1 <= MAXIMUM_SIZE, "StringBuffer: C array exceeds MAXIMUM_SIZE");
     memcpy(data, stringData, size);
   }
 
   // Constructor from StringView
-  // Copies string from 'stringView' to 'StringBuffer'.
-  // The behavior is undefined unless 'stringView.size()' <= 'MAXIMUM_SIZE'.
-  explicit StringBuffer(StringView stringView) : size(stringView.getSize()) {
-    assert(size <= MAXIMUM_SIZE);
-    memcpy(data, stringView.getData(), size);
+  // Throws std::length_error if stringView.size() > MAXIMUM_SIZE.
+  explicit StringBuffer(StringView stringView) : size(0) {
+    ensureCapacity(stringView.getSize());
+    if (stringView.getSize() != 0) {
+      memcpy(data, stringView.getData(), stringView.getSize());
+    }
+    size = stringView.getSize();
   }
 
   // Copy constructor.
@@ -74,11 +83,12 @@ public:
   }
 
   // StringView assignment operator.
-  // Copies string from 'stringView' to 'StringBuffer'.
-  // The behavior is undefined unless 'stringView.size()' <= 'MAXIMUM_SIZE'.
+  // Throws std::length_error if stringView.size() > MAXIMUM_SIZE.
   StringBuffer& operator=(StringView stringView) {
-    assert(stringView.getSize() <= MAXIMUM_SIZE);
-    memcpy(data, stringView.getData(), stringView.getSize());
+    ensureCapacity(stringView.getSize());
+    if (stringView.getSize() != 0) {
+      memcpy(data, stringView.getData(), stringView.getSize());
+    }
     size = stringView.getSize();
     return *this;
   }
@@ -418,18 +428,18 @@ public:
   }
 
   // Appends 'object' to 'StringBuffer'.
-  // The behavior is undefined unless 1 <= 'MAXIMUM_SIZE' - 'size'.
+  // Throws std::length_error if the buffer is full.
   StringBuffer& append(Object object) {
-    assert(1 <= MAXIMUM_SIZE - size);
+    ensureRoom(1);
     data[size] = object;
     ++size;
     return *this;
   }
 
   // Appends 'stringView' to 'StringBuffer'.
-  // The behavior is undefined unless 'stringView.size()' <= 'MAXIMUM_SIZE' - 'size'.
+  // Throws std::length_error if stringView does not fit.
   StringBuffer& append(StringView stringView) {
-    assert(stringView.getSize() <= MAXIMUM_SIZE - size);
+    ensureRoom(stringView.getSize());
     if (stringView.getSize() != 0) {
       memcpy(data + size, stringView.getData(), stringView.getSize());
       size += stringView.getSize();
@@ -466,10 +476,13 @@ public:
   }
 
   // Inserts 'object' into 'StringBuffer' at 'index'.
-  // The behavior is undefined unless 'index' <= 'size' and 1 <= 'MAXIMUM_SIZE' - 'size'.
+  // Throws std::out_of_range if index > size.
+  // Throws std::length_error if the buffer is full.
   StringBuffer& insert(Size index, Object object) {
-    assert(index <= size);
-    assert(1 <= MAXIMUM_SIZE - size);
+    if (index > size) {
+      throw std::out_of_range("StringBuffer::insert: index out of range");
+    }
+    ensureRoom(1);
     memmove(data + index + 1, data + index, size - index);
     data[index] = object;
     ++size;
@@ -477,10 +490,13 @@ public:
   }
 
   // Inserts 'stringView' into 'StringBuffer' at 'index'.
-  // The behavior is undefined unless 'index' <= 'size' and 'stringView.size()' <= 'MAXIMUM_SIZE' - 'size'.
+  // Throws std::out_of_range if index > size.
+  // Throws std::length_error if stringView does not fit.
   StringBuffer& insert(Size index, StringView stringView) {
-    assert(index <= size);
-    assert(stringView.getSize() <= MAXIMUM_SIZE - size);
+    if (index > size) {
+      throw std::out_of_range("StringBuffer::insert: index out of range");
+    }
+    ensureRoom(stringView.getSize());
     if (stringView.getSize() != 0) {
       memmove(data + index + stringView.getSize(), data + index, size - index);
       memcpy(data + index, stringView.getData(), stringView.getSize());
@@ -491,11 +507,18 @@ public:
   }
 
   // Overwrites 'StringBuffer' starting at 'index' with 'stringView', possibly expanding 'StringBuffer'.
-  // The behavior is undefined unless 'index' <= 'size' and 'stringView.size()' <= 'MAXIMUM_SIZE' - 'index'.
+  // Throws std::out_of_range if index > size.
+  // Throws std::length_error if stringView would exceed MAXIMUM_SIZE.
   StringBuffer& overwrite(Size index, StringView stringView) {
-    assert(index <= size);
-    assert(stringView.getSize() <= MAXIMUM_SIZE - index);
-    memcpy(data + index, stringView.getData(), stringView.getSize());
+    if (index > size) {
+      throw std::out_of_range("StringBuffer::overwrite: index out of range");
+    }
+    if (stringView.getSize() > MAXIMUM_SIZE - index) {
+      throw std::length_error("StringBuffer::overwrite: capacity exceeded");
+    }
+    if (stringView.getSize() != 0) {
+      memcpy(data + index, stringView.getData(), stringView.getSize());
+    }
     if (size < index + stringView.getSize()) {
       size = index + stringView.getSize();
     }
@@ -504,9 +527,9 @@ public:
   }
 
   // Sets 'size' to 'bufferSize', assigning value '\0' to newly inserted elements.
-  // The behavior is undefined unless 'bufferSize' <= 'MAXIMUM_SIZE'.
+  // Throws std::length_error if bufferSize > MAXIMUM_SIZE.
   StringBuffer& resize(Size bufferSize) {
-    assert(bufferSize <= MAXIMUM_SIZE);
+    ensureCapacity(bufferSize);
     if (bufferSize > size) {
       memset(data + size, 0, bufferSize - size);
     }
@@ -537,6 +560,19 @@ public:
 protected:
   Object data[MAXIMUM_SIZE];
   Size size;
+
+private:
+  static void ensureCapacity(Size requiredSize) {
+    if (requiredSize > MAXIMUM_SIZE) {
+      throw std::length_error("StringBuffer: capacity exceeded");
+    }
+  }
+
+  void ensureRoom(Size additional) const {
+    if (additional > MAXIMUM_SIZE - size) {
+      throw std::length_error("StringBuffer: capacity exceeded");
+    }
+  }
 };
 
 template<size_t MAXIMUM_SIZE> const typename StringBuffer<MAXIMUM_SIZE>::Size StringBuffer<MAXIMUM_SIZE>::INVALID = std::numeric_limits<typename StringBuffer<MAXIMUM_SIZE>::Size>::max();

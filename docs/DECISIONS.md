@@ -316,3 +316,619 @@ not an end-to-end update run against a transition Core build.
   Guardian docs when implementation lands
 
 ---
+
+### DEC-0003: Align P2P Layer-1 API to camelCase (manual port from ack/wallet)
+
+- Date: 2026-11-15
+- Status: Accepted
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: branch `ack/p2p-naming-align`; source checklist commit
+  `5acf6f4b` on `origin/ack/wallet`; unit test `tests/UnitTests/TestP2pNaming.cpp`;
+  handoff [`docs/p2p-naming-align.md`](p2p-naming-align.md)
+- Supersedes: none
+- Superseded by: none
+- Tags: `p2p`, `naming`, `compatibility`
+
+#### Context
+
+`development` mixed snake_case and camelCase on `IP2pEndpoint` / `NodeServer`
+while project rules and most modern modules (`Wallet`, `Transfers`, …) use
+camelCase methods. `origin/ack/wallet` already completed a style unify, but a
+cherry-pick of `5acf6f4b` onto `development` is unsafe (Daemon/RPC/Protocol
+divergence; parent tree includes auto-scale/GPU).
+
+#### Decision
+
+Manually port **Layer-1 (+ connection-context) camelCase** naming onto
+`development` using `5acf6f4b` as a rename checklist, not as a git cherry-pick.
+
+- Methods / context fields: snake_case → camelCase (and fix
+  `state_befor_handshake` → `stateBeforeHandshake`).
+- `.p2pstate` config members may use camelCase C++ names, but **serialize with
+  stable legacy keys** (`"m_net_config"`, `"m_peer_id"`) so existing peer-state
+  files keep loading.
+- Exclude P2P auto-scale, GPU prefetch, MDBX, and PeerlistManager public API
+  renames.
+- Defer Layer-3 System/Platform private `m_` sweeps (wallet only updated Linux
+  Platform).
+- Remove unused `RemoteEventLock`.
+- conceal-desktop does not vendor P2P sources. Its README clones conceal-core
+  into `cryptonote`. Its own code only calls unchanged `NodeServer` methods
+  (`init`, `run`, `deinit`, `sendStopSignal`) and `set_p2p_endpoint`. No desktop
+  C++ patch is required once it clones a core revision that contains this
+  rename. Guardian remains RPC/binary-only. See
+  [`docs/p2p-naming-align.md`](p2p-naming-align.md).
+- Layer 2 (2026-11-15): private members of `P2pContext` and `P2pNode` use the
+  `m_` prefix. Public methods stay the same. Checklist for desktop is
+  [`docs/p2p-naming-align.md`](p2p-naming-align.md).
+
+#### Rationale
+
+Matches [`.cursor/rules/main-rule.mdc`](../.cursor/rules/main-rule.mdc) and the
+repo’s camelCase-dominant modules without pulling unrelated wallet features or
+breaking on-disk peer state the way wallet’s `KV_MEMBER` rename did.
+
+#### Consequences
+
+- Core call sites (`CryptoNoteProtocolHandler`, Daemon commands, RpcServer)
+  updated to the new `IP2pEndpoint` / `NodeServer` names.
+- Desktop picks up the rename by cloning that core revision into `cryptonote`; its own call sites do not use the renamed names.
+- Later wallet P2P features (auto-scale, GPU) remain staged for later tasks.
+
+#### Compatibility impact
+
+- Wire protocol / handshake semantics unchanged.
+- `.p2pstate` file format keys unchanged (intentional divergence from wallet).
+- No daemon binary rename; no RPC method rename required for this task.
+
+#### Evidence
+
+`rg`-driven rename checklist; `TestP2pNaming` covers stub camelCase API and
+stable KV keys; full daemon/unit build on branch `ack/p2p-naming-align`.
+
+---
+
+### DEC-0004: Keep discovery on TCP/Levin; defer QUIC and any transport abstraction
+
+- Date: 2026-11-16
+- Status: Accepted (deferral). The proof of concept is proposed and is not approved.
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [`docs/quic-transport-evaluation.md`](quic-transport-evaluation.md)
+- Supersedes: none
+- Superseded by: none
+- Tags: `p2p`, `rollout`, `compatibility`, `security`
+
+#### Context
+
+AI discovery needs a place to run before anyone reworks the peer transport.
+The production listener is `NodeServer` on TCP with Levin framing. `P2pNode`
+is a second stack that the daemon never constructs, and it is still tied to
+`TcpConnection`. QUIC would add UDP reachability, a TLS stack this tree does
+not link, and a session model the current read loop does not have.
+
+#### Decision
+
+- Do not replace the TCP listener, do not add a transport interface to the
+  daemon, and do not make discovery depend on QUIC.
+- Implement discovery on the existing Levin command path (`NodeServer`,
+  `LevinProtocol`, `CryptoNoteProtocolHandler` or a sibling command range).
+- A separate opt-in QUIC proof of concept may be written only after a
+  maintainer approves that experiment. It stays out of `conceal-daemon`.
+- Do not describe QUIC as faster or as the discovery transport until the
+  measurements in `docs/quic-transport-evaluation.md` exist.
+
+#### Rationale
+
+Payload serialization is already separate from sockets. The live coupling is
+small (Levin's `TcpConnection` reference and one ordered session per peer) but
+the feature that would justify cutting it — independent sessions under load —
+is unmeasured. A second TCP connection, which back-ping already uses, is the
+closer isolation tool. Introducing an interface first would edit the production
+path for a single implementation.
+
+#### Consequences
+
+- Discovery work continues against TCP port 15000, the current handshake, and
+  the current write queue.
+- No OpenSSL/BoringSSL/MsQuic/ngtcp2 dependency is added to the daemon.
+- Desktop's cloned `NodeServer` API is unchanged.
+- The evaluation doc is the source for a later experiment. That experiment is
+  not scheduled by this decision.
+
+#### Compatibility impact
+
+None. Wire protocol, peerlist, UPnP (TCP), seeds, and sync are unchanged.
+
+#### Evidence
+
+Code inspection recorded in [`docs/quic-transport-evaluation.md`](quic-transport-evaluation.md).
+No benchmark was run. Library notes are from upstream documentation retrieved
+2026-11-16 (ngtcp2 MIT C API and experimental OpenSSL helper, MsQuic 2.6.4 MIT,
+OpenSSL 3.5 server-side QUIC, quiche BSD-2-Clause requiring a Rust toolchain,
+LSQUIC MIT). They are selection constraints, not performance results.
+
+#### Open questions
+
+- Whether a second TCP connection is enough for discovery isolation.
+- Which TLS backend a future PoC would pin, if a maintainer approves one.
+- UDP/15000 reachability for current operators.
+- concealed-ai crate and ALPN choices. That client is not in this repository.
+
+#### Documentation impact
+
+- [`docs/quic-transport-evaluation.md`](quic-transport-evaluation.md) — evaluation,
+  coupling map, library constraints, and the unapproved benchmark plan.
+- This entry.
+- [`docs/ai-provider-discovery.md`](ai-provider-discovery.md) — discovery as implemented on TCP/Levin. It does not change this decision. The proof of concept remains unapproved and unstarted, and QUIC remains unmeasured.
+
+---
+
+### DEC-0005: AI provider discovery on the existing TCP/Levin session
+
+- Date: 2026-11-16
+- Status: Proposed
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [`docs/ai-provider-discovery.md`](ai-provider-discovery.md), [DEC-0004](DECISIONS.md)
+- Supersedes: none
+- Superseded by: none
+- Tags: `p2p`, `rpc`, `security`, `rollout`
+
+#### Context
+
+conceal-ai-miner needs to publish an expiring compute advertisement, and concealed-ai needs to read those advertisements from a daemon. The daemon must not run models or hold wallet spend keys. DEC-0004 already keeps this work on `NodeServer` TCP/Levin and leaves the QUIC proof of concept unapproved.
+
+#### Decision
+
+- Add a disabled-by-default discovery command family on the existing session: capability request 3001, advertisement notify 3002, directory request 3003.
+- Keep validation, the in-memory registry, and relay in dedicated P2P components. Do not persist the registry in `.p2pstate`.
+- Relay only a newly accepted record, and only to peers that answered the capability request. Do not broadcast to legacy peers.
+- Expose `POST /registeraiprovider` only to a loopback TCP peer, and `POST /getaiproviders` as a bounded read while the flag is on.
+- Treat the directory as an incomplete, untrusted cache. A provider signature does not prove hardware or reachability. Contact type 2 adds an offline spend-key binding from the CCX address to the service key. The daemon only verifies that binding.
+- Accept billing unit 3 (CCX atomic units per second) and an optional SHA-256 model digest. The daemon does not hash model files.
+- Keep 64 registry slots for local records. A full map may evict the peer record closest to expiry for a new local key, never a local record, and never an offline withdrawal before expiry.
+- When a directory round hits its page or byte budget, keep the cursor and wait 300 seconds. Reset the cursor only when the peer reports `done`.
+- On a capability timeout, probe once more after 60 seconds, at most twice per connection. Return code -6, or an empty or undecodable reply, still marks the peer unsupported with no retry.
+- Do not add authenticated remote registration. The daemon RPC server has no configured credentials. Registration stays loopback-only. Announcing discovery in the handshake or peer list is unscheduled and is not part of this decision.
+
+#### Rationale
+
+Legacy peers answer an unknown request with `ERROR_CONNECTION_HANDLER_NOT_DEFINED` and stay connected, so one capability request is a compatible probe. `LevinProtocol::invoke` cannot share the long-lived read loop. The daemon has no working RPC restriction flag, so registration checks the accepted socket address instead of a header. The feature stays off until an operator passes `--enable-ai-discovery` or sets `enable-ai-discovery=TRUE` in the daemon config file.
+
+#### Consequences
+
+- Operators who leave the option unset see no discovery traffic and both new RPC paths return 404.
+- Operators who enable it from the command line or the config file still speak plaintext TCP. Advertisements are public data.
+- Miners must store their own sequence counter. A daemon restart forgets the registry and can accept an older advertisement that has not yet expired.
+- QUIC is not measured and is not a dependency. DEC-0004 is unchanged.
+
+#### Compatibility impact
+
+Low while the flag is off: handshake, timed sync, wire-field names, and `.p2pstate` keys are unchanged. With the flag on, new command ids are used only toward peers that support them. A legacy peer that receives one capability request gets the existing unknown-command error and is not probed again.
+
+#### Evidence
+
+`AiProviderDiscovery.*` passed in `./tests/unit_tests` (14 tests) after an out-of-source build with `-DBUILD_TESTS=ON` on 2026-11-17. `conceal-daemon` linked. No two-daemon TCP run and no legacy peer binary were executed. The full `unit_tests` binary was run the same day. Three transaction-pool fusion tests failed; the diff does not touch the pool. A sandboxed run also left `build/path`, which made later `WalletApi` cases throw `MemoryMappedFile::create: File exists` until that file was removed. `WalletApi.emptyBalance` passed after the leftover file was deleted. Those failures are outside this decision.
+
+#### Open questions
+
+- How a restarted daemon should remember sequence high-water marks without putting the registry in `.p2pstate`.
+- Whether best-effort pagination is enough once more than one daemon is in regular use.
+- Authenticated remote registration stays closed: `conceal-daemon` never configures `HttpServer` credentials. Revisit only if daemon RPC authentication is added on purpose.
+- Announcing discovery support in the handshake or the peer list. Unscheduled. Not implemented.
+
+#### Update 2026-11-17
+
+Protocol v1 was still unreleased (`git tag --contains 68b39f8` printed nothing), so the signed fields above were redefined in place. DEC-0004 is unchanged.
+
+#### Documentation impact
+
+- [`docs/ai-provider-discovery.md`](ai-provider-discovery.md) — format, ids, RPC, limits, and limitations.
+- [`docs/README.md`](README.md) — link from the engineering notes.
+- [`docs/quic-transport-evaluation.md`](quic-transport-evaluation.md) — pointer only. The evaluation conclusion is unchanged.
+
+---
+
+### DEC-0006: Pool admission cap of 10000 transactions and 44,784,000 bytes
+
+- Date: 2026-12-02
+- Status: Accepted
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [roadmap.md](roadmap.md) slice 1 and slice 2, [progress.md](progress.md) 2026-12-02 entries
+- Supersedes: none
+- Superseded by: none
+- Tags: `daemon`, `security`, `rollout`
+
+#### Context
+
+An isolated private daemon accepted fee-0 TTL transactions with no pool-wide count or byte bound. RSS for the measured ~780-byte shape rose by about 305 MiB by 1525 transactions and stayed flat through 3000. A per-transaction size check does not limit the sum of the pool.
+
+#### Decision
+
+- Admit at most 10000 transactions into the pool. That count is the spam bound. 10000 of the measured ~955-byte fee-0 TTL shape is about 9.6 MB, under the byte cap.
+- Admit at most 44,784,000 bytes of stored transaction blob size. That is `360 * 124400`: 12 hours of blocks at a 120-second target, one template transaction per block. The template budget at the 100000-byte median floor is `(125 * 100000) / 100 - 600 = 124400`.
+- 2026-12-02 amendment: the first lock was 1,994,000,000 bytes (1.86 GiB), 10000 times the 199400-byte relay gate. That figure stays the sum of 10000 bodies at that gate. It is no longer the admission cap, because 44,784,000 is already below it.
+- The byte total is the `blobSize` stored on each pool entry. Relay passes the wire blob size. Block rollback passes the serialized object size. There is no second size check.
+- A relay transaction that would pass either bound is rejected. Landing exactly on a bound is admitted. A transaction that arrives with a block (`keptByBlock`) is still admitted, including a reorg rollback. Those inserts may leave the pool over a bound. Later relay transactions stay rejected until ordinary removal brings both totals back under the bounds. The node does not evict to make room.
+- A fee-paying transaction cannot carry a TTL. `removeExpiredTransactions` drops it when its age is greater than `CRYPTONOTE_MEMPOOL_TX_LIVETIME` (`60 * 60 * 12`). That lifetime was not watched live for 12 hours.
+- The constants are `CRYPTONOTE_MEMPOOL_TX_COUNT_LIMIT` and `CRYPTONOTE_MEMPOOL_TX_BLOB_BYTES_LIMIT` in `src/CryptoNoteConfig.h`. `Currency` forwards them the same way it forwards the pool lifetime. No CLI flag and no config file.
+- Do not add a per-peer rate limit in this decision.
+
+#### Rationale
+
+10000 of the measured small transactions stays near the observed RSS plateau (the log fit gives +422.4 MiB at 10000, on top of a ~262 MiB empty daemon). The same count of transactions at the 199400-byte gate is 1.86 GiB of payload before indexes, so a count cap alone does not bound RAM. That product was the first byte lock. The admission byte cap is now 44,784,000, the 12-hour template capacity, which is already under 1.86 GiB.
+
+#### Consequences
+
+- Slice 2 rejects new pool transactions past either bound.
+- Slice 1.5 catalogs JSON-RPC handlers by extra RAM. `f_on_transactions_pool_json` copies the pool twice and is the first known problem. Slice 2.5 changes the methods that catalog marks.
+- 2026-12-02: that last sentence is superseded. The three candidates, and the option to close slice 2.5 with no code change, are in [roadmap.md](roadmap.md) slice 2.5 and the progress entry of this date. `f_on_transactions_pool_json` keeps one pool vector. The by-value loop copies one transaction at a time. Slice 1.5 is closed. The other seventeen calls are listed on roadmap slice 1.5. Slice 2.6 was expected to remove the duplicate `on_getblockhash` name.
+- 2026-12-03: that slice 2.6 expectation is superseded by [DEC-0007](DECISIONS.md). Both `getblockhash` names stay.
+- The 12-hour pool lifetime is unchanged. It was not re-measured.
+
+#### Compatibility impact
+
+Slice 2 ships the cap. A peer can still relay a transaction that fits one gate today, and the node drops it when the pool is already at either bound. Blocks that validate today still validate.
+
+#### Evidence
+
+Private-daemon cold starts on 2026-12-02, recorded in [progress.md](progress.md): 100, 1000, and 3000 fee-0 transactions. RSS added 77.168 MiB (mean of two runs), 303.027 MiB, and 305.004 MiB. The 3000-count run was flat from about 1525 transactions. Log fit \(R(n) = -238.481 + 71.757 \ln(n)\) gives 422.4 MiB at 10000. No mainnet pool sample was collected.
+
+#### Open questions
+
+- 2026-12-02: the byte-measure question is closed. The cap sums the stored `blobSize`.
+- Whether a per-peer rate limit is warranted after the cap exists.
+- Whether 12-hour eviction runs for a fee-paying transaction on a live daemon. The code path is the age check above. Only a 300-second TTL expiry was observed.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2 done. The byte cap is 44,784,000.
+- [progress.md](progress.md) — 2026-12-02 lock entry, and the slice 2 entry of the same date.
+- This entry. Last updated 2026-12-03 because DEC-0007 superseded the slice 2.6 remove-name note in Consequences.
+
+---
+
+### DEC-0007: Keep both getblockhash JSON-RPC names
+
+- Date: 2026-12-03
+- Status: Accepted
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [roadmap.md](roadmap.md) slice 2.6, [progress.md](progress.md) 2026-12-03 entry, [`docs/rpc/openapi/getblockhash.yaml`](rpc/openapi/getblockhash.yaml)
+- Supersedes: the roadmap slice 2.6 preference to remove `on_getblockhash`
+- Superseded by: none
+- Tags: `daemon`, `rpc`, `compatibility`
+
+#### Context
+
+`getblockhash` and `on_getblockhash` both call `RpcServer::on_getblockhash`. Slice 1.5 and an earlier slice 2.6 draft treated them as a duplicate name to collapse. They differ only on the JSON-RPC map `allowBusyCore` flag: `getblockhash` answers while synchronizing; `on_getblockhash` returns `-9` (`Core is busy`) until `isCoreReady()`.
+
+#### Decision
+
+- Keep both JSON-RPC method names.
+- Do not change either `allowBusyCore` flag.
+- Leave the shared C++ handler name `on_getblockhash` as it is.
+- Document the busy-core difference in the OpenAPI and HTML RPC docs.
+
+#### Rationale
+
+The two names are not pure aliases. One caller may want a height-to-hash answer during sync; another may want the node to refuse until synchronized. Removing either name would drop a useful admission policy without a replacement control on a single method.
+
+#### Consequences
+
+- Slice 2.6 closes with no handler code change.
+- Callers that already use either name keep today's behavior.
+- Published RPC docs must state the busy difference so the dual name is not mistaken for dead duplication.
+
+#### Compatibility impact
+
+None. Both names and both busy policies remain.
+
+#### Evidence
+
+Map rows in `src/Rpc/RpcServer.cpp`: `getblockhash` with `allowBusyCore = true`, `on_getblockhash` with `allowBusyCore = false`. No in-tree JSON-RPC caller uses either name. Indexed related checkouts had no `on_getblockhash` string outside this tree.
+
+#### Open questions
+
+None for this decision.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.6 done; goal rewritten to document the dual busy policy.
+- [progress.md](progress.md) — 2026-12-03 slice 2.6 entry.
+- [`docs/rpc/openapi/getblockhash.yaml`](rpc/openapi/getblockhash.yaml) and [`docs/rpc/getblockhash.html`](rpc/getblockhash.html) — busy-core difference stated.
+- This entry.
+
+---
+
+### DEC-0008: Lite-block fallback with mixed-version testing hold
+
+- Date: 2026-12-05
+- Status: Accepted (temporary advertise-1 testing hold closed by [DEC-0010](DECISIONS.md))
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [roadmap.md](roadmap.md) slice 2.9, [progress.md](progress.md) 2026-12-05 / 2026-12-06 / 2026-12-07 slice 2.9 entries
+- Supersedes: none
+- Superseded by: [DEC-0010](DECISIONS.md) for the temporary `P2P_CURRENT_VERSION = 1` testing hold only. Relay/fallback behaviour in this entry remains in force.
+- Tags: `p2p`, `relay`, `compatibility`
+
+#### Context
+
+`relay_block` sorted peers into a lite list and a full-block list, then sent the full block with `externalRelayNotifyToAll`. One older peer made every peer receive `NOTIFY_NEW_BLOCK`. A lite peer that could not rebuild had no way to ask a different peer for the full block. `P2P_CURRENT_VERSION` was 1. `P2P_LITE_BLOCKS_PROPOGATION_VERSION` is 3.
+
+#### Decision
+
+- First announcement: `NOTIFY_NEW_BLOCK` only to peers below version 3, `NOTIFY_NEW_LITE_BLOCK` only to peers at version 3 or higher. Both use `externalRelayNotifyToList`.
+- One `NOTIFY_MISSING_TXS` goes to the lite sender. If that sender cannot return every requested transaction, close that connection and request the full block from a different announcer with the existing `NOTIFY_REQUEST_GET_OBJECTS` / `NOTIFY_RESPONSE_GET_OBJECTS` messages. The same other-peer request is used when the rebuilt hash differs.
+- Handle that single-block response before the sync checks. Never two requests for one block hash at once. One missing-transaction try, then at most two full-block tries, each to a different connection. Timeouts are 20 seconds from `on_idle`.
+- For slice 2.9 only, keep `P2P_CURRENT_VERSION` at 1 as a **temporary testing hold** so live meshes can prove version-1 peers stay compatible with version-3 announcers (full block to older peers, lite to upgraded peers). The advertise bump to 3 is a separate follow-up once that mixed-version proof is done.
+- `--disable-lite-block-fallback` disables only the fallback. The list split stays on. Default is fallback enabled.
+
+#### Rationale
+
+The wire messages already exist, so older peers can answer a one-block `NOTIFY_REQUEST_GET_OBJECTS` without a new command id. The sync response path drops connections on checks that do not apply to a one-off tip fetch, so that path stays untouched and the fallback is demultiplexed first. Holding advertise at 1 during 2.9 is for interop testing, not a permanent product default: it lets operators run stock v1 peers beside temporary advertise-3 builds before the tree itself advertises 3.
+
+#### Consequences
+
+- A lite peer that already has every transaction, and whose rebuilt hash matches, does not also receive the full block.
+- A peer that claims version 3 and cannot rebuild can still obtain the full block from another announcer, including a version 3 announcer.
+- Orphan blocks stay on the existing sync path. Proof-of-work failure does not start a rebuild and does not add a fail score.
+- Operators can turn the fallback off without reverting the list split.
+- After mixed-version unit and live private-mesh proof, the testing hold ends and [DEC-0010](DECISIONS.md) raises `P2P_CURRENT_VERSION` to 3.
+
+#### Compatibility impact
+
+Low. No consensus change. No new Levin command. During the 2.9 testing hold the tree still advertised 1. Peers that already speak the get-objects messages can serve the one-block fallback.
+
+#### Open questions
+
+None for this decision. The private-chain three-daemon run is recorded in [progress.md](progress.md) (2026-12-07). That run, the post-hardening retest, and `LiteBlockRelay*` coverage lifted the advertise-1 testing hold.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.9 is done. Advertise bump is slice 2.92.
+- [progress.md](progress.md) — 2026-12-05 / 2026-12-06 / 2026-12-07 slice 2.9 entries.
+- This entry.
+
+---
+
+### DEC-0009: Runtime bounds on StringBuffer and crypto suffix derivation
+
+- Date: 2026-12-07
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: roadmap slice 2.91; [progress.md](progress.md) (2026-12-07 slice 2.91)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+A scan for classic C string overflow APIs found no `strcpy`/`sprintf` in `src/`, but two fixed stack buffers used `assert` only before `memcpy`. Those checks disappear under `NDEBUG`.
+
+#### Decision
+
+- `common::StringBuffer` capacity violations throw (`std::length_error`, and `std::invalid_argument` / `std::out_of_range` where applicable) so release builds keep the guard.
+- Suffix-aware key derivation rejects `suffixLength > 32` (and null suffix with non-zero length) and returns failure; suffix `derive_secret_key` returns `bool` for that reason.
+
+#### Rationale
+
+Assert-only bounds are not a security control in production builds. Throwing / returning `false` is the smallest change that preserves existing happy-path behavior.
+
+#### Consequences
+
+- Oversized `StringBuffer` use fails loudly instead of overflowing.
+- Callers of suffix `derive_secret_key` can detect rejection; there were no in-tree production callers of that overload.
+
+#### Compatibility impact
+
+Low. No wire or consensus change. ABI/source: suffix `derive_secret_key` return type changed from `void` to `bool` (call sites that ignored the result remain valid).
+
+#### Evidence
+
+Static review of `src/Common/StringBuffer.h` and `src/crypto/crypto.cpp`.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.91 ✅.
+- [progress.md](progress.md) — 2026-12-07 slice 2.91 entry.
+- This entry.
+
+---
+
+### DEC-0010: Advertise P2P version 3
+
+- Date: 2026-12-07
+- Status: Accepted
+- Owners: @Acktarius / Conceal Core maintainers
+- Related work: [roadmap.md](roadmap.md) slice 2.92, [progress.md](progress.md) 2026-12-07 slice 2.92 entry, [DEC-0008](DECISIONS.md)
+- Supersedes: the temporary advertise-1 testing hold in [DEC-0008](DECISIONS.md)
+- Superseded by: none
+- Tags: `p2p`, `relay`, `compatibility`
+
+#### Context
+
+Slice 2.9 kept `P2P_CURRENT_VERSION` at 1 on purpose so mixed-version testing could run: stock advertise-1 peers beside temporary advertise-3 builds, proving full block to older peers and lite path / missing-tx / fallback for version-3 peers. That gate is lifted: `LiteBlockRelay*` (23 tests), the private-mesh Phase 5 run, and the post-hardening retest are recorded in [progress.md](progress.md).
+
+#### Decision
+
+- Set `P2P_CURRENT_VERSION` to 3 so new builds advertise the lite-block protocol version.
+- Keep `P2P_MINIMUM_VERSION` at 1 so older peers remain connectable.
+- Keep `P2P_LITE_BLOCKS_PROPOGATION_VERSION` at 3. Peers below 3 still get `NOTIFY_NEW_BLOCK` on first announcement.
+
+#### Rationale
+
+The hold at 1 was a testing gate, not the end state. Mixed v1/v3 interop is proven. Advertising 3 is how upgraded nodes start sending and receiving lite blocks among themselves, while the 2.9 split still serves older peers full blocks.
+
+#### Consequences
+
+- Two upgraded peers exchange `NOTIFY_NEW_LITE_BLOCK` on first announcement.
+- A peer still on version 1 continues to receive `NOTIFY_NEW_BLOCK` from upgraded announcers.
+- Handshake upgrade-window checks now treat 3 as current; remote versions far ahead of 3 still trip the existing window logic.
+
+#### Compatibility impact
+
+Low to medium. No consensus change. No new Levin command. Mixed meshes (v1 + v3) remain supported via the version split proven under the 2.9 testing hold.
+
+#### Open questions
+
+None.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.92 ✅.
+- [progress.md](progress.md) — 2026-12-07 slice 2.92 entry.
+- [DEC-0008](DECISIONS.md) — temporary advertise-1 testing hold closed by this entry.
+- This entry.
+
+---
+
+### DEC-0011: Ring-signature scratch buffer on the heap
+
+- Date: 2026-12-07
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: roadmap slice 2.93; [progress.md](progress.md) (2026-12-07 slice 2.93)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`generate_ring_signature` and `check_ring_signature` sized a scratch buffer from the ring length and allocated it with `alloca`.
+
+#### Decision
+
+- Allocate that scratch buffer on the heap.
+- If the byte count would wrap `size_t`, or the allocation fails, `check_ring_signature` returns false and `generate_ring_signature` aborts.
+- Do not add a maximum ring size. That would be a consensus rule and is outside this hygiene change.
+
+#### Rationale
+
+Moving the buffer off the stack removes the stack allocation without changing which rings are valid. A cap belongs with a later consensus slice, chosen for this chain.
+
+#### Consequences
+
+- Verification and generation use the same scratch layout as before, backed by the heap.
+- Rings that were valid stay valid.
+
+#### Compatibility impact
+
+None. No wire or consensus change.
+
+#### Evidence
+
+`src/crypto/crypto.cpp`. `crypto` rebuilt cleanly on 2026-12-07. `./build/tests/crypto_tests tests/crypto/tests.txt` exited 0 the same day.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.93 ✅.
+- [progress.md](progress.md) — 2026-12-07 slice 2.93 entry.
+- This entry.
+
+---
+
+### DEC-0012: DNS checkpoint TXT must validate
+
+- Date: 2026-12-08
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: roadmap slice 2.94; [progress.md](progress.md) (2026-12-08 slice 2.94)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+Checkpoint TXT records are fetched at daemon startup and merged into the checkpoint set when the height is not already hardcoded. The previous lookup accepted any TXT string the resolver returned.
+
+#### Decision
+
+- Accept those TXT records only when libunbound reports the answer secure against `DNSSEC_CHECKPOINT_TRUST_ANCHOR` in `src/CryptoNoteConfig.h`.
+- The anchor is the DS for `conceal.id`: key tag 1615, algorithm 13, digest type 2.
+- If the lookup is missing, insecure, or bogus, add no DNS checkpoints. Hardcoded checkpoints stay.
+- Do not fall back to the unsigned TXT lookup.
+- Load DNS checkpoints at startup only.
+- Wallet alias lookup stays on the unsigned `fetch_dns_txt` path.
+- A rollover of this DS needs a new constant in a release. Until then, DNS checkpoints stay off.
+
+#### Rationale
+
+The zone signature is not checked by `res_query`. Pinning this DS means a different key, including one published later at the registry, does not become a checkpoint source until the binary is updated.
+
+#### Consequences
+
+- A signed TXT under this key can still name a fork block. That is the operational use of the testnet records.
+- CMake uses an installed libunbound when one is present. It searches the default paths, Homebrew's `unbound` prefix, `MINGW_PREFIX`, and the usual MSYS2 `ucrt64`, `mingw64`, and `clang64` roots.
+- Otherwise, on Unix, it downloads Unbound 1.22.0 and builds a static library. That path needs OpenSSL headers. On macOS, CMake asks Homebrew for `openssl@3` and links the static OpenSSL libraries plus a static expat. On other Unix systems it uses the system OpenSSL and builds expat only when that header is missing.
+- The Visual Studio generator does not compile libunbound. Those builds keep hardcoded checkpoints only, and the live DNSSEC tests are left out of that binary. An MSYS2 build links the environment's unbound package when it is installed.
+- A node built without libunbound keeps hardcoded checkpoints only.
+- `DnsCheckpointTxt.AcceptsSignedTestnetPins` skips when the secure lookup returns no answer, so a runner that cannot recurse does not fail the suite. If an answer arrives, the two testnet pins are still required (2026-12-10).
+
+#### Compatibility impact
+
+No consensus change. Nodes that previously accepted unsigned TXT answers no longer do.
+
+#### Evidence
+
+`DnsCheckpointTxt.*` passed on 2026-12-08. The signed testnet TXT lines for heights 548795 and 551320 were accepted. A wrong digest and an empty anchor were rejected.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 2.94 ✅.
+- [progress.md](progress.md) — 2026-12-08 slice 2.94 entry.
+- [README.md](README.md), [packaging.md](packaging.md), and `tools/deploy.sh` — `libunbound-dev` build dependency.
+- This entry.
+
+---
+
+### DEC-0013: HTTP RPC receive bounds and walletd loopback bind
+
+- Date: 2026-12-08
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: finding F-03 in the findings catalog; [progress.md](progress.md) (2026-12-08 HTTP RPC receive bounds)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`HttpServer::acceptLoop` reads the whole request in `HttpParser::receiveRequest` before `authenticate` runs. Daemon RPC has no password. The parser had no cap on the request line, header fields, header count, or body, and parsed `Content-Length` with `std::stoul`, which accepts a sign and trailing junk. The server spawned one handler per connection with no ceiling and no idle timeout. `conceal-walletd` defaulted `--bind-address` to `0.0.0.0` with an empty RPC password.
+
+#### Decision
+
+- Constants live in `src/HTTP/HttpLimits.h`.
+- Server request: start line 8 KiB, each header field 8 KiB, 100 header lines, body 16 MiB.
+- `Content-Length` is decimal digits only, with optional surrounding spaces or tabs. A sign, list, or trailing junk is `BAD_REQUEST`. A value that does not fit in 64 bits is `BAD_REQUEST`. A value over the cap is `CONTENT_TOO_LARGE`. Two different values are `BAD_REQUEST`.
+- Any `Transfer-Encoding` is `BAD_REQUEST`. The parser does not implement chunked framing. This is a deliberate limit, not chunked support.
+- The server writes a best-effort `400 Bad Request` or `413 Content Too Large`, then closes without reading the rest of the body. End of stream and socket errors get no reply.
+- The 16 KiB AI-discovery cap stays and now answers 413.
+- `HttpServer` holds at most 32 connections. An accepted connection past that is closed at once and no handler is spawned.
+- An `HttpServer` connection is closed after 60 seconds with no new socket bytes. The deadline is a constructor argument on `TcpStreambuf`; only `HttpServer` passes it.
+- `receiveResponse`, used by `HttpClient`, caps one reply at 512 MiB and has no read deadline.
+- `conceal-walletd --bind-address` defaults to `127.0.0.1`. The help text says to bind a LAN address only if other machines must reach it.
+- Daemon and simple-wallet `--rpc-bind-ip` stay at `127.0.0.1`. P2P stays on `0.0.0.0`.
+
+#### Rationale
+
+Authentication cannot protect the parser, because it runs after the read. 16 MiB is far above a hash list or one transaction. The response ceiling is separate because `/getblocks.bin` returns up to 1000 blocks. Three live mainnet 1000-block windows summed to 4.46 MiB, 3.69 MiB, and 1.78 MiB of block blobs, and 1000 copies of the largest block seen (120,647 bytes) is about 115 MiB. The client stays untimed because a daemon may pause before it streams a reply. The timeout is not in `TcpConnection::read` because P2P uses that path. `OperationTimeout` is not used because it never interrupts a blocked read.
+
+#### Consequences
+
+- A client that sends a few bytes inside each 60 seconds still holds one of the 32 slots. A peer that sends a request and then stops reading the response also holds one. Neither is handled here.
+- More than 32 simultaneous RPC clients on one daemon or walletd are refused.
+- A walletd that other machines reached only through the old default now needs an explicit `--bind-address`.
+- `HttpParser::parseResponseStatusFromString` also accepts 400 and 413.
+
+#### Compatibility impact
+
+No consensus or wire-format change. Our clients send one decimal `Content-Length` and no `Transfer-Encoding`, so they are unaffected. A chunked reply from a proxy in front of a daemon is now an explicit error; before, it was read as an empty body.
+
+#### Evidence
+
+- 2026-12-08: `HttpParserLimits.*` (19) and `HttpServerLimits.*` (4) in `unit_tests`, and the four read-deadline tests in `TcpConnectionTests` in `system_tests`, passed. The full unit and system suites passed. Three tests needed network access and passed outside the sandbox.
+- 2026-12-08, loopback testnet daemon and walletd from this tree: see the progress entry.
+
+#### Documentation impact
+
+- [README.md](README.md) — engineering notes.
+- [ai-provider-discovery.md](ai-provider-discovery.md) — discovery cap now answers 413.
+- [progress.md](progress.md) — 2026-12-08 entry.
+- Findings catalog — F-03 implementation plan.
+- This entry.
+
+---

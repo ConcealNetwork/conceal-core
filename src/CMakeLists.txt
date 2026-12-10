@@ -34,6 +34,12 @@ endif()
 
 source_group("" FILES $${Common} ${crypto} ${CryptoNoteCore} ${CryptoNoteProtocol} ${Daemon} ${JsonRpcServer} ${Http} ${Logging} ${NodeRpcProxy} ${P2p} ${Rpc} ${Serialization} ${ConcealWallet} ${System} ${Transfers} ${Wallet} ${WalletLegacy})
 
+if(ARM_AES_COMPILE_FLAG)
+  set_property(
+    SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/crypto/pow_hash/cn_slow_hash_hard_arm.cpp"
+    APPEND_STRING PROPERTY COMPILE_FLAGS " ${ARM_AES_COMPILE_FLAG}")
+endif()
+
 add_library(BlockchainExplorer STATIC ${BlockchainExplorer})
 add_library(Common STATIC ${Common})
 add_library(crypto STATIC ${crypto})
@@ -66,6 +72,9 @@ if (MINGW)
   target_link_libraries(P2P bcrypt)
   target_link_libraries(System ws2_32)
 endif ()
+
+include(${CMAKE_SOURCE_DIR}/cmake/Unbound.cmake)
+conceal_use_unbound(Common)
 
 target_link_libraries(ConcealDaemon CryptoNoteCore P2P Rpc System Http Logging Common crypto libminiupnpc-static BlockchainExplorer ${Boost_LIBRARIES} Serialization)
 target_link_libraries(ConcealWallet Wallet NodeRpcProxy Transfers Rpc Http CryptoNoteCore System Logging Common crypto ${Boost_LIBRARIES} Serialization Mnemonics)

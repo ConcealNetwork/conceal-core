@@ -118,14 +118,17 @@ bool Checkpoints::load_checkpoints_from_dns()
   std::string domain("checkpoints.conceal.id");
   if (m_testnet)
   {
-    domain = "testpoints.conceal.gq";
+    domain = "testpoints.conceal.id";
   }
   std::vector<std::string>records;
 
   logger(logging::DEBUGGING) << "<< Checkpoints.cpp << " << "Fetching DNS checkpoint records from " << domain;
 
-  if (!common::fetch_dns_txt(domain, records)) {
-    logger(logging::DEBUGGING) << "<< Checkpoints.cpp << " << "Failed to lookup DNS checkpoint records from " << domain;
+  if (!common::fetchDnsTxtSecure(domain, DNSSEC_CHECKPOINT_TRUST_ANCHOR, records)) {
+    logger(logging::INFO) << "<< Checkpoints.cpp << "
+                           << "DNS checkpoint lookup was not authenticated for " << domain
+                           << ". Keeping hardcoded checkpoints only.";
+    return true;
   }
 
   for (const auto& record : records) {
@@ -133,11 +136,13 @@ bool Checkpoints::load_checkpoints_from_dns()
     crypto::Hash hash = NULL_HASH;
     std::stringstream ss;
     size_t del = record.find_first_of(':');
+    if (del == std::string::npos) {
+      continue;
+    }
     std::string height_str = record.substr(0, del), hash_str = record.substr(del + 1, 64);
     ss.str(height_str);
     ss >> height;
     char c;
-    if (del == std::string::npos) continue;
     if ((ss.fail() || ss.get(c)) || !common::podFromHex(hash_str, hash)) {
       logger(logging::INFO) << "<< Checkpoints.cpp << " << "Failed to parse DNS checkpoint record: " << record;
       continue;
