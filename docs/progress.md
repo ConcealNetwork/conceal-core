@@ -948,7 +948,7 @@ Status: CI only; not a roadmap slice.
 ### What changed
 
 - `.github/workflows/security-check.yml`: replaced `gitleaks/gitleaks-action@v2` with the MIT gitleaks CLI (`v8.30.1`, SHA-256 checked against the release checksums). The action requires a `GITLEAKS_LICENSE` secret on organization repos, and secrets are not passed to fork pull requests, so upstream runs failed before scanning.
-- Bumped `actions/checkout` to the pinned v5.1.0 used elsewhere and `actions/dependency-review-action` to v5 (both Node 24).
+- Bumped `actions/checkout` to the pinned v5.1.0 used elsewhere and `actions/dependency-review-action` to v5.0.1 (`bbc44d14a204704ccc493733616cd1e93a0321ec`). Both run on Node 24, and both are pinned to a commit so a moved tag cannot change the job.
 - Dropped unused `security-events: write`.
 - Added `.gitleaks.toml`: default rules plus an allowlist of exact public test-vector and placeholder values, and the removed vendored `external/rocksdb/` path. gitleaks loads it automatically from the scan root.
 
@@ -958,7 +958,12 @@ Status: CI only; not a roadmap slice.
 - Local `gitleaks git` run (1767 commits): 8 hits, all false positives in files no longer on the branch: fake `a1b2…`/`b2c3…` key placeholders in the removed `docs/conceal-and-conceal-rpc-docs.md`, and `kMaxVarint64Length` identifiers in the removed vendored `external/rocksdb/`. Allowlisted by exact value and by path.
 - Re-run with `.gitleaks.toml`: 1767 commits, no leaks found. Removed `continue-on-error` from the Gitleaks step, so a leak now fails the check.
 
+### Live result
+
+- Upstream PR run of Security check: `secret-scan` and `dependency-review` both passed, with no license error or Node 20 warning.
+- The same push re-ran Build check. Ubuntu 22.04 `unit_tests` failed once on `WalletLegacyApi.depositsBalancesAfterWithdrawDeposit` ("Deposit is locked"). That test passed on the identical C++ tree one run earlier and on the other Linux jobs in this run, and this commit touched no C++. Treated as an intermittent, timing-sensitive wallet test; worth a follow-up if it recurs.
+
 ### Next
 
-Confirm the `secret-scan` and `dependency-review` jobs pass on the upstream pull request with no license error or Node 20 warning. New false positives go into `.gitleaks.toml` as exact values, not whole files.
+Re-run the failed Ubuntu 22.04 job. If `depositsBalancesAfterWithdrawDeposit` fails again, investigate the deposit-unlock height timing in `tests/UnitTests/TestWalletLegacy.cpp` (`makeDepositAndUnlock` / `unlockDeposit`). New gitleaks false positives go into `.gitleaks.toml` as exact values, not whole files.
 
