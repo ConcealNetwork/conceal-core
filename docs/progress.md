@@ -941,4 +941,24 @@ Status: verified on `macos-15` CI (`b93a3854`); matrix consolidation and Apple C
 
 Re-verify consolidated `build-macos` matrix (`macOS` and `macOS (Apple Silicon)`) on GitHub Actions after pushing `development`.
 
+## 2026-12-10 — Security check workflow fix
+
+Status: CI only; not a roadmap slice.
+
+### What changed
+
+- `.github/workflows/security-check.yml`: replaced `gitleaks/gitleaks-action@v2` with the MIT gitleaks CLI (`v8.30.1`, SHA-256 checked against the release checksums). The action requires a `GITLEAKS_LICENSE` secret on organization repos, and secrets are not passed to fork pull requests, so upstream runs failed before scanning.
+- Bumped `actions/checkout` to the pinned v5.1.0 used elsewhere and `actions/dependency-review-action` to v5 (both Node 24).
+- Dropped unused `security-events: write`.
+- Added `.gitleaks.toml`: default rules plus an allowlist of exact public test-vector and placeholder values, and the removed vendored `external/rocksdb/` path. gitleaks loads it automatically from the scan root.
+
+### Checks
+
+- Local `gitleaks dir` run: 76 hits. 73 are in gitignored `build/` (unbound test fixture keys, throwaway wallet keys in `LastTest.log`), which CI never sees. The 3 tracked hits are public test vectors, now allowlisted.
+- Local `gitleaks git` run (1767 commits): 8 hits, all false positives in files no longer on the branch: fake `a1b2…`/`b2c3…` key placeholders in the removed `docs/conceal-and-conceal-rpc-docs.md`, and `kMaxVarint64Length` identifiers in the removed vendored `external/rocksdb/`. Allowlisted by exact value and by path.
+- Re-run with `.gitleaks.toml`: 1767 commits, no leaks found. Removed `continue-on-error` from the Gitleaks step, so a leak now fails the check.
+
+### Next
+
+Confirm the `secret-scan` and `dependency-review` jobs pass on the upstream pull request with no license error or Node 20 warning. New false positives go into `.gitleaks.toml` as exact values, not whole files.
 
