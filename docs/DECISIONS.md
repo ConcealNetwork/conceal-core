@@ -954,7 +954,7 @@ Slices 3, 3.5, 3.6, and 4 share one consensus upgrade after V8. The height must 
   - `TESTNET_UPGRADE_HEIGHT_V9` = **1194000**
 - Both networks get a V9 height. Do not publish these constants in a release until slices 3, 3.5, 3.6, and 4 are all included.
 - Activation wiring (decided 2026-12-09): **height-only gate, keeping `BLOCK_MAJOR_VERSION_8`** (no `BLOCK_MAJOR_VERSION_9` and no `BasicUpgradeDetector` entry), matching earlier tx/deposit upgrades (`UPGRADE_HEIGHT_V4`, `UPGRADE_HEIGHT_V5`, `DEPOSIT_HEIGHT_V3`, `DEPOSIT_HEIGHT_V4`). Every V9 rule checks **`Currency::isUpgradeV9Active(height)`** (`height >= m_upgradeHeightV9`), active inclusively at 2245000 / 1194000.
-- If the ship date slips past the tip projection, recompute from a fresh tip with the same calendar targets and update this entry and [progress.md](progress.md) before cutting the binary.
+- If the ship date slips past the tip projection, recompute from a fresh tip with the same calendar targets and update this entry and [progress-v9.md](progress-v9.md) before cutting the binary. The 2026-12-09 height-choice note stays in [progress.md](progress.md).
 
 #### Rationale
 

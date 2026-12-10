@@ -1,6 +1,6 @@
 # V9 impact map (slices 3, 3.5, 3.6, 4)
 
-Status: living inventory. Last updated 2026-12-10.
+Status: living inventory. Last updated 2026-12-10, because the slice 4 comparison note is recorded in [progress-v9.md](progress-v9.md).
 
 Track every site that must change, inherit, or stay untouched for the shared V9 fork. Adjust rows as each slice lands. Heights: [DEC-0014](DECISIONS.md). Roadmap: [roadmap.md](roadmap.md). Detail notes: [multisig-term0-unlock.md](multisig-term0-unlock.md), [multisig-output-validation.md](multisig-output-validation.md).
 
@@ -107,7 +107,7 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | planned | lock-height switch | deposits locked at/above V9 use v4; older stay v3 | `Currency::calculateInterest` | Same shared height as slices 3 / 3.5 / 3.6 |
 | planned | chain interest rollups | `calculateTotalTransactionInterest`, `getInterestForInput` | `Currency.cpp`; callers in `Blockchain.cpp` | Follow formula switch |
 | planned | wallet preview | `currency.calculateInterest(...)` call sites | `WalletGreen.cpp`, `WalletLegacy*.cpp` | Confirmation / preview at same height |
-| planned | comparison note | v3 vs v4 grid | [progress.md](progress.md) | Required before enabling height |
+| planned | comparison note | v3 vs v4 grid | [progress-v9.md](progress-v9.md) | Required before enabling height |
 
 ---
 

@@ -1,6 +1,6 @@
 # Progress
 
-Dated status notes for work tracked in [roadmap.md](roadmap.md). Append; do not rewrite history. Protocol or API detail stays in topic docs, not here.
+Dated status notes for work tracked in [roadmap.md](roadmap.md). This file is closed: entries through 2026-12-10 stay here. Append the next entry to [progress-v9.md](progress-v9.md). Do not rewrite history. Protocol or API detail stays in topic docs, not here.
 
 When a slice finishes, tick it in the roadmap Status table and add an entry below. Mid-slice checkpoints are fine when something useful was verified.
 
@@ -1052,4 +1052,6 @@ Status: CI only; not a roadmap slice.
 ### Next
 
 Re-run the failed Ubuntu 22.04 job. If `depositsBalancesAfterWithdrawDeposit` fails again, investigate the deposit-unlock height timing in `tests/UnitTests/TestWalletLegacy.cpp` (`makeDepositAndUnlock` / `unlockDeposit`). New gitleaks false positives go into `.gitleaks.toml` as exact values, not whole files.
+
+Continued in [progress-v9.md](progress-v9.md).
 
