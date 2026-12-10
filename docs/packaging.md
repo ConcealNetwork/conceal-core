@@ -54,8 +54,17 @@ job (`build-macos-arm64` in `.github/workflows/check.yml`) and separate tag
 release workflow (`.github/workflows/macOS-arm64.yml`, targeting `macos-15`
 with deployment target `11.0`, ad-hoc `codesign` after `strip`, and archive
 name `ccx-cli-macOS-arm64-v<ver>.zip`). Intel `macOS.yml` and
-`ccx-cli-macOS-v<ver>.zip` are unchanged. CI verification on `macos-15` is
-pending. Linux packages are not affected.
+`ccx-cli-macOS-v<ver>.zip` are unchanged. *(Superseded 2026-12-10 by matrix
+consolidation below.)* Linux packages are not affected.
+
+Last updated because: 2026-12-10 — `macos-15` Apple Silicon CI passed on
+`b93a3854`. Consolidated Intel (`macos-15-intel`) and Apple Silicon (`macos-15`)
+into `fail-fast: false` matrix jobs in `.github/workflows/check.yml`
+(`build-macos`) and `.github/workflows/macOS.yml`, and removed the separate
+`.github/workflows/macOS-arm64.yml`. Release archive names
+(`ccx-cli-macOS-v<ver>.zip` and `ccx-cli-macOS-arm64-v<ver>.zip`), deployment
+targets (`10.12` Intel / `11.0` arm64), and post-`strip` ad-hoc `codesign` for
+arm64 are unchanged.
 
 ## Channels
 
@@ -83,10 +92,10 @@ pending. Linux packages are not affected.
   upload, not these binaries (see Versions below).
 - The tag-triggered Ubuntu (22.04, 24.04, and since 2026-11-04 26.04 as
   `ccx-cli-ubuntu-2604`), Windows, and macOS release workflows ship the same
-  four binaries in their archives. macOS has two tag release workflows:
-  `macOS.yml` for Intel (`ccx-cli-macOS-v<ver>.zip`) and `macOS-arm64.yml`
-  (added 2026-12-09, pending first arm64 CI run) for Apple Silicon
-  (`ccx-cli-macOS-arm64-v<ver>.zip`).
+  four binaries in their archives. `macOS.yml` builds two archives from a
+  `fail-fast: false` matrix: Intel (`ccx-cli-macOS-v<ver>.zip`) and Apple
+  Silicon (`ccx-cli-macOS-arm64-v<ver>.zip`, added 2026-12-09 and consolidated
+  into `macOS.yml` 2026-12-10).
 - Flatpak is out of scope. A blockchain node needs network access and a large
   persistent data directory, so a sandboxed package needs its own permission
   design. Omarchy installs ordinary Arch packages, so the Arch package is the

@@ -918,7 +918,7 @@ Bounded inbound P2P connection admission and per-connection resource use across 
 
 ## 2026-12-09 — Native Apple Silicon (arm64) macOS build and CMake capability probes
 
-Status: implemented; Linux regression check passed; `macos-15` CI verification pending.
+Status: verified on `macos-15` CI (`b93a3854`); matrix consolidation and Apple Clang 21 fix applied 2026-12-10.
 
 ### What changed
 
@@ -928,14 +928,17 @@ Status: implemented; Linux regression check passed; `macos-15` CI verification p
 - Moved ARMv8 AES intrinsic and runtime OS API checks (`vaeseq_u8`/`vaesmcq_u8`, `HAVE_SYSCTLBYNAME`, `HAVE_GETAUXVAL_HWCAP_AES`) into `arm.cmake` (`CheckCXXSourceCompiles` + `CMakePushCheckState`), scoping the AES compile flag to `src/crypto/pow_hash/cn_slow_hash_hard_arm.cpp` in `src/CMakeLists.txt` and guarding `hardware_hash_3` with `HAS_ARM_HW`. Kept runtime CPU feature checks (`sysctlbyname("hw.optional.arm.FEAT_AES", ...)` / `getauxval`) in `cn_slow_hash.hpp` and forced software AES for `cryptonight.cpp` on `ARM`.
 - Forwarded `CMAKE_OSX_DEPLOYMENT_TARGET` / `MACOSX_DEPLOYMENT_TARGET` into `expat_ext` and `unbound_ext` in `cmake/Unbound.cmake`.
 - Updated `docs/packaging.md`, `docs/binary-naming.md`, and `README.md`.
+- Follow-up (2026-12-10): verified `macOS` and `macOS (Apple Silicon)` both green on `b93a3854` (CI run `48402776309`). Consolidated both into `fail-fast: false` matrix jobs in `.github/workflows/check.yml` and `.github/workflows/macOS.yml`, deleted `.github/workflows/macOS-arm64.yml`, and replaced `template<>` specialization of `command_line::add_arg` for `bool` in `src/Common/CommandLine.h` with a plain overload (`bool unique = true`) for Apple Clang 21 compatibility.
 
 ### Checks
 
-- YAML validation passed on `.github/workflows/check.yml` and `.github/workflows/macOS-arm64.yml`.
+- YAML validation passed on `.github/workflows/check.yml` and `.github/workflows/macOS-arm64.yml` (2026-12-09), and on consolidated `.github/workflows/check.yml` and `.github/workflows/macOS.yml` (2026-12-10).
+- GitHub Actions `Build check` on `b93a3854` (run `48402776309`): `macOS` and `macOS (Apple Silicon)` passed (`core_tests`, `difficulty_tests`, `performance_tests`, `unit_tests`).
+- Local Linux GCC rebuild of `ConcealDaemon` + `./build/src/conceal-daemon --help` smoke check passed after the `CommandLine.h` overload change (2026-12-10).
 - Local Linux GCC Release build (`ctest -R UnitTests --output-on-failure` in `build-gcc/tests`): `1/1 Test #8: UnitTests ... Passed 72.63 sec` (100% passed, 0 failed).
 
 ### Next
 
-Verify `build-macos-arm64` on a GitHub-hosted `macos-15` Apple Silicon runner (compile, link, and `core_tests` / `difficulty_tests` / `performance_tests` / `unit_tests`).
+Re-verify consolidated `build-macos` matrix (`macOS` and `macOS (Apple Silicon)`) on GitHub Actions after pushing `development`.
 
 
