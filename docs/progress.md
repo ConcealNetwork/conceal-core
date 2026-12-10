@@ -976,7 +976,35 @@ The script's self-test passed. The full walk exited 0. Summary: `tmp/slice295-mu
 
 ### Next
 
-Slice 3 is not started. Slices 3.5 and 3.6 remain planned and now have the scan link. The shared upgrade height is still not chosen.
+Slice 3 height choice recorded below. Slices 3.5 and 3.6 remain planned with the scan link.
+
+## 2026-12-09 — Slice 3 (V9 height choice)
+
+Status: height chosen; rules and config wiring not started. Shared with slices 3.5, 3.6, and 4. [DEC-0014](DECISIONS.md).
+
+### What changed
+
+- Calendar target: mainnet about 2027-01-15; testnet about 2027-01-12 (three days earlier).
+- Provisional heights at 720 blocks/day, rounded up from tips taken the same day:
+  - mainnet `UPGRADE_HEIGHT_V9` = 2245000
+  - testnet `TESTNET_UPGRADE_HEIGHT_V9` = 1194000
+- No `src/` change. Constants must not ship until slices 3, 3.5, 3.6, and 4 are all included. Recompute from a fresh tip if the ship slips.
+
+### Live result
+
+Mainnet height 2217420. Testnet height 1168708. Tip-plus-days before rounding: about 2244060 (37 days) and 1193188 (34 days).
+
+### Next
+
+Implement the three slice 3 rules behind V9, then 3.5 / 3.6 / 4 on the same heights, then wire the constants into config for one release. Living impact map: [v9-impact.md](v9-impact.md).
+
+## 2026-12-09 — V9 impact map
+
+Status: docs only. Added [v9-impact.md](v9-impact.md) so V8 keeps reward/LWMA/PoW scope and V9 tracks wiring plus slices 3 / 3.5 / 3.6 / 4. Update that file as sites land or decisions close (inclusive height, pool fee gate).
+
+### Next
+
+Start slice 3 wiring using section A of [v9-impact.md](v9-impact.md); resolve activation semantics before coding rules.
 
 ## 2026-12-10 — Security check workflow fix
 

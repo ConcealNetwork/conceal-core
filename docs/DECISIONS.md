@@ -932,3 +932,52 @@ No consensus or wire-format change. Our clients send one decimal `Content-Length
 - This entry.
 
 ---
+
+### DEC-0014: V9 upgrade heights for slices 3, 3.5, 3.6, and 4
+
+- Date: 2026-12-09
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 3; [progress.md](progress.md) (2026-12-09 slice 3 height choice); [multisig-term0-unlock.md](multisig-term0-unlock.md); [multisig-output-validation.md](multisig-output-validation.md)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+Slices 3, 3.5, 3.6, and 4 share one consensus upgrade after V8. The height must be chosen at the start of slice 3 and recorded before the rules land. Testnet should activate a few days earlier so odd behavior can show up before mainnet.
+
+#### Decision
+
+- Planned calendar: mainnet about **2027-01-15**; testnet about **2027-01-12** (three days earlier).
+- Provisional constants from tips on 2026-12-09 (720 blocks/day, rounded with a small buffer):
+  - `UPGRADE_HEIGHT_V9` = **2245000**
+  - `TESTNET_UPGRADE_HEIGHT_V9` = **1194000**
+- Both networks get a V9 height. Do not publish these constants in a release until slices 3, 3.5, 3.6, and 4 are all included.
+- If the ship date slips past the tip projection, recompute from a fresh tip with the same calendar targets and update this entry and [progress.md](progress.md) before cutting the binary.
+
+#### Rationale
+
+One shared height keeps the transaction rules, term-0 unlock, multisig output validation, and interest v4 on the same fork. A short testnet lead-in is enough to catch surprises without holding mainnet for a long dual-network period. Rounding past the exact tip-plus-days figure leaves a small slip buffer.
+
+#### Consequences
+
+- Slice 3's "height chosen" gate is satisfied for planning. Config wiring and rule code remain open until the four slices are ready together.
+- Older deposits and pre-upgrade transactions stay on today's rules below these heights.
+
+#### Compatibility impact
+
+Consensus change at and above the heights once shipped. Nodes that do not upgrade will fork away when the first V9 block appears.
+
+#### Evidence
+
+- 2026-12-09: a mainnet node reported height **2217420**; a testnet node reported height **1168708**. At 720 blocks/day, tip-plus-days landed near 2244060 (mainnet, 37 days to 2027-01-15) and 1193188 (testnet, 34 days to 2027-01-12). The accepted constants round those up.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 3 height note.
+- [progress.md](progress.md) — 2026-12-09 slice 3 height-choice entry.
+- [multisig-term0-unlock.md](multisig-term0-unlock.md), [multisig-output-validation.md](multisig-output-validation.md) — shared height link.
+- [v9-impact.md](v9-impact.md) — living V9 vs V8 scope and function inventory for slices 3 / 3.5 / 3.6 / 4.
+- This entry.
+
+---

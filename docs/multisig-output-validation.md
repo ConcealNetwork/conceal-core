@@ -1,10 +1,10 @@
 # Multisig output validation (slice 3.6)
 
-Status: not started. Last updated 2026-12-09, because slice 2.95 recorded zero flagged multisig shapes through height 2213685 and a pre-fork pool reject was not adopted. Last updated 2026-12-05, because the scan is a hard prerequisite and the interaction checks are labeled not affected.
+Status: not started. Last updated 2026-12-09, because shared V9 heights were chosen ([DEC-0014](DECISIONS.md): mainnet 2245000 / testnet 1194000). Last updated earlier the same day because slice 2.95 recorded zero flagged multisig shapes through height 2213685 and a pre-fork pool reject was not adopted. Last updated 2026-12-05, because the scan is a hard prerequisite and the interaction checks are labeled not affected.
 
-This slice shares the same future upgrade height as slices 3, 3.5 and 4. No height chosen and no code change.
+This slice shares the same future upgrade height as slices 3, 3.5 and 4. Heights chosen; no code change yet.
 
-Roadmap: [roadmap.md](roadmap.md) slice 3.6. Follow-up to [multisig-term0-unlock.md](multisig-term0-unlock.md).
+Roadmap: [roadmap.md](roadmap.md) slice 3.6. Follow-up to [multisig-term0-unlock.md](multisig-term0-unlock.md). Impact map: [v9-impact.md](v9-impact.md) section D.
 
 ## Why this slice exists
 
