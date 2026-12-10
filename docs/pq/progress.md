@@ -27,3 +27,23 @@ The CCX-PQ-002 v0.10 §11 roadmap was assessed against branch `development` at c
 - KX-1: proxy and SSH settings on public endpoints and operator hosts.
 - Maintainer review of DEC-PQ-0001 to DEC-PQ-0007.
 - CCX-PQ-002 revision fixing review findings F-1 to F-5 (P0-3).
+
+## 2026-12-10 — Citation on four jobs
+
+[roadmap.md](roadmap.md) cites [arXiv 2606.07341](https://arxiv.org/html/2606.07341), an empirical study of migrating Python crypto code fragments to PQ algorithms, each checked by a functional test.
+
+### What changed
+
+- P2-1a: method only, landing version 3 and the serializer with a round-trip test. Not a wire-format source.
+- P2-1b: closest match. Their leftover KEM failures were API misuse, so a known-answer test is required. Their target is Kyber1024 alone, not ML-KEM-768 in a hybrid.
+- P2-1e: local AEAD swap with an old-file-still-opens test. Symmetric, not quantum-safe by itself.
+- P2-1g: checkpoint-file signature slice only. TLS and the P2P handshake are excluded.
+- No other job cites the paper. No confidence score changed.
+
+### Checks
+
+Paper read on 2026-12-10 (HTML v1): Kyber1024 key-exchange target and Dilithium5/SPHINCS+ signature targets via liboqs-python; ChaCha20-Poly1305 AEAD target; KEM failure cases in the error analysis. Documentation only.
+
+### Next
+
+Unchanged from the entry above.

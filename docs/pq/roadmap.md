@@ -4,7 +4,7 @@ The post-quantum (PQ) track for conceal-core. It lists the 25 jobs of the CCX-PQ
 
 This track is separate from the node roadmap in [../roadmap.md](../roadmap.md). The PQ fork uses its own height. It does not share the unscheduled height of node slices 3, 3.5, 3.6 and 4. Pruning and new chain stores come after node slice 5 (MDBX).
 
-Last updated: 2026-12-10, because the track was created from the 2026-12-10 feasibility assessment of CCX-PQ-002 v0.10 against `development` at `22815c8f`. No code changed.
+Last updated: 2026-12-10, because P2-1a, P2-1b, P2-1e and the P2-1g checkpoint-signature slice now cite [arXiv 2606.07341](https://arxiv.org/html/2606.07341) for test method. No other job cites it. Earlier the same day, the track was created from the 2026-12-10 feasibility assessment of CCX-PQ-002 v0.10 against `development` at `22815c8f`. No code changed.
 
 ## Sources
 
@@ -188,6 +188,7 @@ Each job lists the plan intent, the current confidence, a proposed solution, and
 - **Today:** known pattern: `check_inputs_types_supported` gates `MultisignatureInput` on version 2. Needed: `TRANSACTION_VERSION_3`, the serializer, a new input type, a variable-length witness, and updates in `WalletGreen`, `WalletLegacy`, `Transfers`, RPC JSON and the block explorer.
 - **Proposed:** first PR adds version 3 and `crypto_suite_id` behind a PQ height, with no new cryptography and serialization round-trip tests. Second PR adds the variable-length witness. See [DEC-PQ-0007](DECISIONS.md#dec-pq-0007-transaction-version-3-and-crypto_suite_id).
 - **To reach 88:** DEC-PQ-0007 accepted (transaction prefix or block header; wire layout); inventory of external parsers (desktop, pools, exchanges, explorers); round-trip and below-height rejection tests passing.
+- **Citation (method only):** [arXiv 2606.07341](https://arxiv.org/html/2606.07341) checks every migrated code fragment with a functional round-trip test. Apply the same method here: land the version and serializer change with a serialization round-trip test. The paper defines no wire format and is not a design source for `crypto_suite_id`.
 
 ### P2-1b. AND-combined KEM notes and view tags — 40
 
@@ -195,6 +196,7 @@ Each job lists the plan intent, the current confidence, a proposed solution, and
 - **Today:** no ML-KEM, HQC or SHAKE256 in the tree. `cn_fast_hash` is Keccak-256 with original padding, not SHA3 or SHAKE. Wallet scanning does one EC derivation per transaction; view tags need a new output field.
 - **Proposed:** ML-KEM-768 mandatory, from liboqs (C, MIT) or OpenSSL 3.5 or later. HQC from liboqs (on by default since 0.16.0) only if [DEC-PQ-0002](DECISIONS.md#dec-pq-0002-kem-set-for-notes-and-messages) keeps a second family. SHAKE256 from the same library. Use a published, reviewed combiner construction and follow NIST SP 800-227; do not design one. X25519 only inside the combiner. First PR: library in CMake on every CI platform plus known-answer vectors, no consensus use.
 - **To reach 88:** FIPS 207 published, or a DEC accepting pre-standard HQC; library pinned and building on Linux, macOS, MSYS2 and Visual Studio; combiner specification reviewed with vectors; view-tag leakage analysis.
+- **Citation (closest match):** in [arXiv 2606.07341](https://arxiv.org/html/2606.07341), leftover failures clustered in key exchange and combined cases, and the KEM ones were API misuse: wrong method signatures, and an invalid public-key buffer passed to encapsulation. Require a known-answer test for every KEM call path, not only an encapsulate/decapsulate round trip. Their target is Kyber1024 on its own; this job uses ML-KEM-768 inside a hybrid, so their results do not carry over to the combiner.
 - **Flags:** HQC (not ML-KEM; standard not yet published), X25519 (hybrid only).
 
 ### P2-1c. STARK spend layer and nullifier set in consensus — 20
@@ -217,6 +219,7 @@ Each job lists the plan intent, the current confidence, a proposed solution, and
 - **Today:** `chacha8` keyed by `cn_slow_hash_v0(password)`. Two wallet engines (`src/Wallet`, `src/WalletLegacy`) plus `walletd` (`src/PaymentGate`).
 - **Proposed:** libsodium `crypto_pwhash` (Argon2id) and `crypto_aead_xchacha20poly1305_ietf`. New container version: read old, write new. Own PR before any PQ key exists, because it improves integrity and KDF strength on today's chain. Symmetric only; no PQ claim.
 - **To reach 88:** a DEC on library, pin and Argon2id limits; upgrade and rollback path; tests that old files still open; both engines and `walletd` covered.
+- **Citation:** [arXiv 2606.07341](https://arxiv.org/html/2606.07341) treats an AEAD swap as a local change, checked by an encrypt/decrypt test. Here the change is local too: swap the container cipher and add a test that an old wallet file still opens. AEAD is symmetric; it does not make the wallet quantum-safe by itself.
 
 ### P2-1f. Circuit breaker — 45
 
@@ -231,6 +234,7 @@ Each job lists the plan intent, the current confidence, a proposed solution, and
 - **Today:** DNSSEC checkpoints under DS algorithm 13 (P-256). No peer key or encryption in P2P. `proof_of_trust` uses an Ed25519 key under `ALLOW_DEBUG_COMMANDS` only. [DEC-0004](../DECISIONS.md) keeps P2P on TCP/Levin with no TLS dependency.
 - **Proposed:** key exchange first: KX-1 for RPC. Later, a hybrid X25519 plus ML-KEM-768 P2P handshake through a library, only with maintainer approval against DEC-0004. Then authentication: an ML-DSA-signed checkpoint file beside DNSSEC; move the `conceal.id` zone to DS algorithm 14 (P-384) as a stopgap, which needs a new constant in a release per [DEC-0012](../DECISIONS.md).
 - **To reach 88:** a peer threat model (data poisoning against privacy); a DEC on the DNSSEC algorithm; the checkpoint file design; maintainer approval for any handshake change.
+- **Citation (checkpoint signature only):** [arXiv 2606.07341](https://arxiv.org/html/2606.07341) validates signature migrations with a local sign-and-verify test. That fits the slice that signs a checkpoint file with ML-DSA and verifies it locally. TLS, KX-1 and the P2P handshake are outside this citation.
 - **Flags:** ECDSA P-256 (DS algorithm 13), Ed25519 (`proof_of_trust`), X25519 (hybrid only).
 
 ### P2-1h. New deposit type — 25
