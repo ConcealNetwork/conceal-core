@@ -71,14 +71,25 @@ sudo dphys-swapfile swapon
 
 #### Prerequisites
 
--   You will need the following dependencies to build the Conceal CLI: boost, cmake, git, gcc, g++, python, and make:
+-   You will need the following dependencies to build the Conceal CLI: boost, cmake, git, gcc, g++, python, make, and libunbound:
 
 ##### Ubuntu and Debian Based Systems
 
 ```bash
 sudo apt update
 sudo apt install -y build-essential python3-dev git cmake libboost-all-dev
+sudo apt install -y libunbound-dev
 ```
+
+`libunbound-dev` is the library used to check DNS checkpoint TXT records. If it is absent, CMake downloads Unbound 1.22.0 and builds a static library. That path needs the OpenSSL headers (`libssl-dev` on Debian and Ubuntu).
+
+##### Arch Linux and Omarchy
+
+```bash
+sudo pacman -S --needed base-devel git cmake boost unbound
+```
+
+The `unbound` package ships both `unbound.h` and `libunbound.so`. There is no separate `-dev` package. CMake links that library when it is installed.
 
 #### Building
 
@@ -128,7 +139,17 @@ msbuild concealX.sln /p:Configuration=Release /m
 
 If the build is successful the binaries will be in the `src/Release` folder.
 
+Visual Studio does not compile libunbound, so a daemon built this way keeps the hardcoded checkpoints only. An MSYS2 UCRT build can install the library and CMake will link it:
+
+```bash
+pacman -S mingw-w64-ucrt-x86_64-unbound
+```
+
+CMake also looks in `MINGW_PREFIX` and the usual `ucrt64`, `mingw64`, and `clang64` roots.
+
 ### macOS
+
+Both Intel (`x86_64`) and Apple Silicon (`arm64`) Macs are supported using the steps below.
 
 #### Prerequisites
 
@@ -144,8 +165,10 @@ xcode-select --install
 -   After that, proceed with installing dependencies:
 
 ```bash
-brew install git cmake boost
+brew install git cmake boost unbound openssl@3
 ```
+
+CMake uses Homebrew's `unbound` when that formula is installed. Otherwise it builds Unbound 1.22.0 from source, which needs the `openssl@3` headers. Homebrew keeps `openssl@3` off the default compiler path; CMake asks `brew --prefix openssl@3` itself. On macOS the from-source build links the static OpenSSL libraries and a static expat, so the resulting binary does not need those Homebrew dylibs.
 
 #### Building
 

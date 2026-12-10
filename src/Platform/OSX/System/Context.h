@@ -33,6 +33,24 @@ extern	void		makecontext(uctx*, void(*)(void), intptr_t);
 extern	int		getmcontext(mctx*);
 extern	void		setmcontext(const mctx*);
 
+#if defined(__aarch64__)
+/*
+ * ARM64 (Apple Silicon / AAPCS64): voluntary context switch state.
+ * Preserves callee-saved registers x19-x28, fp (x29), lr (x30), sp, resume pc,
+ * and d8-d15. Platform register x18 is reserved by Apple and never touched.
+ * Offsets are hardcoded in asm.S and checked in Context.c.
+ */
+struct mcontext {
+  long	mc_x0;			/*   0 */
+  long	mc_x19_x28[10];		/*   8 */
+  long	mc_fp;			/*  88 */
+  long	mc_lr;			/*  96 */
+  long	mc_sp;			/* 104 */
+  long	mc_pc;			/* 112 */
+  double	mc_d8_d15[8];		/* 120 */
+  long	mc_spare[8];		/* 184 */
+};
+#else
 struct mcontext {
   /*
    * The first 20 fields must match the definition of
@@ -79,6 +97,7 @@ struct mcontext {
   long	mc_fpstate[64];
   long	mc_spare[8];
 };
+#endif
 
 struct ucontext {
   /*

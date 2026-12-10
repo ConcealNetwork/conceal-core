@@ -5,14 +5,15 @@
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#include <alloca.h>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 
 #include "Common/Varint.h"
 #include "crypto.h"
@@ -120,19 +121,31 @@ namespace crypto {
     hash_to_scalar(&buf, end - reinterpret_cast<char *>(&buf), res);
   }
 
-  static void derivation_to_scalar(const KeyDerivation &derivation, size_t output_index, const uint8_t* suffix, size_t suffixLength, EllipticCurveScalar &res) {
-    assert(suffixLength <= 32);
+  static bool derivation_to_scalar(const KeyDerivation &derivation, size_t output_index, const uint8_t* suffix, size_t suffixLength, EllipticCurveScalar &res) {
+    // Stack buffer reserves varint space plus at most 32 suffix bytes.
+    enum { maxSuffixLength = 32, varintCapacity = (sizeof(size_t) * 8 + 6) / 7 };
+    if (suffixLength > static_cast<size_t>(maxSuffixLength)) {
+      return false;
+    }
+    if (suffixLength != 0 && suffix == nullptr) {
+      return false;
+    }
     struct {
       KeyDerivation derivation;
-      char output_index[(sizeof(size_t) * 8 + 6) / 7 + 32];
+      char output_index[varintCapacity + maxSuffixLength];
     } buf;
     char *end = buf.output_index;
     buf.derivation = derivation;
     tools::write_varint(end, output_index);
-    assert(end <= buf.output_index + sizeof buf.output_index);
-    size_t bufSize = end - reinterpret_cast<char *>(&buf);
-    memcpy(end, suffix, suffixLength);
+    if (end > buf.output_index + varintCapacity) {
+      return false;
+    }
+    size_t bufSize = static_cast<size_t>(end - reinterpret_cast<char *>(&buf));
+    if (suffixLength != 0) {
+      memcpy(end, suffix, suffixLength);
+    }
     hash_to_scalar(&buf, bufSize + suffixLength, res);
+    return true;
   }
 
   bool crypto_ops::derive_public_key(const KeyDerivation &derivation, size_t output_index,
@@ -166,7 +179,9 @@ namespace crypto {
     if (ge_frombytes_vartime(&point1, reinterpret_cast<const unsigned char*>(&base)) != 0) {
       return false;
     }
-    derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar);
+    if (!derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar)) {
+      return false;
+    }
     ge_scalarmult_base(&point2, reinterpret_cast<unsigned char*>(&scalar));
     ge_p3_to_cached(&point3, &point2);
     ge_add(&point4, &point1, &point3);
@@ -202,12 +217,15 @@ namespace crypto {
     sc_add(reinterpret_cast<unsigned char*>(&derived_key), reinterpret_cast<const unsigned char*>(&base), reinterpret_cast<unsigned char*>(&scalar));
   }
 
-  void crypto_ops::derive_secret_key(const KeyDerivation &derivation, size_t output_index,
+  bool crypto_ops::derive_secret_key(const KeyDerivation &derivation, size_t output_index,
     const SecretKey &base, const uint8_t* suffix, size_t suffixLength, SecretKey &derived_key) {
     EllipticCurveScalar scalar;
     assert(sc_check(reinterpret_cast<const unsigned char*>(&base)) == 0);
-    derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar);
+    if (!derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar)) {
+      return false;
+    }
     sc_add(reinterpret_cast<unsigned char*>(&derived_key), reinterpret_cast<const unsigned char*>(&base), reinterpret_cast<unsigned char*>(&scalar));
+    return true;
   }
 
 
@@ -243,7 +261,9 @@ namespace crypto {
       return false;
     }
 
-    derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar);
+    if (!derivation_to_scalar(derivation, output_index, suffix, suffixLength, scalar)) {
+      return false;
+    }
     ge_scalarmult_base(&point2, reinterpret_cast<unsigned char*>(&scalar));
     ge_p3_to_cached(&point3, &point2);
     ge_sub(&point4, &point1, &point3);
@@ -295,11 +315,10 @@ namespace crypto {
     ge_p3 tmp3;
     EllipticCurveScalar c;
     s_comm buf;
-    assert(check_key(pub));
     buf.h = prefix_hash;
     buf.key = reinterpret_cast<const EllipticCurvePoint&>(pub);
     if (ge_frombytes_vartime(&tmp3, reinterpret_cast<const unsigned char*>(&pub)) != 0) {
-      abort();
+      return false;
     }
     if (sc_check(reinterpret_cast<const unsigned char*>(&sig)) != 0 || sc_check(reinterpret_cast<const unsigned char*>(&sig) + 32) != 0) {
       return false;
@@ -439,8 +458,9 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
   KeyImage crypto_ops::scalarmultKey(const KeyImage & P, const KeyImage & a) {
     ge_p3 A;
     ge_p2 R;
-    // maybe use assert instead?
-    ge_frombytes_vartime(&A, reinterpret_cast<const unsigned char*>(&P));
+    if (ge_frombytes_vartime(&A, reinterpret_cast<const unsigned char*>(&P)) != 0) {
+      return KeyImage();
+    }
     ge_scalarmult(&R, reinterpret_cast<const unsigned char*>(&a), &A);
     KeyImage aP;
     ge_tobytes(reinterpret_cast<unsigned char*>(&aP), &R);
@@ -484,8 +504,14 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
     } ab[];
   };
 
-  static inline size_t rs_comm_size(size_t pubs_count) {
-    return sizeof(rs_comm) + pubs_count * sizeof(((rs_comm*)0)->ab[0]);
+  static bool allocateRsComm(size_t pubsCount, std::unique_ptr<uint8_t[]> &raw, size_t &bytes) {
+    const size_t elementSize = sizeof(((rs_comm *)0)->ab[0]);
+    if (pubsCount > (std::numeric_limits<size_t>::max() - sizeof(rs_comm)) / elementSize) {
+      return false;
+    }
+    bytes = sizeof(rs_comm) + pubsCount * elementSize;
+    raw.reset(new (std::nothrow) uint8_t[bytes]);
+    return raw.get() != nullptr;
   }
 
   void crypto_ops::generate_ring_signature(const Hash &prefix_hash, const KeyImage &image,
@@ -497,7 +523,12 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
     ge_p3 image_unp;
     ge_dsmp image_pre;
     EllipticCurveScalar sum, k, h;
-    rs_comm *const buf = reinterpret_cast<rs_comm *>(alloca(rs_comm_size(pubs_count)));
+    size_t bufSize = 0;
+    std::unique_ptr<uint8_t[]> raw;
+    if (!allocateRsComm(pubs_count, raw, bufSize)) {
+      abort();
+    }
+    rs_comm *const buf = reinterpret_cast<rs_comm *>(raw.get());
     assert(sec_index < pubs_count);
 #if !defined(NDEBUG)
     {
@@ -545,7 +576,7 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
         sc_add(reinterpret_cast<unsigned char*>(&sum), reinterpret_cast<unsigned char*>(&sum), reinterpret_cast<unsigned char*>(&sig[i]));
       }
     }
-    hash_to_scalar(buf, rs_comm_size(pubs_count), h);
+    hash_to_scalar(buf, bufSize, h);
     sc_sub(reinterpret_cast<unsigned char*>(&sig[sec_index]), reinterpret_cast<unsigned char*>(&h), reinterpret_cast<unsigned char*>(&sum));
     sc_mulsub(reinterpret_cast<unsigned char*>(&sig[sec_index]) + 32, reinterpret_cast<unsigned char*>(&sig[sec_index]), reinterpret_cast<const unsigned char*>(&sec), reinterpret_cast<unsigned char*>(&k));
   }
@@ -557,12 +588,12 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
     ge_p3 image_unp;
     ge_dsmp image_pre;
     EllipticCurveScalar sum, h;
-    rs_comm *const buf = reinterpret_cast<rs_comm *>(alloca(rs_comm_size(pubs_count)));
-#if !defined(NDEBUG)
-    for (i = 0; i < pubs_count; i++) {
-      assert(check_key(*pubs[i]));
+    size_t bufSize = 0;
+    std::unique_ptr<uint8_t[]> raw;
+    if (!allocateRsComm(pubs_count, raw, bufSize)) {
+      return false;
     }
-#endif
+    rs_comm *const buf = reinterpret_cast<rs_comm *>(raw.get());
     if (ge_frombytes_vartime(&image_unp, reinterpret_cast<const unsigned char*>(&image)) != 0) {
       return false;
     }
@@ -576,7 +607,7 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
         return false;
       }
       if (ge_frombytes_vartime(&tmp3, reinterpret_cast<const unsigned char*>(&*pubs[i])) != 0) {
-        abort();
+        return false;
       }
       ge_double_scalarmult_base_vartime(&tmp2, reinterpret_cast<const unsigned char*>(&sig[i]), &tmp3, reinterpret_cast<const unsigned char*>(&sig[i]) + 32);
       ge_tobytes(reinterpret_cast<unsigned char*>(&buf->ab[i].a), &tmp2);
@@ -585,7 +616,7 @@ void crypto_ops::generate_tx_proof(const Hash &prefix_hash, const PublicKey &R, 
       ge_tobytes(reinterpret_cast<unsigned char*>(&buf->ab[i].b), &tmp2);
       sc_add(reinterpret_cast<unsigned char*>(&sum), reinterpret_cast<unsigned char*>(&sum), reinterpret_cast<const unsigned char*>(&sig[i]));
     }
-    hash_to_scalar(buf, rs_comm_size(pubs_count), h);
+    hash_to_scalar(buf, bufSize, h);
     sc_sub(reinterpret_cast<unsigned char*>(&h), reinterpret_cast<unsigned char*>(&h), reinterpret_cast<unsigned char*>(&sum));
     return sc_isnonzero(reinterpret_cast<unsigned char*>(&h)) == 0;
   }

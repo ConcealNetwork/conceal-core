@@ -26,10 +26,10 @@ OS_LIKE="${ID_LIKE:-}"
 installDeps() {
 	if [[ $OS_ID =~ ^(arch|artix|manjaro)$ || " $OS_LIKE " == *" arch "* ]]; then
 		PKGMAN_CMD="pacman -Sy --noconfirm --needed"
-		PACKAGES="base-devel git cmake boost boost-libs"
+		PACKAGES="base-devel git cmake boost boost-libs unbound"
 	elif [[ $OS_ID =~ ^(ubuntu|debian)$ || " $OS_LIKE " == *" ubuntu "* || " $OS_LIKE " == *" debian "* ]]; then
 		PKGMAN_CMD="apt install -y"
-		PACKAGES="build-essential git cmake libboost-all-dev python3-dev"
+		PACKAGES="build-essential git cmake libboost-all-dev python3-dev libunbound-dev"
 	else
 		echo "Unsupported distribution: ${PRETTY_NAME:-$OS_ID}"
 		exit 1

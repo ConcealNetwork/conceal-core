@@ -1577,9 +1577,6 @@ namespace cn
         return false;
       }
 
-      /* in the absence of a better solution, we fetch checkpoints from dns records */
-      m_checkpoints.load_checkpoints_from_dns();
-
       if (!m_checkpoints.is_alternative_block_allowed(getCurrentBlockchainHeight(), block_height))
       {
         logger(DEBUGGING) << "Block with id: " << id << std::endl
@@ -1897,8 +1894,8 @@ namespace cn
       }
       else {
         const TransactionEntry& tx = transactionByIndex(it->second);
-        if (!(tx.m_global_output_indexes.size())) { 
-          logger(ERROR, BRIGHT_RED) << "Internal error: global indexes for transaction " << tx_id << " is empty"; 
+        if (tx.m_global_output_indexes.empty() && !tx.tx.outputs.empty()) {
+          logger(ERROR, BRIGHT_RED) << "Internal error: global indexes for transaction " << tx_id << " is empty";
           return false;
         }
         txs.emplace_back(tx.tx, tx.m_global_output_indexes);
@@ -2150,7 +2147,7 @@ namespace cn
     }
 
     const TransactionEntry &tx = transactionByIndex(it->second);
-    if (!(tx.m_global_output_indexes.size()))
+    if (tx.m_global_output_indexes.empty() && !tx.tx.outputs.empty())
     {
       logger(ERROR, BRIGHT_RED) << "internal error: global indexes for transaction " << tx_id << " is empty";
       return false;

@@ -95,26 +95,54 @@ void readName(common::IInputStream& s, std::string& name) {
   }
 }
 
-JsonValue loadValue(common::IInputStream& stream, uint8_t type);
-JsonValue loadSection(common::IInputStream& stream);
-JsonValue loadEntry(common::IInputStream& stream);
-JsonValue loadArray(common::IInputStream& stream, uint8_t itemType);
+// Bound recursive KVBinary nesting. Parsing runs on a dispatcher fiber stack
+// (512 KB on Linux/OS X; 16 KB commit / 2 MB reserve on Windows) before command
+// handlers run.
+constexpr size_t MAX_PARSE_DEPTH = 64;
+
+// Bound total JsonValue container insertions (array elements plus section entries)
+// materialized per parse. Caps heap growth from declared counts independently of
+// wire size.
+constexpr size_t MAX_PARSE_ELEMENTS = 2 * 1024 * 1024;
+
+JsonValue loadValue(common::IInputStream& stream, uint8_t type, size_t depth,
+                    size_t& elementBudget);
+JsonValue loadSection(common::IInputStream& stream, size_t depth, size_t& elementBudget);
+JsonValue loadEntry(common::IInputStream& stream, size_t depth, size_t& elementBudget);
+JsonValue loadArray(common::IInputStream& stream, uint8_t itemType, size_t depth,
+                    size_t& elementBudget);
 
 
-JsonValue loadSection(common::IInputStream& stream) {
+JsonValue loadSection(common::IInputStream& stream, size_t depth, size_t& elementBudget) {
+  if (depth >= MAX_PARSE_DEPTH) {
+    throw std::runtime_error("KVBinary nesting depth exceeded");
+  }
+
   JsonValue sec(JsonValue::OBJECT);
   size_t count = readVarint(stream);
+  if (count > elementBudget) {
+    throw std::runtime_error("KVBinary element budget exceeded");
+  }
   std::string name;
 
   while (count--) {
+    if (elementBudget == 0) {
+      throw std::runtime_error("KVBinary element budget exceeded");
+    }
+    --elementBudget;
     readName(stream, name);
-    sec.insert(name, loadEntry(stream));
+    sec.insert(name, loadEntry(stream, depth + 1, elementBudget));
   }
 
   return sec;
 }
 
-JsonValue loadValue(common::IInputStream& stream, uint8_t type) {
+JsonValue loadValue(common::IInputStream& stream, uint8_t type, size_t depth,
+                    size_t& elementBudget) {
+  if (depth >= MAX_PARSE_DEPTH) {
+    throw std::runtime_error("KVBinary nesting depth exceeded");
+  }
+
   switch (type) {
   case BIN_KV_SERIALIZE_TYPE_INT64:  return readIntegerJson<int64_t>(stream);
   case BIN_KV_SERIALIZE_TYPE_INT32:  return readIntegerJson<int32_t>(stream);
@@ -127,30 +155,46 @@ JsonValue loadValue(common::IInputStream& stream, uint8_t type) {
   case BIN_KV_SERIALIZE_TYPE_DOUBLE: return readPodJson<double>(stream);
   case BIN_KV_SERIALIZE_TYPE_BOOL:   return JsonValue(read<uint8_t>(stream) != 0);
   case BIN_KV_SERIALIZE_TYPE_STRING: return readStringJson(stream);
-  case BIN_KV_SERIALIZE_TYPE_OBJECT: return loadSection(stream);
-  case BIN_KV_SERIALIZE_TYPE_ARRAY:  return loadArray(stream, type);
+  case BIN_KV_SERIALIZE_TYPE_OBJECT: return loadSection(stream, depth + 1, elementBudget);
+  case BIN_KV_SERIALIZE_TYPE_ARRAY:  return loadArray(stream, type, depth + 1, elementBudget);
   default:
     throw std::runtime_error("Unknown data type");
   }
 }
 
-JsonValue loadEntry(common::IInputStream& stream) {
+JsonValue loadEntry(common::IInputStream& stream, size_t depth, size_t& elementBudget) {
+  if (depth >= MAX_PARSE_DEPTH) {
+    throw std::runtime_error("KVBinary nesting depth exceeded");
+  }
+
   uint8_t type = readPod<uint8_t>(stream);
 
   if (type & BIN_KV_SERIALIZE_FLAG_ARRAY) {
     type &= ~BIN_KV_SERIALIZE_FLAG_ARRAY;
-    return loadArray(stream, type);
+    return loadArray(stream, type, depth + 1, elementBudget);
   }
 
-  return loadValue(stream, type);
+  return loadValue(stream, type, depth + 1, elementBudget);
 }
 
-JsonValue loadArray(common::IInputStream& stream, uint8_t itemType) {
+JsonValue loadArray(common::IInputStream& stream, uint8_t itemType, size_t depth,
+                    size_t& elementBudget) {
+  if (depth >= MAX_PARSE_DEPTH) {
+    throw std::runtime_error("KVBinary nesting depth exceeded");
+  }
+
   JsonValue arr(JsonValue::ARRAY);
   size_t count = readVarint(stream);
+  if (count > elementBudget) {
+    throw std::runtime_error("KVBinary element budget exceeded");
+  }
 
   while (count--) {
-    arr.pushBack(loadValue(stream, itemType));
+    if (elementBudget == 0) {
+      throw std::runtime_error("KVBinary element budget exceeded");
+    }
+    --elementBudget;
+    arr.pushBack(loadValue(stream, itemType, depth + 1, elementBudget));
   }
 
   return arr;
@@ -170,7 +214,8 @@ JsonValue parseBinary(common::IInputStream& stream) {
     throw std::runtime_error("Unknown binary storage format version");
   }
 
-  return loadSection(stream);
+  size_t elementBudget = MAX_PARSE_ELEMENTS;
+  return loadSection(stream, 0, elementBudget);
 }
 
 }

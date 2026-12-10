@@ -1,16 +1,22 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "TcpStream.h"
+
+#include <System/ContextGroup.h>
+#include <System/Dispatcher.h>
+#include <System/InterruptedException.h>
 #include <System/TcpConnection.h>
+#include <System/Timer.h>
 
 namespace platform_system {
 
-TcpStreambuf::TcpStreambuf(TcpConnection& connection) : connection(connection) {
+TcpStreambuf::TcpStreambuf(TcpConnection& connection, Dispatcher* dispatcher, std::chrono::milliseconds readSilence)
+  : connection(connection), m_dispatcher(dispatcher), m_readSilence(dispatcher != nullptr ? readSilence : std::chrono::milliseconds::zero()) {
   setg(&readBuf.front(), &readBuf.front(), &readBuf.front());
   setp(reinterpret_cast<char*>(&writeBuf.front()), reinterpret_cast<char *>(&writeBuf.front() + writeBuf.max_size()));
 }
@@ -46,7 +52,11 @@ std::streambuf::int_type TcpStreambuf::underflow() {
 
   size_t bytesRead;
   try {
-    bytesRead = connection.read(reinterpret_cast<uint8_t*>(&readBuf.front()), readBuf.max_size());
+    if (m_readSilence.count() > 0) {
+      bytesRead = readWithDeadline();
+    } else {
+      bytesRead = connection.read(reinterpret_cast<uint8_t*>(&readBuf.front()), readBuf.max_size());
+    }
   } catch (std::exception&) {
     return traits_type::eof();
   }
@@ -57,6 +67,31 @@ std::streambuf::int_type TcpStreambuf::underflow() {
 
   setg(&readBuf.front(), &readBuf.front(), &readBuf.front() + bytesRead);
   return traits_type::to_int_type(*gptr());
+}
+
+size_t TcpStreambuf::readWithDeadline() {
+  struct ReadFinished {
+    bool& reading;
+    ~ReadFinished() { reading = false; }
+  };
+
+  NativeContext* reader = m_dispatcher->getCurrentContext();
+  bool reading = true;
+  // Destroyed after the guard below, so the timer always sees the read as finished before its group waits.
+  ContextGroup timerGroup(*m_dispatcher);
+  timerGroup.spawn([this, reader, &reading] {
+    try {
+      Timer(*m_dispatcher).sleep(m_readSilence);
+    } catch (InterruptedException&) {
+      return;
+    }
+    if (reading) {
+      m_dispatcher->interrupt(reader);
+    }
+  });
+
+  ReadFinished guard{reading};
+  return connection.read(reinterpret_cast<uint8_t*>(&readBuf.front()), readBuf.max_size());
 }
 
 bool TcpStreambuf::dumpBuffer(bool finalize) {

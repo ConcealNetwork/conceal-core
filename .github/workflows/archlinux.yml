@@ -20,7 +20,7 @@ jobs:
       image: archlinux/archlinux:base-devel@sha256:a3c048d95acbbf5acc15a9e9a727d3cae2ba2ac69aa8b24d8ccd4f60b3102f28
     steps:
       - name: Provision build environment
-        run: pacman -Syu --noconfirm --needed git cmake boost boost-libs namcap
+        run: pacman -Syu --noconfirm --needed git cmake boost boost-libs namcap unbound
 
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -42,6 +42,30 @@ SHAs (`softprops/action-gh-release@efb35369…` = v3.0.3;
 `actions/checkout@fbc6f399…` = v5.1.0). Arch/Debian package workflows already
 pinned release/checkout and keep those pins.
 
+Last updated because: 2026-12-08 — package version examples and recipe targets
+moved from `6.7.6` to `6.7.7` for the pre-fork patch release. The 6.7.6 binary
+rename history is unchanged. Same day: `package/deb/control`,
+`package/deb/README.md`, and `.github/workflows/debian.yml` install
+`libunbound-dev` so Debian builds match the Arch `unbound` dependency and
+[DEC-0012](DECISIONS.md).
+
+Last updated because: 2026-12-09 — added native Apple Silicon (arm64) macOS CI
+job (`build-macos-arm64` in `.github/workflows/check.yml`) and separate tag
+release workflow (`.github/workflows/macOS-arm64.yml`, targeting `macos-15`
+with deployment target `11.0`, ad-hoc `codesign` after `strip`, and archive
+name `ccx-cli-macOS-arm64-v<ver>.zip`). Intel `macOS.yml` and
+`ccx-cli-macOS-v<ver>.zip` are unchanged. *(Superseded 2026-12-10 by matrix
+consolidation below.)* Linux packages are not affected.
+
+Last updated because: 2026-12-10 — `macos-15` Apple Silicon CI passed on
+`b93a3854`. Consolidated Intel (`macos-15-intel`) and Apple Silicon (`macos-15`)
+into `fail-fast: false` matrix jobs in `.github/workflows/check.yml`
+(`build-macos`) and `.github/workflows/macOS.yml`, and removed the separate
+`.github/workflows/macOS-arm64.yml`. Release archive names
+(`ccx-cli-macOS-v<ver>.zip` and `ccx-cli-macOS-arm64-v<ver>.zip`), deployment
+targets (`10.12` Intel / `11.0` arm64), and post-`strip` ad-hoc `codesign` for
+arm64 are unchanged.
+
 ## Channels
 
 | Package | Built by | Who installs it | Distribution |
@@ -68,7 +92,10 @@ pinned release/checkout and keep those pins.
   upload, not these binaries (see Versions below).
 - The tag-triggered Ubuntu (22.04, 24.04, and since 2026-11-04 26.04 as
   `ccx-cli-ubuntu-2604`), Windows, and macOS release workflows ship the same
-  four binaries in their archives.
+  four binaries in their archives. `macOS.yml` builds two archives from a
+  `fail-fast: false` matrix: Intel (`ccx-cli-macOS-v<ver>.zip`) and Apple
+  Silicon (`ccx-cli-macOS-arm64-v<ver>.zip`, added 2026-12-09 and consolidated
+  into `macOS.yml` 2026-12-10).
 - Flatpak is out of scope. A blockchain node needs network access and a large
   persistent data directory, so a sandboxed package needs its own permission
   design. Omarchy installs ordinary Arch packages, so the Arch package is the
@@ -205,18 +232,20 @@ With `STATIC=OFF`, Linux builds request these Boost components:
 `program_options`. `system` is not requested (header-only since Boost 1.69).
 Only some of the listed components are still separate shared libraries. The
 rest are header-only in current Boost. The binaries also need `libresolv`,
-`libstdc++`, `libgcc_s`, and `libc`. There is no OpenSSL, zlib, or database
-dependency.
+`libstdc++`, `libgcc_s`, and `libc`. There is no direct OpenSSL, zlib, or
+database dependency. As of 2026-12-08 the Arch package also depends on
+`unbound` so the daemon can validate DNS checkpoint TXT records.
 
 ### Arch
 
-- `depends=('boost-libs' 'glibc' 'libgcc' 'libstdc++')`
-- `makedepends=('boost' 'cmake' 'git')`, plus `base-devel`
+- `depends=('boost-libs' 'glibc' 'libgcc' 'libstdc++' 'unbound')`
+- `makedepends=('boost' 'cmake' 'git' 'unbound')`, plus `base-devel`
 
-Arch splits `gcc-libs` into `libgcc` and `libstdc++`. `namcap` reports
-exactly those four runtime packages on the 2026-10-29 build, which linked
-`libboost_filesystem` and `libboost_program_options` from Boost 1.92.
-`pacman -U` installs missing dependencies from the configured repositories.
+Arch splits `gcc-libs` into `libgcc` and `libstdc++`. `namcap` on the
+2026-10-29 build reported the four runtime packages from that date, which
+linked `libboost_filesystem` and `libboost_program_options` from Boost 1.92.
+The `unbound` dependency was added on 2026-12-08 with slice 2.94. `pacman -U`
+installs missing dependencies from the configured repositories.
 
 ### Debian and Ubuntu
 
@@ -225,12 +254,13 @@ The build installs the prerequisite set from [README.md](../README.md) and
 `check.yml` and the packaging tools:
 
 ```bash
-sudo apt-get install -y build-essential python3-dev gcc g++ git cmake libboost-all-dev debhelper lintian
+sudo apt-get install -y build-essential python3-dev gcc g++ git cmake libboost-all-dev libunbound-dev debhelper lintian
 ```
 
-- `Build-Depends`: `debhelper-compat (= 13), cmake, git, libboost-all-dev, python3-dev`.
+- `Build-Depends`: `debhelper-compat (= 13), cmake, git, libboost-all-dev, libunbound-dev, python3-dev`.
   `build-essential`, `gcc`, and `g++` are implied in a Debian build and are
   not listed.
+- Last updated 2026-12-08 because slice 2.94 links libunbound for DNS checkpoint TXT validation ([DEC-0012](DECISIONS.md)). If `libunbound` is not installed, CMake downloads Unbound 1.22.0 and builds it statically against the system OpenSSL. That path needs OpenSSL headers (`libssl-dev`), which the Ubuntu CI images already have. Expat is built the same way when its headers are missing. A build that links the static library does not add a libunbound package to `Depends`. Installing `libunbound-dev` instead uses the shared library, and `dh_shlibdeps` then records that runtime package. The 2026-10-29 `Depends` table below was recorded before either link.
 - `Depends: ${shlibs:Depends}, ${misc:Depends}`. `dh_shlibdeps` writes the
   real runtime packages, such as `libboost-filesystem1.83.0`, `libstdc++6`,
   `libc6`, and `libgcc-s1`. Those package names include the Boost version, so
@@ -265,28 +295,29 @@ version, so versions stay ordered.
 
 | Build | Arch | Debian |
 | --- | --- | --- |
-| Manual test build | `6.7.6-0` | `6.7.6-0~<codename>1` |
-| Tag release package | `6.7.6-1` | `6.7.6-1~<codename>1` |
+| Manual test build | `6.7.7-0` | `6.7.7-0~<codename>1` |
+| Tag release package | `6.7.7-1` | `6.7.7-1~<codename>1` |
 
 `<codename>` comes from `/etc/os-release`: `jammy` (22.04), `noble` (24.04),
 `resolute` (26.04). A 22.04 release file is
-`conceal-core_6.7.6-1~jammy1_amd64.deb`.
+`conceal-core_6.7.7-1~jammy1_amd64.deb`.
 
 - Arch test builds use `pkgrel=0`, so the file is
-  `conceal-core-6.7.6-0-x86_64.pkg.tar.zst`. The date stamp is gone
+  `conceal-core-6.7.7-0-x86_64.pkg.tar.zst`. The date stamp is gone
   (2026-11-04): AUR and Omarchy do not use one, and their recipes stay at
-  `pkgrel=1` (`package/arch/README.md`). Two test builds share `6.7.6-0`;
+  `pkgrel=1` (`package/arch/README.md`). Two test builds share `6.7.7-0`;
   `pacman -U` reinstalls that version. `pkgrel=1` upgrades `pkgrel=0`.
 - Debian test builds carry no date. Two test builds of the same upstream
-  version share `6.7.6-0~<codename>1`: install the second with
+  version share `6.7.7-0~<codename>1`: install the second with
   `sudo apt install --reinstall ./conceal-core_*_amd64.deb`.
-- Revision `1` sorts above revision `0`, so `6.7.6-1~jammy1` upgrades
-  `6.7.6-0~jammy1`. Checked with `dpkg --compare-versions` on 2026-11-04:
+- Revision `1` sorts above revision `0`, so `6.7.7-1~jammy1` upgrades
+  `6.7.7-0~jammy1`. Checked with `dpkg --compare-versions` on 2026-11-04
+  (same ordering for any `X.Y.Z`):
   `6.7.6-0~jammy1` < `6.7.6-1~jammy1` < `6.7.6-1~jammy2`, and
   `6.7.6-1~jammy1` < `6.7.6-1~noble1` < `6.7.6-1~resolute1`.
 - `+ubuntu22.04` (used earlier the same day) is superseded. `+` sorts after a
   plain revision, so that package would look newer than an Ubuntu archive
-  package `6.7.6-1` and block it. `~` sorts before, which is what a PPA
+  package `6.7.7-1` and block it. `~` sorts before, which is what a PPA
   wants. Launchpad does not require a date in the version.
 
 ### Launchpad PPA (planned, not implemented)
@@ -295,15 +326,15 @@ The version above is the PPA form. The upload is not built yet.
 
 - A PPA accepts a source package (`.dsc` via `dput`), then Launchpad compiles
   the binary. The `.deb` attached to the GitHub Release cannot be uploaded.
-- One version per Ubuntu series: `6.7.6-1~jammy1`, `6.7.6-1~noble1`,
-  `6.7.6-1~resolute1`. The changelog distribution is that codename, which the
+- One version per Ubuntu series: `6.7.7-1~jammy1`, `6.7.7-1~noble1`,
+  `6.7.7-1~resolute1`. The changelog distribution is that codename, which the
   workflow already writes.
 - The final digit is the upload count. Launchpad rejects a repeated version,
   so a rebuild of the same upstream version must become `~jammy2`. The
   workflow always writes `1`.
 - Source format stays `3.0 (native)`. `dpkg-source` 1.21.1 builds
-  `6.7.6-1~jammy1` in that format (checked 2026-11-04). `3.0 (quilt)` needs an
-  upstream tarball that this workflow does not produce.
+  `6.7.7-1~jammy1` in that format (checked 2026-11-04 for the same shape).
+  `3.0 (quilt)` needs an upstream tarball that this workflow does not produce.
 - Upgrade replaces the files in `/usr/bin` only.
 - Uninstall removes the packaged files only. Wallets and blockchain data under
   the default data directory, `~/.conceal`, are never touched by installation,
@@ -453,8 +484,8 @@ Record the OS, CPU, and the commit from `README.txt`, then:
    must show the commit from `README.txt`. Do not create a wallet, start a
    sync, or mine.
 5. Upgrade: install a tag release package over the test build (Arch
-   `6.7.6-1` over `6.7.6-0`, Ubuntu `6.7.6-1~<codename>1` over
-   `6.7.6-0~<codename>1`). Confirm `pacman -Q conceal-core` or
+   `6.7.7-1` over `6.7.7-0`, Ubuntu `6.7.7-1~<codename>1` over
+   `6.7.7-0~<codename>1`). Confirm `pacman -Q conceal-core` or
    `dpkg -s conceal-core` shows the release version. The binaries must still
    run.
 6. Remove with `sudo pacman -R conceal-core` or `sudo apt remove conceal-core`.
@@ -475,8 +506,8 @@ list the package.
    [omacom/omarchy-pkgs](https://github.com/omacom/omarchy-pkgs), as
    described in [`package/arch/README.md`](../package/arch/README.md).
    Omarchy builds from a pinned upstream tag, so this does not wait for tag
-   automation or release artifacts. The recipe targets `6.7.6`, the first
-   tag with the `conceal-*` names, and Omarchy's upstream watch proposes
+   automation or release artifacts. The recipe targets `6.7.7` (6.7.6 was the
+   first tag with the `conceal-*` names). Omarchy's upstream watch proposes
    later versions. Users then
    install it with `omarchy pkg add conceal-core` or Install > Package in the
    Omarchy menu.
@@ -495,3 +526,9 @@ list the package.
   started deprecating it on 2026-09-17 and stops supporting it on 2027-04-17.
   Before that date, move the 22.04 build into an `ubuntu:22.04` container or
   drop the 22.04 package.
+
+## Daemon RPC and AI registration
+
+Last updated: 2026-11-17, because AI provider registration is loopback-only and a same-host reverse proxy would hide that.
+
+Packages install `conceal-daemon`. They do not ship a `conceal.conf`. Discovery stays off until the operator sets `--enable-ai-discovery` or `enable-ai-discovery=TRUE`. `/registeraiprovider` is accepted only from `127.0.0.0/8`. A reverse proxy on the same machine makes that path look local. Block it at the proxy. The nginx example and the rest of the rule are in [`ai-provider-discovery.md`](ai-provider-discovery.md).

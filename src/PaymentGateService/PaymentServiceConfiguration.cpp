@@ -18,7 +18,7 @@ namespace payment_service {
 
 void Configuration::initOptions(boost::program_options::options_description& desc) {
   desc.add_options()
-      ("bind-address", po::value<std::string>()->default_value("0.0.0.0"), "payment service bind address")
+      ("bind-address", po::value<std::string>()->default_value("127.0.0.1"), "payment service bind address. The default is loopback only. If other machines must reach this service, bind a LAN address; do not expose it on all interfaces or to the internet")
       ("bind-port", po::value<uint16_t>()->default_value(cn::PAYMENT_GATE_DEFAULT_PORT), "payment service bind port")
       ("rpc-user", po::value<std::string>()->default_value(""), "username to use the payment service. If authorization is not required, leave it empty")
       ("rpc-password", po::value<std::string>()->default_value(""), "password to use the payment service. If authorization is not required, leave it empty")

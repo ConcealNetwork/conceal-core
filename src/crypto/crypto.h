@@ -54,8 +54,8 @@ namespace crypto {
     //
     static void derive_secret_key(const KeyDerivation &, size_t, const SecretKey &, SecretKey &);
     friend void derive_secret_key(const KeyDerivation &, size_t, const SecretKey &, SecretKey &);
-    static void derive_secret_key(const KeyDerivation &, size_t, const SecretKey &, const uint8_t*, size_t, SecretKey &);
-    friend void derive_secret_key(const KeyDerivation &, size_t, const SecretKey &, const uint8_t*, size_t, SecretKey &);
+    static bool derive_secret_key(const KeyDerivation &, size_t, const SecretKey &, const uint8_t*, size_t, SecretKey &);
+    friend bool derive_secret_key(const KeyDerivation &, size_t, const SecretKey &, const uint8_t*, size_t, SecretKey &);
     static bool underive_public_key(const KeyDerivation &, size_t, const PublicKey &, PublicKey &);
     friend bool underive_public_key(const KeyDerivation &, size_t, const PublicKey &, PublicKey &);
     static bool underive_public_key(const KeyDerivation &, size_t, const PublicKey &, const uint8_t*, size_t, PublicKey &);
@@ -162,6 +162,7 @@ namespace crypto {
     return crypto_ops::generate_key_derivation(key1, key2, derivation);
   }
 
+  // Returns false if prefixLength > 32 or prefix is null with non-zero length.
   inline bool derive_public_key(const KeyDerivation &derivation, size_t output_index,
     const PublicKey &base, const uint8_t* prefix, size_t prefixLength, PublicKey &derived_key) {
     return crypto_ops::derive_public_key(derivation, output_index, base, prefix, prefixLength, derived_key);
@@ -178,9 +179,10 @@ namespace crypto {
     return crypto_ops::underive_public_key_and_get_scalar(derivation, output_index, derived_key, base, hashed_derivation);
   }
 
-  inline void derive_secret_key(const KeyDerivation &derivation, std::size_t output_index,
+  // Returns false if prefixLength > 32 or prefix is null with non-zero length.
+  inline bool derive_secret_key(const KeyDerivation &derivation, std::size_t output_index,
     const SecretKey &base, const uint8_t* prefix, size_t prefixLength, SecretKey &derived_key) {
-    crypto_ops::derive_secret_key(derivation, output_index, base, prefix, prefixLength, derived_key);
+    return crypto_ops::derive_secret_key(derivation, output_index, base, prefix, prefixLength, derived_key);
   }
 
   inline void derive_secret_key(const KeyDerivation &derivation, std::size_t output_index,
@@ -191,6 +193,7 @@ namespace crypto {
 
   /* Inverse function of derive_public_key. It can be used by the receiver to find which "spend" key was used to generate a transaction. This may be useful if the receiver used multiple addresses which only differ in "spend" key.
    */
+  // Returns false if prefixLength > 32 or prefix is null with non-zero length.
   inline bool underive_public_key(const KeyDerivation &derivation, size_t output_index,
     const PublicKey &derived_key, const uint8_t* prefix, size_t prefixLength, PublicKey &base) {
     return crypto_ops::underive_public_key(derivation, output_index, derived_key, prefix, prefixLength, base);

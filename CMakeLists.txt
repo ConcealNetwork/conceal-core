@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.5)
 
 include(CheckCXXCompilerFlag)
-set(VERSION "6.7.6")
+set(VERSION "6.7.7")
 set(VERSION_BUILD_NO "Trebopala")
 # Packaged from main commits
 set(COMMIT 5f6de8b)
@@ -60,10 +60,10 @@ else()
 	endif()
 endif()
 
-include(arm.cmake)
-
 # Check support for AES
 option(NO_AES "Explicitly disable AES support" ${NO_AES})
+
+include(arm.cmake)
 
 if(NO_AES) # No AES
 	message(STATUS "AES support explicitly disabled")

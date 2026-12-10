@@ -95,9 +95,11 @@ namespace cn
 		const size_t CRYPTONOTE_MAX_TX_SIZE_LIMIT = CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE - CRYPTONOTE_COINBASE_BLOB_RESERVED_SIZE; /* maximum transaction size */
 		const size_t CRYPTONOTE_OPTIMIZE_SIZE = 100;																					/* proportional to CRYPTONOTE_MAX_TX_SIZE_LIMIT */
 
-		const uint64_t CRYPTONOTE_MEMPOOL_TX_LIVETIME = (60 * 60 * 12);					/* 1 hour in seconds */
-		const uint64_t CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME = (60 * 60 * 12);	/* 24 hours in seconds */
+		const uint64_t CRYPTONOTE_MEMPOOL_TX_LIVETIME = (60 * 60 * 12);					/* 12 hours in seconds */
+		const uint64_t CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME = (60 * 60 * 12);	/* 12 hours in seconds */
 		const uint64_t CRYPTONOTE_NUMBER_OF_PERIODS_TO_FORGET_TX_DELETED_FROM_POOL = 7; /* CRYPTONOTE_NUMBER_OF_PERIODS_TO_FORGET_TX_DELETED_FROM_POOL * CRYPTONOTE_MEMPOOL_TX_LIVETIME  = time to forget tx */
+		const uint64_t CRYPTONOTE_MEMPOOL_TX_COUNT_LIMIT = 10000;
+		const uint64_t CRYPTONOTE_MEMPOOL_TX_BLOB_BYTES_LIMIT = 360ull * 124400ull; /* 44784000 bytes: 12 hours of one 124400-byte template transaction per block */
 
 		const size_t FUSION_TX_MAX_SIZE = CRYPTONOTE_BLOCK_GRANTED_FULL_REWARD_ZONE * 30 / 100;
 		const size_t FUSION_TX_MIN_INPUT_COUNT = 12;
@@ -185,7 +187,7 @@ namespace cn
 	and the minimum version for communication between nodes */
 	const uint8_t P2P_VERSION_1 = 1;
 	const uint8_t P2P_VERSION_2 = 2;
-	const uint8_t P2P_CURRENT_VERSION = 1;
+	const uint8_t P2P_CURRENT_VERSION = 3;
 	const uint8_t P2P_MINIMUM_VERSION = 1;
 	const uint8_t P2P_UPGRADE_WINDOW = 2;
 
@@ -197,14 +199,17 @@ namespace cn
 
 	const size_t P2P_CONNECTION_MAX_WRITE_BUFFER_SIZE = 64 * 1024 * 1024; // 64MB
 	const uint32_t P2P_DEFAULT_CONNECTIONS_COUNT = 8;
+	const size_t P2P_DEFAULT_MAX_INCOMING_CONNECTIONS = 64;
 	const size_t P2P_DEFAULT_ANCHOR_CONNECTIONS_COUNT = 2;
 	const size_t P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT = 70; // percent
 	const uint32_t P2P_DEFAULT_HANDSHAKE_INTERVAL = 60;			 // seconds
 	const uint32_t P2P_DEFAULT_PACKET_MAX_SIZE = 50000000;		 // 50000000 bytes maximum packet size
 	const uint32_t P2P_DEFAULT_PEERS_IN_HANDSHAKE = 250;
 	const uint32_t P2P_DEFAULT_CONNECTION_TIMEOUT = 5000;	   // 5 seconds
+	const uint64_t P2P_DEFAULT_INCOMING_HANDSHAKE_TIMEOUT = P2P_DEFAULT_CONNECTION_TIMEOUT * 3; // 15 seconds
 	const uint32_t P2P_DEFAULT_PING_CONNECTION_TIMEOUT = 2000; // 2 seconds
 	const uint64_t P2P_DEFAULT_INVOKE_TIMEOUT = 60 * 2 * 1000; // 2 minutes
+	const uint64_t P2P_DEFAULT_READ_IDLE_TIMEOUT = 10 * 60 * 1000; // 10 minutes
 	const size_t P2P_DEFAULT_HANDSHAKE_INVOKE_TIMEOUT = 5000;  // 5 seconds
 	const char P2P_STAT_TRUSTED_PUB_KEY[] = "f7061e9a5f0d30549afde49c9bfbaa52ac60afdc46304642b460a9ea34bf7a4e";
 
@@ -222,6 +227,12 @@ namespace cn
 	const std::initializer_list<const char *> TESTNET_SEED_NODES = {
 		"5.189.177.60:15500"
 	};
+
+	/* DS for conceal.id. Covers testpoints.conceal.id and checkpoints.conceal.id.
+	   A rollover of this key drops DNS checkpoints until the constant is updated.
+	   Hardcoded checkpoints stay in use. */
+	const char DNSSEC_CHECKPOINT_TRUST_ANCHOR[] =
+		"conceal.id. IN DS 1615 13 2 68A6B4DF489664F463CC6A33D12C2C5B427DFA97C82C9EEF8A60B4BF06F5FAE1";
 
 	struct CheckpointData
 	{
@@ -454,7 +465,10 @@ namespace cn
 			{2140000, "ed5b146512eb2b4cf3f591459bd26934ad1514ad34be04813f9b0de834028ca8"},
 			{2150000, "d1c2598ca1bdd8933644f6e434179d128989f83f49c30ddaeb64dc6f157af634"},
 			{2160000, "a4c1716df826a5cfa3d9f89610c74bdfe5891a7a09885f42ca0194dd5864f6b9"},
-			{2170000, "111f3d5e3d95aec32a2c8c4d2f44cbc0a77ee0c0d8bb40fa3e0b61d5de8bf124"}
+			{2170000, "111f3d5e3d95aec32a2c8c4d2f44cbc0a77ee0c0d8bb40fa3e0b61d5de8bf124"},
+			{2180000, "2f70918088d8c74607cd43bb75d661149b93cae97cc5812392dc3e5b9f9f7aac"},
+			{2190000, "4e8a3c3cf386c677da3a47eacc22c5426035696a7a2d7761a9cc86633b758761"},
+			{2200000, "964b2f68a5148d09d554115879136234b2b349d318da9f63b45cc98de30d6e5d"}
 	};
 
 	const std::initializer_list<CheckpointData> TESTNET_CHECKPOINTS = {

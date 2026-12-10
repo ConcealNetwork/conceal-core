@@ -22,7 +22,7 @@ read the commit ID for `--version`, and makepkg verifies the bundle's SHA256.
 From a checkout of the commit you want, as a normal user:
 
 ```bash
-sudo pacman -S --needed base-devel git cmake boost
+sudo pacman -S --needed base-devel git cmake boost unbound
 
 commit=$(git rev-parse HEAD)
 work=$(mktemp -d)
@@ -91,14 +91,14 @@ Neither wants a date in the version.
 # Maintainer: Conceal Network <ccx@conceal.network>
 
 pkgname=conceal-core
-pkgver=6.7.6
+pkgver=6.7.7
 pkgrel=1
 pkgdesc='Conceal Network command-line node and wallets (conceal-daemon, conceal-wallet, conceal-walletd, conceal-optimizer)'
 arch=('x86_64')
 url='https://github.com/ConcealNetwork/conceal-core'
 license=('MIT' 'LGPL-3.0-or-later' 'BSD-3-Clause' 'Apache-2.0')
-depends=('boost-libs' 'glibc' 'libgcc' 'libstdc++')
-makedepends=('boost' 'cmake' 'git')
+depends=('boost-libs' 'glibc' 'libgcc' 'libstdc++' 'unbound')
+makedepends=('boost' 'cmake' 'git' 'unbound')
 options=('!lto' '!debug')
 source=("git+https://github.com/ConcealNetwork/conceal-core.git#tag=$pkgver")
 sha256sums=('FILL-WITH-updpkgsums')
@@ -131,10 +131,10 @@ package() {
 ```
 
 `arch=('x86_64')` only: the build needs AES-NI (`-maes`), so Omarchy's CI
-does not build aarch64. This recipe targets the `6.7.6` tag, the first release
-with the `conceal-*` binary names (docs/binary-naming.md). The `6.7.5` tag still
-builds `conceald`, `concealwallet`, `walletd`, and `optimizer`, so a `6.7.5`
-recipe must use the old names in its install loop.
+does not build aarch64. This recipe targets the `6.7.7` tag. 6.7.6 was the
+first release with the `conceal-*` binary names (docs/binary-naming.md). The
+`6.7.5` tag still builds `conceald`, `concealwallet`, `walletd`, and
+`optimizer`, so a `6.7.5` recipe must use the old names in its install loop.
 
 ### 3. `pkgbuilds/conceal-core/.omarchy/package.json`
 
@@ -146,7 +146,7 @@ recipe must use the old names in its install loop.
 ```
 
 The `github` watch reads GitHub Releases. The pattern has no `v` because
-upstream tags look like `6.7.6`, and it must match the whole tag.
+upstream tags look like `6.7.7`, and it must match the whole tag.
 
 ### 4. Fill the checksum
 
@@ -184,8 +184,8 @@ bin/build --package conceal-core
 The package is written, unsigned, to `build-output/edge/x86_64/`. Copy it to
 the Omarchy VM and run the developer test from
 [docs/packaging.md](../../docs/packaging.md): `sha256sum`,
-`sudo pacman -U`, and the `--version` checks. The commit must be the `6.7.6`
-tag's commit, from `git rev-parse 6.7.6^{commit}`. Then remove it.
+`sudo pacman -U`, and the `--version` checks. The commit must be the `6.7.7`
+tag's commit, from `git rev-parse 6.7.7^{commit}`. Then remove it.
 
 On Arch or Omarchy, also check the upstream watch:
 
@@ -199,7 +199,7 @@ Expect `"status": "skipped"` with `"reason": "already current"`.
 
 ```bash
 git add pkgbuilds/conceal-core
-git commit -m "Add conceal-core 6.7.6"
+git commit -m "Add conceal-core 6.7.7"
 git push -u origin add-conceal-core
 gh pr create --repo omacom/omarchy-pkgs --base master --fill --web
 ```
