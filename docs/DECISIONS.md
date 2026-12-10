@@ -857,6 +857,7 @@ The zone signature is not checked by `res_query`. Pinning this DS means a differ
 - Otherwise, on Unix, it downloads Unbound 1.22.0 and builds a static library. That path needs OpenSSL headers. On macOS, CMake asks Homebrew for `openssl@3` and links the static OpenSSL libraries plus a static expat. On other Unix systems it uses the system OpenSSL and builds expat only when that header is missing.
 - The Visual Studio generator does not compile libunbound. Those builds keep hardcoded checkpoints only, and the live DNSSEC tests are left out of that binary. An MSYS2 build links the environment's unbound package when it is installed.
 - A node built without libunbound keeps hardcoded checkpoints only.
+- `DnsCheckpointTxt.AcceptsSignedTestnetPins` skips when the secure lookup returns no answer, so a runner that cannot recurse does not fail the suite. If an answer arrives, the two testnet pins are still required (2026-12-10).
 
 #### Compatibility impact
 

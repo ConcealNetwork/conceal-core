@@ -759,6 +759,8 @@ cmake --build build --target UnitTests -j$(nproc)
 
 `AcceptsSignedTestnetPins` kept the signed TXT lines for heights 548795 and 551320. `RejectsWrongTrustAnchor` and `RejectsEmptyTrustAnchor` returned false and an empty list.
 
+Follow-up (2026-12-10): that live lookup is flaky on GitHub-hosted runners even when `testpoints.conceal.id` validates locally. `AcceptsSignedTestnetPins` now skips when `fetchDnsTxtSecure` returns no answer, and still fails when an answer is missing either expected pin. See [DEC-0012](DECISIONS.md).
+
 The same three tests passed again from a clean build directory that did not have libunbound installed. CMake downloaded Unbound 1.22.0, built it against the system OpenSSL, and linked that static library.
 
 Platform follow-up, same day. Arch packages depend on `unbound`, which ships the header and the shared library. CMake searches Homebrew and MSYS2 prefixes before it gives up. macOS CI installs `openssl@3` and, when `unbound` itself is not installed, builds Unbound 1.22.0 against the static OpenSSL libraries. The MSYS2 CI job installs `mingw-w64-ucrt-x86_64-unbound` and copies its runtime DLLs next to the test binaries. Visual Studio builds still do not compile this library, so those binaries keep hardcoded checkpoints only and omit the two live tests. `RejectsEmptyTrustAnchor` still runs there.
