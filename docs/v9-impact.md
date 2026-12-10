@@ -122,7 +122,7 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | planned | slice 3.5 | pre/post fork unlock | Key inputs and `term > 0` unchanged; no `lastFailed` stick |
 | planned | slice 3.6 | pre/post fork outs | Key outs / valid multisig / deposits unchanged |
 | planned | slice 4 | v3/v4 compare + lock-height switch | Month count stays integer |
-| planned | sync | pre-upgrade chain incl. slice 0 tx | Done-when for slice 3 |
+| done | sync | pre-upgrade chain incl. slice 0 tx | Isolated `conceal-daemon` synced to mainnet height 2218071; `getrawtransactionsbyheights` height 2207851 returned `status: OK`, `tx_count: 5`, `missed_txs: []`, slice 0 tx (`vout: 0`, `output_indexes: []`, `fee: 100000`) verified 2026-12-10 |
 
 ---
 
@@ -134,3 +134,4 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | 2026-12-09 | Decided height-only V9 (keep `BLOCK_MAJOR_VERSION_8`) + inclusive `isUpgradeV9Active(height)` (`>=`). Section A implemented and `CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate` passed. |
 | 2026-12-09 | Section B rule 1 (zero outputs) verified (`UpgradeV9ZeroOutputs.*` 2/2 passed). Coded Section B rule 2 (term-0 multisig fee floor + V9 pool relay alignment); awaiting build/test. |
 | 2026-12-10 | Section B rule 2 (term-0 multisig fee floor) and rule 3 (pretty key output amounts via `is_valid_decomposed_amount`) verified (7/7 V9 unit tests passed). |
+| 2026-12-10 | Built all 4 binaries + `UnitTests`, `ctest -R "^UnitTests$"` 100% passed, and isolated `conceal-daemon` synced to mainnet height 2218071 serving height 2207851 slice 0 tx (`status: OK`, `missed_txs: []`). Slice 3 closed. |
