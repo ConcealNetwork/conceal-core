@@ -587,6 +587,50 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
+  bool Currency::hasTermZeroMultisigInput(const Transaction &tx)
+  {
+    if (is_coinbase(tx))
+    {
+      return false;
+    }
+
+    for (const auto &in : tx.inputs)
+    {
+      if (in.type() == typeid(MultisignatureInput) &&
+          boost::get<MultisignatureInput>(in).term == 0)
+      {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  Currency::TermZeroMultisigUnlockStatus Currency::checkTermZeroMultisigUnlock(
+      const Transaction &tx, uint64_t blockHeight) const
+  {
+    if (!isUpgradeV9Active(blockHeight) || tx.unlockTime == 0 || !hasTermZeroMultisigInput(tx))
+    {
+      return TermZeroMultisigUnlockStatus::Valid;
+    }
+
+    if (tx.unlockTime >= m_maxBlockHeight)
+    {
+      return TermZeroMultisigUnlockStatus::InvalidTimestampUnlock;
+    }
+
+    if (blockHeight < tx.unlockTime)
+    {
+      return TermZeroMultisigUnlockStatus::NotYetUnlocked;
+    }
+
+    return TermZeroMultisigUnlockStatus::Valid;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
   bool Currency::isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut) const
   {
     uint64_t fee = 0;

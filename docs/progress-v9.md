@@ -58,3 +58,33 @@ Status: done (do not release V9 heights until slices 3.5, 3.6, and 4 are all inc
 ### Next
 
 Proceed to **slice 3.5** (term-0 multisig spend unlock, [multisig-term0-unlock.md](multisig-term0-unlock.md)) on the same V9 height. Keep V9 unreleased until slices 3.5, 3.6, and 4 are complete.
+
+## 2026-12-10 — Slice 3.5 done (term-0 multisig spend unlock)
+
+Status: done (do not release V9 heights until slices 3.6 and 4 are also included).
+
+### What changed
+
+- Added `Currency::TermZeroMultisigUnlockStatus` (`Valid`, `NotYetUnlocked`, `InvalidTimestampUnlock`), `Currency::hasTermZeroMultisigInput`, and `Currency::checkTermZeroMultisigUnlock(tx, blockHeight)` in `src/CryptoNoteCore/Currency.h` and `src/CryptoNoteCore/Currency.cpp`:
+  - Gated inclusively on `isUpgradeV9Active(blockHeight)` (`DEC-0014`); pre-V9 behavior is unchanged.
+  - Applies only when `!is_coinbase(tx)`, `tx.unlockTime != 0`, and at least one `MultisignatureInput` has `term == 0` (so mixed `term > 0` + `term == 0` or `KeyInput` + `term == 0` spends cannot bypass the gate, while pure key-input, coinbase, and `term > 0` deposit spends stay untouched).
+  - Enforces exact containing-block height `blockHeight >= tx.unlockTime` with no `lockedTxAllowedDeltaBlocks` slack and no `time()` dependency.
+  - Rejects timestamp-style values (`tx.unlockTime >= m_maxBlockHeight`) on this path as `InvalidTimestampUnlock`.
+- Enforced the check inside the core input walk `Blockchain::checkTransactionInputs` (`src/CryptoNoteCore/Blockchain.h`, `src/CryptoNoteCore/Blockchain.cpp`):
+  - Propagated `bool *isNotYetUnlocked` so `Blockchain::checkTransactionInputs(tx, maxUsedBlock, lastFailed)` skips assigning `lastFailed = tail` when a spend is only `NotYetUnlocked`, while still caching permanent failures (`InvalidTimestampUnlock`, bad signatures, etc.) in `lastFailed`.
+  - Held `m_blockchain_lock` across the wrapper and added a height-dependent unlock recheck on the cached-`maxUsedBlock` fast path so a pre-V9 or pre-reorg `maxUsedBlock` entry cannot bypass the V9 unlock gate.
+- Aligned pool admission and template construction in `src/CryptoNoteCore/TransactionPool.cpp`:
+  - `tx_memory_pool::add_tx` (`!keptByBlock`) refuses not-yet-unlocked and timestamp-style term-0 spends cleanly instead of storing them; `keptByBlock` stays allowed for reorg `saveTransactions` safety.
+  - `tx_memory_pool::fill_block_template` skips any pooled transaction whose `checkTermZeroMultisigUnlock(txd.tx, height) != Valid`.
+- Added unit tests `UpgradeV9TermZeroUnlock.CurrencyUnlockClassification`, `UpgradeV9TermZeroUnlock.PoolAdmissionTemplateAndReorgSafety`, and `UpgradeV9TermZeroUnlock.BlockchainCoreWalkAndLastFailedNotPoisoned` (end-to-end real `Blockchain` with signed 2-of-2 term-0 multisig escrow, real `pushBlock`, `lastFailed` preservation, `maxUsedBlock` cache guard, exact height boundary, timestamp rejection, and key-input + `term > 0` controls) in `tests/UnitTests/TransactionPool.cpp`.
+- Marked slice 3.5 ✅ in [roadmap.md](roadmap.md) and updated [multisig-term0-unlock.md](multisig-term0-unlock.md) and [v9-impact.md](v9-impact.md).
+
+### Checks
+
+- `./build/tests/unit_tests --gtest_filter="UpgradeV9*:CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate"`: 10/10 passed (45 ms).
+- `cmake --build build --target ConcealDaemon ConcealWallet ConcealWalletd ConcealOptimizer UnitTests -j$(nproc --ignore=2)`: built cleanly.
+- `ctest --test-dir build -R "^UnitTests$" --output-on-failure`: 1/1 passed (100%, 84.28 s).
+
+### Next
+
+Proceed to **slice 3.6** (multisig output validation, [multisig-output-validation.md](multisig-output-validation.md)) on the same V9 height. Keep V9 unreleased until slices 3.6 and 4 are complete.

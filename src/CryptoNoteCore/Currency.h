@@ -169,7 +169,16 @@ namespace cn
     uint64_t getTransactionAllInputsAmount(const Transaction &tx, uint32_t height) const;
     bool getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height) const;
     uint64_t getTransactionFee(const Transaction &tx, uint32_t height) const;
+    enum class TermZeroMultisigUnlockStatus
+    {
+      Valid,
+      NotYetUnlocked,
+      InvalidTimestampUnlock
+    };
+
     static bool isTermZeroMultisigSpend(const Transaction &tx);
+    static bool hasTermZeroMultisigInput(const Transaction &tx);
+    TermZeroMultisigUnlockStatus checkTermZeroMultisigUnlock(const Transaction &tx, uint64_t blockHeight) const;
     bool isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut = nullptr) const;
     size_t maxBlockCumulativeSize(uint64_t height) const;
 

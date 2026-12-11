@@ -1,8 +1,8 @@
 # Term-0 multisig spend unlock (slice 3.5)
 
-Status: not started. Last updated 2026-12-09, because shared V9 heights were chosen ([DEC-0014](DECISIONS.md)). Last updated 2026-12-05.
+Status: implemented and verified (2026-12-10). Last updated 2026-12-10, because slice 3.5 was implemented in `Currency`, `Blockchain`, and `TransactionPool` and verified with unit tests ([progress-v9.md](progress-v9.md)). Previously updated 2026-12-09 for shared V9 heights ([DEC-0014](DECISIONS.md)) and 2026-12-05.
 
-This slice shares the same future upgrade height as slices 3, 3.6 and 4. Heights chosen; no code change yet.
+This slice shares the same future upgrade height as slices 3, 3.6 and 4. Do not release the V9 heights until slices 3.6 and 4 are also included.
 
 Roadmap: [roadmap.md](roadmap.md) slice 3.5. Impact map: [v9-impact.md](v9-impact.md) section C.
 

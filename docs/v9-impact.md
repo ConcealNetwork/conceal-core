@@ -1,6 +1,6 @@
 # V9 impact map (slices 3, 3.5, 3.6, 4)
 
-Status: living inventory. Last updated 2026-12-10, because the slice 4 comparison note is recorded in [progress-v9.md](progress-v9.md).
+Status: living inventory. Last updated 2026-12-10, because slice 3.5 (term-0 multisig spend unlock) is implemented and verified ([progress-v9.md](progress-v9.md)).
 
 Track every site that must change, inherit, or stay untouched for the shared V9 fork. Adjust rows as each slice lands. Heights: [DEC-0014](DECISIONS.md). Roadmap: [roadmap.md](roadmap.md). Detail notes: [multisig-term0-unlock.md](multisig-term0-unlock.md), [multisig-output-validation.md](multisig-output-validation.md).
 
@@ -76,9 +76,9 @@ Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until
 
 | Status | Rule | Symbol / site | File | Notes |
 | --- | --- | --- | --- | --- |
-| planned | unlock gate | core input walk (`checkTransactionInputs` / related) | `src/CryptoNoteCore/Blockchain.cpp` | At least one `MultisignatureInput` with `term == 0` and `unlockTime != 0` |
-| planned | unlock compare | height of containing block ≥ `unlockTime` | same | No `time()`; no `lockedTxAllowedDeltaBlocks` slack; height-style only |
-| planned | pool / `lastFailed` | wrapper that sets `lastFailed` | `src/CryptoNoteCore/Blockchain.cpp` | Not-yet-unlocked must not stick in `lastFailed` |
+| done | unlock gate | `Currency::hasTermZeroMultisigInput`, `Currency::checkTermZeroMultisigUnlock`, core `Blockchain::checkTransactionInputs` walk | `src/CryptoNoteCore/Currency.h`, `.cpp`, `Blockchain.h`, `.cpp` | Active at/after V9 when `unlockTime != 0` and at least one `MultisignatureInput` has `term == 0`; `KeyInput`-only and `term > 0` spends unchanged |
+| done | unlock compare | `blockHeight >= tx.unlockTime`, `tx.unlockTime < m_maxBlockHeight` | `src/CryptoNoteCore/Currency.cpp` | Exact height comparison; no `time()`; no `lockedTxAllowedDeltaBlocks` slack; timestamp-style (`>= maxBlockHeight`) rejected as `InvalidTimestampUnlock` |
+| done | pool / `lastFailed` | `Blockchain::checkTransactionInputs(..., lastFailed)` (`isNotYetUnlocked` + `maxUsedBlock` cache guard), `tx_memory_pool::add_tx` (`!keptByBlock`), `fill_block_template` | `src/CryptoNoteCore/Blockchain.cpp`, `TransactionPool.cpp` | `NotYetUnlocked` never stored in `lastFailed`; cached `maxUsedBlock` cannot bypass V9 unlock; `keptByBlock` stays safe for reorg `saveTransactions`; `UpgradeV9TermZeroUnlock.*` 3/3 passed 2026-12-10 |
 | leave | funding maturity | `validateInput` deposit `term != 0` path | `Blockchain.cpp` | Unchanged for this slice’s unlock rule |
 | leave | wallet builders | deposit create/withdraw | wallet sources | Stay `unlockTime == 0` |
 
@@ -119,7 +119,7 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | done | slice 3 (rule 1) | `UpgradeV9ZeroOutputs.*` (`tests/UnitTests/TransactionPool.cpp`) | Zero outputs: accept `< V9`, reject `>= V9`, coinbase excluded, template skips at V9, `keptByBlock` safe; 2/2 passed 2026-12-09 |
 | done | slice 3 (rule 2) | `UpgradeV9TermZeroFee.*` (`tests/UnitTests/TransactionPool.cpp`) | Term-0 fee floor: accept `< V9`, reject `< minimumFeeV2` at/after V9, deposit withdrawal & key-only unchanged, relay & template & `keptByBlock` covered; 2/2 passed 2026-12-10 |
 | done | slice 3 (rule 3) | `UpgradeV9PrettyAmounts.*` (`tests/UnitTests/TransactionPool.cpp`) | Pretty key amounts: accept `< V9`, reject non-pretty `KeyOutput` at/after V9 (incl. coinbase), keep `MultisignatureOutput` exempt, pool admission & template skip & `keptByBlock` covered; 2/2 passed 2026-12-10 |
-| planned | slice 3.5 | pre/post fork unlock | Key inputs and `term > 0` unchanged; no `lastFailed` stick |
+| done | slice 3.5 | `UpgradeV9TermZeroUnlock.*` (`tests/UnitTests/TransactionPool.cpp`) | Pre/post V9 unlock classification, exact height boundary (no 1-block slack), timestamp rejection, mixed inputs, `KeyInput`/`term > 0` unchanged, real `Blockchain` `pushBlock`, `lastFailed` non-poisoning, `maxUsedBlock` cache guard, `keptByBlock` safety; 3/3 passed 2026-12-10 |
 | planned | slice 3.6 | pre/post fork outs | Key outs / valid multisig / deposits unchanged |
 | planned | slice 4 | v3/v4 compare + lock-height switch | Month count stays integer |
 | done | sync | pre-upgrade chain incl. slice 0 tx | Isolated `conceal-daemon` synced to mainnet height 2218071; `getrawtransactionsbyheights` height 2207851 returned `status: OK`, `tx_count: 5`, `missed_txs: []`, slice 0 tx (`vout: 0`, `output_indexes: []`, `fee: 100000`) verified 2026-12-10 |
@@ -135,3 +135,4 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | 2026-12-09 | Section B rule 1 (zero outputs) verified (`UpgradeV9ZeroOutputs.*` 2/2 passed). Coded Section B rule 2 (term-0 multisig fee floor + V9 pool relay alignment); awaiting build/test. |
 | 2026-12-10 | Section B rule 2 (term-0 multisig fee floor) and rule 3 (pretty key output amounts via `is_valid_decomposed_amount`) verified (7/7 V9 unit tests passed). |
 | 2026-12-10 | Built all 4 binaries + `UnitTests`, `ctest -R "^UnitTests$"` 100% passed, and isolated `conceal-daemon` synced to mainnet height 2218071 serving height 2207851 slice 0 tx (`status: OK`, `missed_txs: []`). Slice 3 closed. |
+| 2026-12-10 | Section C (slice 3.5 term-0 multisig spend unlock) implemented in `Currency`, `Blockchain`, and `TransactionPool`; `UpgradeV9TermZeroUnlock.*` (3/3), all 4 binaries, and full `ctest -R "^UnitTests$"` passed. Slice 3.5 closed. |

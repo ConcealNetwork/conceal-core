@@ -12,8 +12,10 @@
 
 #include "SecureTempDirectory.h"
 
+#include "Common/StringTools.h"
 #include "CryptoNoteCore/Account.h"
 #include "CryptoNoteCore/Blockchain.h"
+#include "CryptoNoteCore/Checkpoints.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteCore/Currency.h"
@@ -1412,4 +1414,513 @@ TEST(UpgradeV9PrettyAmounts, PoolAdmissionTemplateAndReorgSafety) {
   ASSERT_TRUE(pool.add_tx(reorgTx, tvc, true, v9Height));
   ASSERT_FALSE(tvc.m_verification_failed);
   ASSERT_TRUE(tvc.m_added_to_pool);
+}
+
+TEST(UpgradeV9TermZeroUnlock, CurrencyUnlockClassification) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger).upgradeHeightV9(v9Height).currency();
+
+  auto makeMultisigSpend = [&](uint32_t term, uint64_t unlockTime) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    tx.unlockTime = unlockTime;
+    tx.inputs.push_back(MultisignatureInput{10000, 1, 0, term});
+    tx.outputs.push_back(TransactionOutput{10000 - currency.minimumFeeV2(), KeyOutput{}});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  using Status = Currency::TermZeroMultisigUnlockStatus;
+
+  // Term-0 multisig spend with height-style unlockTime = v9Height + 5.
+  Transaction heightLocked = makeMultisigSpend(0, v9Height + 5);
+  ASSERT_TRUE(Currency::hasTermZeroMultisigInput(heightLocked));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(heightLocked, v9Height - 1));
+  ASSERT_EQ(Status::NotYetUnlocked, currency.checkTermZeroMultisigUnlock(heightLocked, v9Height));
+  // Exact height comparison: no lockedTxAllowedDeltaBlocks (1-block) slack.
+  ASSERT_EQ(Status::NotYetUnlocked, currency.checkTermZeroMultisigUnlock(heightLocked, v9Height + 4));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(heightLocked, v9Height + 5));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(heightLocked, v9Height + 6));
+
+  // Term-0 multisig spend with unlockTime == 0 stays valid at V9+.
+  Transaction immediateSpend = makeMultisigSpend(0, 0);
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(immediateSpend, v9Height));
+
+  // Timestamp-style unlockTime (>= maxBlockHeight) is accepted pre-V9 and invalid at/after V9.
+  Transaction boundaryTimestamp = makeMultisigSpend(0, currency.maxBlockHeight());
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(boundaryTimestamp, v9Height - 1));
+  ASSERT_EQ(Status::InvalidTimestampUnlock, currency.checkTermZeroMultisigUnlock(boundaryTimestamp, v9Height));
+
+  Transaction unixTimestamp = makeMultisigSpend(0, currency.maxBlockHeight() + 1000000);
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(unixTimestamp, v9Height - 1));
+  ASSERT_EQ(Status::InvalidTimestampUnlock, currency.checkTermZeroMultisigUnlock(unixTimestamp, v9Height));
+
+  // Highest height-style value (maxBlockHeight - 1) is NotYetUnlocked, not InvalidTimestampUnlock.
+  Transaction maxHeightStyle = makeMultisigSpend(0, currency.maxBlockHeight() - 1);
+  ASSERT_EQ(Status::NotYetUnlocked, currency.checkTermZeroMultisigUnlock(maxHeightStyle, v9Height));
+
+  // Mixed deposit (term > 0) + term == 0 multisig input still triggers the term-0 unlock gate.
+  Transaction mixedMsig = makeMultisigSpend(21900, v9Height + 5);
+  mixedMsig.inputs.push_back(MultisignatureInput{5000, 1, 1, 0});
+  mixedMsig.signatures.push_back(std::vector<crypto::Signature>(1));
+  ASSERT_TRUE(Currency::hasTermZeroMultisigInput(mixedMsig));
+  ASSERT_EQ(Status::NotYetUnlocked, currency.checkTermZeroMultisigUnlock(mixedMsig, v9Height + 4));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(mixedMsig, v9Height + 5));
+
+  // Mixed KeyInput + term == 0 multisig input triggers the term-0 unlock gate.
+  Transaction mixedKeyAndMsig = makeMultisigSpend(0, v9Height + 5);
+  KeyInput keyIn = boost::value_initialized<KeyInput>();
+  keyIn.amount = 5000;
+  keyIn.outputIndexes = {0};
+  mixedKeyAndMsig.inputs.push_back(keyIn);
+  mixedKeyAndMsig.signatures.push_back(std::vector<crypto::Signature>(1));
+  ASSERT_TRUE(Currency::hasTermZeroMultisigInput(mixedKeyAndMsig));
+  ASSERT_EQ(Status::NotYetUnlocked, currency.checkTermZeroMultisigUnlock(mixedKeyAndMsig, v9Height + 4));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(mixedKeyAndMsig, v9Height + 5));
+
+  // Pure term > 0 deposit spend is unaffected (both height-style and timestamp-style unlockTime).
+  Transaction depositHeightLocked = makeMultisigSpend(21900, v9Height + 5);
+  Transaction depositTimestampLocked = makeMultisigSpend(21900, currency.maxBlockHeight() + 1000);
+  ASSERT_FALSE(Currency::hasTermZeroMultisigInput(depositHeightLocked));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(depositHeightLocked, v9Height));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(depositTimestampLocked, v9Height));
+
+  // Pure KeyInput transaction is unaffected (both height-style and timestamp-style unlockTime).
+  Transaction keyOnlyHeight = boost::value_initialized<Transaction>();
+  keyOnlyHeight.version = TRANSACTION_VERSION_1;
+  keyOnlyHeight.unlockTime = v9Height + 5;
+  keyOnlyHeight.inputs.push_back(keyIn);
+  keyOnlyHeight.outputs.push_back(TransactionOutput{4000, KeyOutput{}});
+  keyOnlyHeight.signatures.push_back(std::vector<crypto::Signature>(1));
+  ASSERT_FALSE(Currency::hasTermZeroMultisigInput(keyOnlyHeight));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(keyOnlyHeight, v9Height));
+
+  Transaction keyOnlyTimestamp = keyOnlyHeight;
+  keyOnlyTimestamp.unlockTime = currency.maxBlockHeight() + 1000;
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(keyOnlyTimestamp, v9Height));
+
+  // Coinbase transaction is unaffected.
+  Transaction coinbase = boost::value_initialized<Transaction>();
+  coinbase.version = TRANSACTION_VERSION_1;
+  coinbase.unlockTime = v9Height + 10;
+  coinbase.inputs.push_back(BaseInput{v9Height});
+  coinbase.outputs.push_back(TransactionOutput{6000000, KeyOutput{}});
+  ASSERT_FALSE(Currency::hasTermZeroMultisigInput(coinbase));
+  ASSERT_EQ(Status::Valid, currency.checkTermZeroMultisigUnlock(coinbase, v9Height));
+}
+
+TEST(UpgradeV9TermZeroUnlock, PoolAdmissionTemplateAndReorgSafety) {
+  const uint32_t v8Height = 100;
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger)
+    .upgradeHeightV8(v8Height)
+    .upgradeHeightV9(v9Height)
+    .currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+
+  auto makeMsigTx = [&](uint32_t term, uint64_t unlockTime, uint32_t outputIndex) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    tx.unlockTime = unlockTime;
+    tx.inputs.push_back(MultisignatureInput{10000, 1, outputIndex, term});
+    crypto::PublicKey outKey;
+    crypto::SecretKey outSecret;
+    crypto::generate_keys(outKey, outSecret);
+    tx.outputs.push_back(TransactionOutput{10000 - currency.minimumFeeV2(), KeyOutput{outKey}});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  // Pre-V9: both height-locked and timestamp-locked term-0 spends are admitted and templated.
+  Transaction preV9HeightLocked = makeMsigTx(0, v9Height + 2, 1);
+  Transaction preV9TimestampLocked = makeMsigTx(0, currency.maxBlockHeight() + 500, 2);
+
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(preV9HeightLocked, tvc, false, v9Height - 1));
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(preV9TimestampLocked, tvc, false, v9Height - 1));
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  Block preBlock;
+  size_t totalSize = 0;
+  uint64_t totalFee = 0;
+  uint32_t preHeight = v9Height - 1;
+  ASSERT_TRUE(pool.fill_block_template(preBlock, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, preHeight));
+  ASSERT_EQ(2u, preBlock.transactionHashes.size());
+
+  // At V9 and at unlockTime - 1 (no 1-block slack): template skips both.
+  Block v9Block;
+  uint32_t atV9Height = v9Height;
+  ASSERT_TRUE(pool.fill_block_template(v9Block, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, atV9Height));
+  ASSERT_TRUE(v9Block.transactionHashes.empty());
+
+  Block beforeUnlockBlock;
+  uint32_t beforeUnlockHeight = v9Height + 1;
+  ASSERT_TRUE(pool.fill_block_template(beforeUnlockBlock, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, beforeUnlockHeight));
+  ASSERT_TRUE(beforeUnlockBlock.transactionHashes.empty());
+
+  // At exact unlockTime (v9Height + 2): template includes the height-locked tx and still skips timestamp-style.
+  Block atUnlockBlock;
+  uint32_t atUnlockHeight = v9Height + 2;
+  ASSERT_TRUE(pool.fill_block_template(atUnlockBlock, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, atUnlockHeight));
+  ASSERT_EQ(1u, atUnlockBlock.transactionHashes.size());
+  ASSERT_EQ(getObjectHash(preV9HeightLocked), atUnlockBlock.transactionHashes[0]);
+
+  // At V9: pool admission rejects not-yet-unlocked and timestamp-style term-0 spends.
+  Transaction atV9NotYetUnlocked = makeMsigTx(0, v9Height + 1, 3);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_FALSE(pool.add_tx(atV9NotYetUnlocked, tvc, false, v9Height));
+  ASSERT_TRUE(tvc.m_verification_failed);
+  ASSERT_FALSE(tvc.m_added_to_pool);
+
+  Transaction atV9Timestamp = makeMsigTx(0, currency.maxBlockHeight(), 4);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_FALSE(pool.add_tx(atV9Timestamp, tvc, false, v9Height));
+  ASSERT_TRUE(tvc.m_verification_failed);
+  ASSERT_FALSE(tvc.m_added_to_pool);
+
+  // At V9: exact unlockTime == height and unlockTime == 0 are admitted and relayed.
+  Transaction atV9ExactUnlock = makeMsigTx(0, v9Height, 5);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(atV9ExactUnlock, tvc, false, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+  ASSERT_TRUE(tvc.m_should_be_relayed);
+
+  Transaction atV9ZeroUnlock = makeMsigTx(0, 0, 6);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(atV9ZeroUnlock, tvc, false, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+  ASSERT_TRUE(tvc.m_should_be_relayed);
+
+  // At V9: deposit withdrawal (term > 0) and KeyInput tx with future/timestamp unlockTime stay admitted.
+  Transaction depositWithFutureUnlock = makeMsigTx(21900, v9Height + 50, 7);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(depositWithFutureUnlock, tvc, false, v9Height));
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  Transaction keyTxWithFutureUnlock = boost::value_initialized<Transaction>();
+  keyTxWithFutureUnlock.version = TRANSACTION_VERSION_1;
+  keyTxWithFutureUnlock.unlockTime = currency.maxBlockHeight() + 1000;
+  KeyInput keyIn = boost::value_initialized<KeyInput>();
+  keyIn.amount = 10000;
+  keyIn.outputIndexes = {0};
+  keyIn.keyImage.data[0] = 0x55;
+  keyTxWithFutureUnlock.inputs.push_back(keyIn);
+  crypto::PublicKey keyOutPub;
+  crypto::SecretKey keyOutSec;
+  crypto::generate_keys(keyOutPub, keyOutSec);
+  keyTxWithFutureUnlock.outputs.push_back(TransactionOutput{10000 - currency.minimumFeeV2(), KeyOutput{keyOutPub}});
+  keyTxWithFutureUnlock.signatures.push_back(std::vector<crypto::Signature>(1));
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(keyTxWithFutureUnlock, tvc, false, v9Height));
+  ASSERT_TRUE(tvc.m_added_to_pool);
+
+  // At V9: reorg rollback (keptByBlock = true) stays accepted so saveTransactions never throws.
+  Transaction reorgTx = makeMsigTx(0, v9Height + 50, 8);
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(reorgTx, tvc, true, v9Height));
+  ASSERT_FALSE(tvc.m_verification_failed);
+  ASSERT_TRUE(tvc.m_added_to_pool);
+}
+
+TEST(UpgradeV9TermZeroUnlock, BlockchainCoreWalkAndLastFailedNotPoisoned) {
+  const uint32_t v9Height = 14;
+  const uint32_t refundUnlockHeight = 16;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger)
+    .depositMinAmount(1)
+    .depositMinTerm(1)
+    .upgradeHeightV9(v9Height)
+    .currency();
+
+  boost::filesystem::path dataDir;
+  ASSERT_NO_THROW(dataDir = unit_test::createSecureTempDirectory("ccx-v9-msig-unlock-"));
+  struct DirCleanup {
+    boost::filesystem::path path;
+    ~DirCleanup() {
+      boost::system::error_code ec;
+      boost::filesystem::remove_all(path, ec);
+    }
+  } cleanup{dataDir};
+
+  class ForwardingValidator : public cn::ITransactionValidator {
+  public:
+    cn::Blockchain* blockchain = nullptr;
+    bool checkTransactionInputs(const cn::Transaction& tx, BlockInfo& maxUsedBlock) override {
+      return blockchain->checkTransactionInputs(tx, maxUsedBlock);
+    }
+    bool checkTransactionInputs(const cn::Transaction& tx, BlockInfo& maxUsedBlock, BlockInfo& lastFailed) override {
+      return blockchain->checkTransactionInputs(tx, maxUsedBlock, lastFailed);
+    }
+    bool haveSpentKeyImages(const cn::Transaction& tx) override {
+      return blockchain->haveSpentKeyImages(tx);
+    }
+    bool checkTransactionSize(size_t blobSize) override {
+      return blockchain->checkTransactionSize(blobSize);
+    }
+  };
+
+  ForwardingValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+  Blockchain blockchain(currency, pool, logger, false, false);
+  validator.blockchain = &blockchain;
+
+  ASSERT_TRUE(pool.init(dataDir.string()));
+  ASSERT_TRUE(blockchain.init(dataDir.string(), false, false));
+
+  AccountBase miner;
+  miner.generate();
+
+  const uint64_t baseTimestamp = static_cast<uint64_t>(time(nullptr)) - 30 * currency.difficultyTarget();
+  auto makeEmptyBlock = [&](uint32_t height, uint64_t fee = 0, size_t txsSize = 0) {
+    Block b = boost::value_initialized<Block>();
+    b.majorVersion = blockchain.get_block_major_version_for_height(height);
+    b.minorVersion = BLOCK_MINOR_VERSION_0;
+    b.previousBlockHash = blockchain.getTailId();
+    b.timestamp = baseTimestamp + height * currency.difficultyTarget();
+    EXPECT_TRUE(currency.constructMinerTx(
+      height, 0, blockchain.getCoinsInCirculation(), txsSize, fee,
+      miner.getAccountKeys().address, b.baseTransaction, BinaryArray(), 11));
+    return b;
+  };
+
+  auto pushCheckpointedBlock = [&](const Block& b, block_verification_context& bvc) {
+    const uint32_t h = blockchain.getCurrentBlockchainHeight();
+    Checkpoints cp(logger);
+    EXPECT_TRUE(cp.add_checkpoint(h, common::podToHex(get_block_hash(b))));
+    blockchain.setCheckpoints(std::move(cp));
+    bvc = boost::value_initialized<block_verification_context>();
+    const bool ok = blockchain.addNewBlock(b, bvc);
+    // Clear checkpoints immediately so subsequent checkTransactionInputs calls
+    // exercise full signature verification outside any checkpoint zone.
+    blockchain.setCheckpoints(Checkpoints(logger));
+    return ok;
+  };
+
+  // Block 1 (pre-V9): fund a 2-of-2 term-0 multisig escrow output, a second 1-of-1 term-0 output,
+  // a 1-of-1 term-1 deposit output, and keep a KeyOutput for a key-input control check.
+  crypto::PublicKey escrowPub1, escrowPub2, preV9MsigPub, depositPub;
+  crypto::SecretKey escrowSec1, escrowSec2, preV9MsigSec, depositSec;
+  crypto::generate_keys(escrowPub1, escrowSec1);
+  crypto::generate_keys(escrowPub2, escrowSec2);
+  crypto::generate_keys(preV9MsigPub, preV9MsigSec);
+  crypto::generate_keys(depositPub, depositSec);
+
+  Block fundingBlock = makeEmptyBlock(1);
+  ASSERT_FALSE(fundingBlock.baseTransaction.outputs.empty());
+  uint64_t totalReward = 0;
+  for (const auto& out : fundingBlock.baseTransaction.outputs) {
+    totalReward += out.amount;
+  }
+  const uint64_t escrowAmount = 100000;
+  const uint64_t preV9MsigAmount = 200000;
+  const uint64_t depositAmount = 300000;
+  ASSERT_GT(totalReward, escrowAmount + preV9MsigAmount + depositAmount + 100000);
+  const uint64_t keyOutAmount = totalReward - escrowAmount - preV9MsigAmount - depositAmount;
+
+  crypto::PublicKey txPubKey = getTransactionPublicKeyFromExtra(fundingBlock.baseTransaction.extra);
+  crypto::KeyDerivation derivation;
+  ASSERT_TRUE(crypto::generate_key_derivation(txPubKey, miner.getAccountKeys().viewSecretKey, derivation));
+  crypto::PublicKey minerOutPub;
+  crypto::SecretKey minerOutSec;
+  ASSERT_TRUE(crypto::derive_public_key(derivation, 3, miner.getAccountKeys().address.spendPublicKey, minerOutPub));
+  crypto::derive_secret_key(derivation, 3, miner.getAccountKeys().spendSecretKey, minerOutSec);
+
+  fundingBlock.baseTransaction.version = TRANSACTION_VERSION_2;
+  fundingBlock.baseTransaction.outputs.clear();
+  fundingBlock.baseTransaction.outputs.push_back(
+    TransactionOutput{escrowAmount, MultisignatureOutput{{escrowPub1, escrowPub2}, 2, 0}});
+  fundingBlock.baseTransaction.outputs.push_back(
+    TransactionOutput{preV9MsigAmount, MultisignatureOutput{{preV9MsigPub}, 1, 0}});
+  fundingBlock.baseTransaction.outputs.push_back(
+    TransactionOutput{depositAmount, MultisignatureOutput{{depositPub}, 1, 1}});
+  fundingBlock.baseTransaction.outputs.push_back(
+    TransactionOutput{keyOutAmount, KeyOutput{minerOutPub}});
+
+  block_verification_context bvc;
+  ASSERT_TRUE(pushCheckpointedBlock(fundingBlock, bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(2u, blockchain.getCurrentBlockchainHeight());
+
+  // Advance chain past block 1's minedMoneyUnlockWindow (1 + 10 = 11) so block 1 outputs are spendable.
+  while (blockchain.getCurrentBlockchainHeight() < 12u) {
+    const uint32_t h = blockchain.getCurrentBlockchainHeight();
+    ASSERT_TRUE(pushCheckpointedBlock(makeEmptyBlock(h), bvc));
+    ASSERT_TRUE(bvc.m_added_to_main_chain);
+  }
+  ASSERT_EQ(12u, blockchain.getCurrentBlockchainHeight());
+
+  auto makeSignedMsigSpend = [&](uint64_t amount, uint32_t term, uint64_t unlockTime,
+                                 const std::vector<std::pair<crypto::PublicKey, crypto::SecretKey>>& signers) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    tx.unlockTime = unlockTime;
+    tx.inputs.push_back(MultisignatureInput{amount, static_cast<uint8_t>(signers.size()), 0, term});
+    crypto::PublicKey outKey;
+    crypto::SecretKey outSec;
+    crypto::generate_keys(outKey, outSec);
+    // Pretty KeyOutput amount (10000) so V9 output checks pass cleanly too.
+    tx.outputs.push_back(TransactionOutput{10000, KeyOutput{outKey}});
+    const crypto::Hash prefixHash = getObjectHash(*static_cast<const TransactionPrefix*>(&tx));
+    std::vector<crypto::Signature> sigs(signers.size());
+    for (size_t i = 0; i < signers.size(); ++i) {
+      crypto::generate_signature(prefixHash, signers[i].first, signers[i].second, sigs[i]);
+    }
+    tx.signatures.push_back(std::move(sigs));
+    return tx;
+  };
+
+  // Pre-signed 2-of-2 escrow refund targeting refundUnlockHeight (16).
+  Transaction refundTx = makeSignedMsigSpend(
+    escrowAmount, 0, refundUnlockHeight,
+    {{escrowPub1, escrowSec1}, {escrowPub2, escrowSec2}});
+
+  // Timestamp-style term-0 spend (>= maxBlockHeight).
+  Transaction timestampTx = makeSignedMsigSpend(
+    escrowAmount, 0, currency.maxBlockHeight() + 1000,
+    {{escrowPub1, escrowSec1}, {escrowPub2, escrowSec2}});
+
+  // Pre-V9 (height 12): both future-locked and timestamp-locked term-0 spends validate and can be mined.
+  BlockInfo preV9CachedMaxUsed;
+  ASSERT_TRUE(blockchain.checkTransactionInputs(refundTx, preV9CachedMaxUsed));
+  ASSERT_FALSE(preV9CachedMaxUsed.empty());
+
+  BlockInfo preV9TimestampMaxUsed;
+  ASSERT_TRUE(blockchain.checkTransactionInputs(timestampTx, preV9TimestampMaxUsed));
+  ASSERT_FALSE(preV9TimestampMaxUsed.empty());
+
+  // Mine a future-locked term-0 spend into pre-V9 block 12 (proves pre-fork consensus is unchanged).
+  Transaction preV9MinedFutureSpend = makeSignedMsigSpend(
+    preV9MsigAmount, 0, refundUnlockHeight + 100, {{preV9MsigPub, preV9MsigSec}});
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(preV9MinedFutureSpend, tvc, false, 12));
+  Block preV9Block = makeEmptyBlock(
+    12, preV9MsigAmount - 10000, getObjectBinarySize(preV9MinedFutureSpend));
+  preV9Block.transactionHashes.push_back(getObjectHash(preV9MinedFutureSpend));
+  ASSERT_TRUE(pushCheckpointedBlock(preV9Block, bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(13u, blockchain.getCurrentBlockchainHeight());
+
+  // Push empty block 13 so next height is 14 (== v9Height).
+  ASSERT_TRUE(pushCheckpointedBlock(makeEmptyBlock(13), bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(v9Height, blockchain.getCurrentBlockchainHeight());
+
+  // At V9 (height 4 < refundUnlockHeight 6):
+  // 1. Not-yet-unlocked refund fails checkTransactionInputs and MUST NOT poison lastFailed.
+  BlockInfo maxUsedBlock;
+  BlockInfo lastFailed;
+  ASSERT_FALSE(blockchain.checkTransactionInputs(refundTx, maxUsedBlock, lastFailed));
+  ASSERT_TRUE(lastFailed.empty());
+
+  // 2. A cached pre-V9 maxUsedBlock MUST NOT bypass the V9 unlock check (nor poison lastFailed).
+  BlockInfo cachedLastFailed;
+  ASSERT_FALSE(blockchain.checkTransactionInputs(refundTx, preV9CachedMaxUsed, cachedLastFailed));
+  ASSERT_TRUE(cachedLastFailed.empty());
+  ASSERT_FALSE(blockchain.checkTransactionInputs(timestampTx, preV9TimestampMaxUsed, cachedLastFailed));
+
+  // 3. Timestamp-style term-0 spend fails and DOES record lastFailed (permanently invalid at V9+).
+  BlockInfo tsMaxUsed;
+  BlockInfo tsLastFailed;
+  ASSERT_FALSE(blockchain.checkTransactionInputs(timestampTx, tsMaxUsed, tsLastFailed));
+  ASSERT_FALSE(tsLastFailed.empty());
+
+  // 4. Genuine invalid signature (with unlockTime == 0) still records lastFailed.
+  Transaction badSigTx = makeSignedMsigSpend(
+    escrowAmount, 0, 0, {{escrowPub1, escrowSec1}, {escrowPub2, escrowSec2}});
+  badSigTx.signatures[0][0].data[0] ^= 0xff;
+  BlockInfo badSigMaxUsed;
+  BlockInfo badSigLastFailed;
+  ASSERT_FALSE(blockchain.checkTransactionInputs(badSigTx, badSigMaxUsed, badSigLastFailed));
+  ASSERT_FALSE(badSigLastFailed.empty());
+
+  // 5. Block at height 4 containing the not-yet-unlocked refundTx is rejected by consensus pushBlock.
+  tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(refundTx, tvc, true, v9Height));
+  Block earlyBlock = makeEmptyBlock(v9Height, escrowAmount - 10000, getObjectBinarySize(refundTx));
+  earlyBlock.transactionHashes.push_back(getObjectHash(refundTx));
+  ASSERT_FALSE(pushCheckpointedBlock(earlyBlock, bvc));
+  ASSERT_TRUE(bvc.m_verification_failed);
+  ASSERT_EQ(v9Height, blockchain.getCurrentBlockchainHeight());
+
+  // 6. Control: term > 0 deposit spend and KeyInput spend with future/timestamp unlockTime still pass at V9!
+  Transaction depositFutureSpend = makeSignedMsigSpend(
+    depositAmount, 1, refundUnlockHeight + 50, {{depositPub, depositSec}});
+  BlockInfo depositMaxUsed;
+  BlockInfo depositLastFailed;
+  ASSERT_TRUE(blockchain.checkTransactionInputs(depositFutureSpend, depositMaxUsed, depositLastFailed));
+
+  Transaction depositTsSpend = makeSignedMsigSpend(
+    depositAmount, 1, currency.maxBlockHeight() + 500, {{depositPub, depositSec}});
+  depositMaxUsed.clear();
+  ASSERT_TRUE(blockchain.checkTransactionInputs(depositTsSpend, depositMaxUsed, depositLastFailed));
+
+  Transaction keyFutureSpend = boost::value_initialized<Transaction>();
+  keyFutureSpend.version = TRANSACTION_VERSION_1;
+  keyFutureSpend.unlockTime = refundUnlockHeight + 50;
+  KeyInput keyIn = boost::value_initialized<KeyInput>();
+  keyIn.amount = keyOutAmount;
+  keyIn.outputIndexes = {0};
+  crypto::generate_key_image(minerOutPub, minerOutSec, keyIn.keyImage);
+  keyFutureSpend.inputs.push_back(keyIn);
+  crypto::PublicKey destPub;
+  crypto::SecretKey destSec;
+  crypto::generate_keys(destPub, destSec);
+  keyFutureSpend.outputs.push_back(TransactionOutput{10000, KeyOutput{destPub}});
+  const crypto::Hash keyPrefixHash = getObjectHash(*static_cast<const TransactionPrefix*>(&keyFutureSpend));
+  std::vector<const crypto::PublicKey*> keyRing = {&minerOutPub};
+  std::vector<crypto::Signature> keySigs(1);
+  crypto::generate_ring_signature(keyPrefixHash, keyIn.keyImage, keyRing, minerOutSec, 0, keySigs.data());
+  keyFutureSpend.signatures.push_back(std::move(keySigs));
+  BlockInfo keyMaxUsed;
+  BlockInfo keyLastFailed;
+  ASSERT_TRUE(blockchain.checkTransactionInputs(keyFutureSpend, keyMaxUsed, keyLastFailed));
+
+  // Push empty block 14 -> next height is 15 (== refundUnlockHeight - 1).
+  ASSERT_TRUE(pushCheckpointedBlock(makeEmptyBlock(v9Height), bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(refundUnlockHeight - 1, blockchain.getCurrentBlockchainHeight());
+
+  // At height 15 (unlockTime - 1): NO 1-block slack! Still rejected and lastFailed stays empty.
+  ASSERT_FALSE(blockchain.checkTransactionInputs(refundTx, maxUsedBlock, lastFailed));
+  ASSERT_TRUE(lastFailed.empty());
+  Block oneTooEarlyBlock = makeEmptyBlock(
+    refundUnlockHeight - 1, escrowAmount - 10000, getObjectBinarySize(refundTx));
+  oneTooEarlyBlock.transactionHashes.push_back(getObjectHash(refundTx));
+  ASSERT_FALSE(pushCheckpointedBlock(oneTooEarlyBlock, bvc));
+  ASSERT_TRUE(bvc.m_verification_failed);
+
+  // Push empty block 15 -> next height is 16 (== refundUnlockHeight).
+  ASSERT_TRUE(pushCheckpointedBlock(makeEmptyBlock(refundUnlockHeight - 1), bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(refundUnlockHeight, blockchain.getCurrentBlockchainHeight());
+
+  // At exact unlockTime (height 16): the SAME maxUsedBlock & lastFailed re-evaluate and SUCCEED!
+  ASSERT_TRUE(blockchain.checkTransactionInputs(refundTx, maxUsedBlock, lastFailed));
+  ASSERT_TRUE(lastFailed.empty());
+  ASSERT_TRUE(blockchain.checkTransactionInputs(refundTx, preV9CachedMaxUsed, cachedLastFailed));
+
+  // Consensus pushBlock accepts refundTx at exact height 16!
+  Block unlockedBlock = makeEmptyBlock(
+    refundUnlockHeight, escrowAmount - 10000, getObjectBinarySize(refundTx));
+  unlockedBlock.transactionHashes.push_back(getObjectHash(refundTx));
+  ASSERT_TRUE(pushCheckpointedBlock(unlockedBlock, bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(refundUnlockHeight + 1, blockchain.getCurrentBlockchainHeight());
+
+  ASSERT_TRUE(blockchain.deinit());
+  ASSERT_TRUE(pool.deinit());
 }

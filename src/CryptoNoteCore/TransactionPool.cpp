@@ -158,6 +158,28 @@ namespace cn
       return false;
     }
 
+    if (!keptByBlock)
+    {
+      const auto unlockStatus = m_currency.checkTermZeroMultisigUnlock(tx, height);
+      if (unlockStatus != Currency::TermZeroMultisigUnlockStatus::Valid)
+      {
+        if (unlockStatus == Currency::TermZeroMultisigUnlockStatus::NotYetUnlocked)
+        {
+          logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
+                                         << " with term-0 multisignature input is not yet unlocked (unlockTime "
+                                         << tx.unlockTime << ", height " << height << "), rejected";
+        }
+        else
+        {
+          logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id
+                                         << " with term-0 multisignature input has invalid timestamp-style unlockTime "
+                                         << tx.unlockTime << ", rejected";
+        }
+        tvc.m_verification_failed = true;
+        return false;
+      }
+    }
+
     bool isWithdrawalTransaction = false;
 
     for (const auto &in : tx.inputs)
@@ -600,6 +622,13 @@ namespace cn
       if (m_currency.isUpgradeV9Active(height) && hasNonDecomposedKeyOutput(txd.tx))
       {
         logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has non-decomposed key output amount and will not be included in the block template";
+        continue;
+      }
+
+      if (m_currency.checkTermZeroMultisigUnlock(txd.tx, height) != Currency::TermZeroMultisigUnlockStatus::Valid)
+      {
+        logger(DEBUGGING) << "Transaction " << txd.id << " with term-0 multisignature input is not unlocked for height " << height
+                          << " and will not be included in the block template";
         continue;
       }
 

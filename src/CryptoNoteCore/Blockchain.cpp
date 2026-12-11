@@ -389,6 +389,7 @@ namespace cn
 
   bool Blockchain::checkTransactionInputs(const cn::Transaction &tx, BlockInfo &maxUsedBlock, BlockInfo &lastFailed)
   {
+    std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
 
     BlockInfo tail;
     //not the best implementation at this time, sorry :(
@@ -401,9 +402,13 @@ namespace cn
         return false; //we already sure that this tx is broken for this height
       }
 
-      if (!checkTransactionInputs(tx, maxUsedBlock.height, maxUsedBlock.id, &tail))
+      bool notYetUnlocked = false;
+      if (!checkTransactionInputs(tx, maxUsedBlock.height, maxUsedBlock.id, &tail, &notYetUnlocked))
       {
-        lastFailed = tail;
+        if (!notYetUnlocked)
+        {
+          lastFailed = tail;
+        }
         return false;
       }
     }
@@ -417,17 +422,26 @@ namespace cn
       if (getBlockIdByHeight(maxUsedBlock.height) != maxUsedBlock.id)
       {
         //if we already failed on this height and id, skip actual ring signature check
-        if (lastFailed.id == getBlockIdByHeight(lastFailed.height))
+        if (!lastFailed.empty() && lastFailed.id == getBlockIdByHeight(lastFailed.height))
         {
           return false;
         }
 
         //check ring signature again, it is possible (with very small chance) that this transaction become again valid
-        if (!checkTransactionInputs(tx, maxUsedBlock.height, maxUsedBlock.id, &tail))
+        bool notYetUnlocked = false;
+        if (!checkTransactionInputs(tx, maxUsedBlock.height, maxUsedBlock.id, &tail, &notYetUnlocked))
         {
-          lastFailed = tail;
+          if (!notYetUnlocked)
+          {
+            lastFailed = tail;
+          }
           return false;
         }
+      }
+      else if (m_currency.checkTermZeroMultisigUnlock(tx, getCurrentBlockchainHeight()) !=
+               Currency::TermZeroMultisigUnlockStatus::Valid)
+      {
+        return false;
       }
     }
 
@@ -2187,14 +2201,14 @@ namespace cn
     return true;
   }
 
-  bool Blockchain::checkTransactionInputs(const Transaction &tx, uint32_t &max_used_block_height, crypto::Hash &max_used_block_id, BlockInfo *tail)
+  bool Blockchain::checkTransactionInputs(const Transaction &tx, uint32_t &max_used_block_height, crypto::Hash &max_used_block_id, BlockInfo *tail, bool *isNotYetUnlocked)
   {
     std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
 
     if (tail)
       tail->id = getTailId(tail->height);
 
-    bool res = checkTransactionInputs(tx, &max_used_block_height);
+    bool res = checkTransactionInputs(tx, &max_used_block_height, isNotYetUnlocked);
     if (!res)
       return false;
     if (!(max_used_block_height < m_blocks.size()))
@@ -2222,14 +2236,19 @@ namespace cn
     return false;
   }
 
-  bool Blockchain::checkTransactionInputs(const Transaction &tx, uint32_t *pmax_used_block_height)
+  bool Blockchain::checkTransactionInputs(const Transaction &tx, uint32_t *pmax_used_block_height, bool *isNotYetUnlocked)
   {
     crypto::Hash tx_prefix_hash = getObjectHash(*static_cast<const TransactionPrefix *>(&tx));
-    return checkTransactionInputs(tx, tx_prefix_hash, pmax_used_block_height);
+    return checkTransactionInputs(tx, tx_prefix_hash, pmax_used_block_height, isNotYetUnlocked);
   }
 
-  bool Blockchain::checkTransactionInputs(const Transaction &tx, const crypto::Hash &tx_prefix_hash, uint32_t *pmax_used_block_height)
+  bool Blockchain::checkTransactionInputs(const Transaction &tx, const crypto::Hash &tx_prefix_hash, uint32_t *pmax_used_block_height, bool *isNotYetUnlocked)
   {
+    if (isNotYetUnlocked != nullptr)
+    {
+      *isNotYetUnlocked = false;
+    }
+
     size_t inputIndex = 0;
     if (pmax_used_block_height)
     {
@@ -2237,6 +2256,29 @@ namespace cn
     }
 
     crypto::Hash transactionHash = getObjectHash(tx);
+
+    const uint32_t containingBlockHeight = getCurrentBlockchainHeight();
+    const auto unlockStatus = m_currency.checkTermZeroMultisigUnlock(tx, containingBlockHeight);
+    if (unlockStatus != Currency::TermZeroMultisigUnlockStatus::Valid)
+    {
+      if (unlockStatus == Currency::TermZeroMultisigUnlockStatus::NotYetUnlocked)
+      {
+        if (isNotYetUnlocked != nullptr)
+        {
+          *isNotYetUnlocked = true;
+        }
+        logger(DEBUGGING) << "Transaction " << transactionHash
+                          << " with term-0 multisignature input is not yet unlocked: unlockTime "
+                          << tx.unlockTime << ", block height " << containingBlockHeight;
+      }
+      else
+      {
+        logger(INFO, BRIGHT_WHITE) << "Transaction " << transactionHash
+                                   << " with term-0 multisignature input has invalid timestamp-style unlockTime "
+                                   << tx.unlockTime;
+      }
+      return false;
+    }
     for (const auto &txin : tx.inputs)
     {
       assert(inputIndex < tx.signatures.size());
