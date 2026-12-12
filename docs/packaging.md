@@ -251,6 +251,23 @@ linked `libboost_filesystem` and `libboost_program_options` from Boost 1.92.
 The `unbound` dependency was added on 2026-12-08 with slice 2.94. `pacman -U`
 installs missing dependencies from the configured repositories.
 
+As of 2026-12-01, official Arch `core/openssl` is 4.x (`libcrypto.so=4-64`,
+`libssl.so=4-64`). The compat package `openssl-3` provides the SONAME 3
+libraries for packages not yet rebuilt. Current `extra/unbound` depends on
+OpenSSL 4. Keep the Arch package on shared `unbound` (do not static-link for
+this packaging path): the daemon only `DT_NEEDED`s `libunbound`, so at
+install time the user's repo supplies an `unbound` built for that machine's
+OpenSSL. Omarchy channels can lag or partially sync during that move; a 404
+for `unbound` or a transaction that upgrades `openssl` to 4.x while leaving
+`curl`/`pacman`/etc. on SONAME 3 is a mirror or channel problem, not a
+PKGBUILD bug. Fix with a full consistent `pacman -Syu` that also installs
+`openssl-3` when needed, or switch to a channel whose mirror has OpenSSL 4
+and the rebuilt dependents together. See [package/arch/README.md](../package/arch/README.md).
+
+Last updated 2026-12-12 because Arch OpenSSL 4 / Omarchy mirror sync broke
+local `unbound` installs; the Arch workflow digests and pacman provision
+steps were refreshed the same day.
+
 ### Debian and Ubuntu
 
 The build installs the prerequisite set from [README.md](../README.md) and
@@ -375,8 +392,10 @@ Every container job runs on an `ubuntu-24.04` host. It is pinned because
 
 ### Arch Linux package
 
-1. `build`, in `archlinux/archlinux:base-devel` pinned by digest, after
-   `pacman -Syu`. This is an isolated Arch container, not a `devtools` clean
+1. `build`, in `archlinux/archlinux:base-devel` pinned by digest (refreshed
+   2026-12-12), after `archlinux-keyring`, `pacman -Syu`, and the build
+   deps, with a short retry on transient mirror failures. This is an
+   isolated Arch container, not a `devtools` clean
    chroot; nested `systemd-nspawn` is not a reliable fit for GitHub-hosted
    container jobs.
    - Root installs build dependencies, writes the `git bundle` of the

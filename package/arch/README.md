@@ -22,7 +22,7 @@ read the commit ID for `--version`, and makepkg verifies the bundle's SHA256.
 From a checkout of the commit you want, as a normal user:
 
 ```bash
-sudo pacman -S --needed base-devel git cmake boost unbound
+sudo pacman -Syu --needed base-devel git cmake boost unbound
 
 commit=$(git rev-parse HEAD)
 work=$(mktemp -d)
@@ -42,6 +42,39 @@ cd "$work" && makepkg
 
 Install the result with `sudo pacman -U ./conceal-core-*.pkg.tar.zst`. This
 local build uses `pkgrel=0`. The Omarchy and AUR recipe below keeps `pkgrel=1`.
+
+### If `unbound` 404s or OpenSSL blocks the upgrade
+
+Official Arch moved `openssl` to 4.x and keeps SONAME 3 in `openssl-3`.
+Omarchy `stable-mirror` can be mid-sync: a DB entry for `unbound` with a
+missing package file, or a transaction that pulls `openssl` 4.x while
+installed packages still require `libcrypto.so=3-64`.
+
+Do not force OpenSSL with `--nodeps`. Do not drop `unbound` from the
+PKGBUILD for Omarchy; shared linking is what lets the user's own `unbound`
+match that machine's OpenSSL.
+
+Diagnose:
+
+```bash
+pacman -Q openssl openssl-3 unbound 2>&1
+pacman -Si openssl openssl-3 unbound 2>&1 | grep -E '^(Name|Version|Provides|Depends|Repository|Download)'
+```
+
+Then run a full upgrade so OpenSSL 4, `openssl-3`, and rebuilt dependents
+land in one transaction:
+
+```bash
+sudo pacman -Syu
+sudo pacman -S --needed unbound
+```
+
+If `stable-mirror.omarchy.org` still 404s or the OpenSSL transaction stays
+inconsistent, move to an Omarchy channel whose Arch snapshot already has
+OpenSSL 4 (rc/edge, or a stable release that includes that move), then
+retry the two commands above. Mixing official Arch package DBs with an
+Omarchy-only mirror list without a full consistent upgrade causes the same
+SONAME break.
 
 ## Omarchy submission
 

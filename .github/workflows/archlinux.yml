@@ -14,13 +14,31 @@ jobs:
     name: Build .pkg.tar.zst
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    # archlinux/archlinux:base-devel, digest pulled 2026-10-29. The image is
-    # rolling; the job runs pacman -Syu before use.
+    # archlinux/archlinux:base-devel, digest pulled 2026-12-12. The image is
+    # rolling; the job refreshes the keyring, then pacman -Syu, before use.
+    # Arch core/openssl is 4.x (libcrypto.so.4); openssl-3 keeps SONAME 3.
     container:
-      image: archlinux/archlinux:base-devel@sha256:a3c048d95acbbf5acc15a9e9a727d3cae2ba2ac69aa8b24d8ccd4f60b3102f28
+      image: archlinux/archlinux:base-devel@sha256:2143ed40533d2ff7665cc7b1b889f0cd7a4493d56bbb98fedb140480408e2247
     steps:
       - name: Provision build environment
-        run: pacman -Syu --noconfirm --needed git cmake boost boost-libs namcap unbound
+        run: |
+          set -euo pipefail
+          # Keyring first, then one full upgrade, then build deps. Retry on
+          # transient mirror 404s (Arch rolling; partial mirrors happen).
+          for attempt in 1 2 3; do
+            if pacman -Sy --noconfirm archlinux-keyring \
+              && pacman -Syu --noconfirm \
+              && pacman -S --noconfirm --needed git cmake boost boost-libs namcap unbound; then
+              break
+            fi
+            echo "pacman provision attempt ${attempt} failed" >&2
+            if [[ ${attempt} -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 20
+            pacman -Scc --noconfirm || true
+          done
+          pacman -Q unbound openssl cmake boost
 
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -148,14 +166,28 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # archlinux/archlinux:base, digest pulled 2026-10-29. base-devel would not
+    # archlinux/archlinux:base, digest pulled 2026-12-12. base-devel would not
     # work here: its gdb already pulls in boost-libs, which hides whether the
     # package declares Boost as a dependency.
     container:
-      image: archlinux/archlinux:base@sha256:e4954feb61c332472f9cbf0e797a23be64434cf71db429349976192b4de782fc
+      image: archlinux/archlinux:base@sha256:648f6c5ce6d50f6575dfa8a35f49ea8077bab794ef1142bd52dcd7739d2f2ca9
     steps:
       - name: Update base image
-        run: pacman -Syu --noconfirm --needed git
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if pacman -Sy --noconfirm archlinux-keyring \
+              && pacman -Syu --noconfirm \
+              && pacman -S --noconfirm --needed git; then
+              break
+            fi
+            echo "pacman update attempt ${attempt} failed" >&2
+            if [[ ${attempt} -eq 3 ]]; then
+              exit 1
+            fi
+            sleep 20
+            pacman -Scc --noconfirm || true
+          done
 
       # actions/checkout v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
