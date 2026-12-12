@@ -66,6 +66,10 @@ into `fail-fast: false` matrix jobs in `.github/workflows/check.yml`
 targets (`10.12` Intel / `11.0` arm64), and post-`strip` ad-hoc `codesign` for
 arm64 are unchanged.
 
+Last updated because: 2026-12-12 — `check.yml` `push` and `pull_request`
+triggers limited to `master` and `development` (push was `**`; pull_request
+had no branch filter).
+
 ## Channels
 
 | Package | Built by | Who installs it | Distribution |
