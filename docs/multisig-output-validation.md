@@ -1,8 +1,8 @@
 # Multisig output validation (slice 3.6)
 
-Status: not started. Last updated 2026-12-09, because shared V9 heights were chosen ([DEC-0014](DECISIONS.md): mainnet 2245000 / testnet 1194000). Last updated earlier the same day because slice 2.95 recorded zero flagged multisig shapes through height 2213685 and a pre-fork pool reject was not adopted. Last updated 2026-12-05, because the scan is a hard prerequisite and the interaction checks are labeled not affected.
+Status: done. Last updated 2026-12-12, because slice 3.6 was implemented and verified (`Currency::hasDuplicateMultisignatureKeys`, `Currency::checkMultisignatureOutputs`, enforced in `Blockchain::check_tx_outputs`, `!keptByBlock` pool admission, and `fill_block_template`; `check_outs_valid` kept height-agnostic and `validateInput` untouched; `UpgradeV9MultisigOutputs.*` 3/3 and full `UnitTests` passed, [progress-v9.md](progress-v9.md)). Previously updated 2026-12-09, because shared V9 heights were chosen ([DEC-0014](DECISIONS.md): mainnet 2245000 / testnet 1194000), and earlier the same day because slice 2.95 recorded zero flagged multisig shapes through height 2213685 and a pre-fork pool reject was not adopted. Last updated 2026-12-05, because the scan is a hard prerequisite and the interaction checks are labeled not affected.
 
-This slice shares the same future upgrade height as slices 3, 3.5 and 4. Heights chosen; no code change yet.
+This slice shares the same V9 upgrade height as slices 3, 3.5 and 4. Implemented and verified; do not release V9 heights until slice 4 is also included.
 
 Roadmap: [roadmap.md](roadmap.md) slice 3.6. Follow-up to [multisig-term0-unlock.md](multisig-term0-unlock.md). Impact map: [v9-impact.md](v9-impact.md) section D.
 
@@ -21,7 +21,7 @@ Both are consensus rules, so fixing them is a fork. They are kept out of slice 3
 - Reject a non-coinbase transaction that has a `MultisignatureOutput` whose `keys[]` contains the same public key more than once.
 - Rules apply to newly created outputs only. Existing outputs and their spends are untouched; `validateInput` is not changed. An output already on chain with `requiredSignatureCount == 0` stays spendable with no signatures. Anyone can still take it.
 - Wallet deposits (`requiredSignatureCount == 1`, one key, `term` 1 to 12 months) remain valid.
-- Put the check in `check_outs_valid` (or the function it calls), gated on the block height that would contain the transaction; the pool passes the next chain height. Do not use `time()`.
+- Put the check in the height-aware output validation path (`Currency::checkMultisignatureOutputs`, called from `Blockchain::check_tx_outputs`, `!keptByBlock` `tx_memory_pool::add_tx`, and `tx_memory_pool::fill_block_template`), gated inclusively on `isUpgradeV9Active(height)` for the block height that would contain the transaction; the pool passes the next chain height. `check_outs_valid` stays height-agnostic (matching slice 3) so pre-V9 history and prefix helpers stay intact. Do not use `time()`. (Supersedes the earlier draft note suggesting `check_outs_valid` directly.)
 - An empty keys[] is already covered by the requiredSignatureCount == 0 rule when the count is 0, and by the existing check when the count is >= 1. No separate empty-keys rule is needed.
 
 ## Before the fork (mitigation without consensus change)

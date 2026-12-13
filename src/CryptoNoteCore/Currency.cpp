@@ -7,7 +7,11 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "Currency.h"
+
+#include <algorithm>
 #include <cctype>
+#include <unordered_set>
+
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/lexical_cast.hpp>
 #include "../Common/Base58.h"
@@ -627,6 +631,67 @@ namespace cn
     }
 
     return TermZeroMultisigUnlockStatus::Valid;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  bool Currency::hasDuplicateMultisignatureKeys(const MultisignatureOutput &output)
+  {
+    if (output.keys.size() <= 1)
+    {
+      return false;
+    }
+
+    std::unordered_set<crypto::PublicKey> seenKeys;
+    seenKeys.reserve(output.keys.size());
+    for (const crypto::PublicKey &key : output.keys)
+    {
+      if (!seenKeys.insert(key).second)
+      {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  bool Currency::checkMultisignatureOutputs(const Transaction &tx, uint32_t height, std::string *error) const
+  {
+    if (!isUpgradeV9Active(height) || is_coinbase(tx))
+    {
+      return true;
+    }
+
+    for (const TransactionOutput &out : tx.outputs)
+    {
+      if (out.target.type() != typeid(MultisignatureOutput))
+      {
+        continue;
+      }
+
+      const MultisignatureOutput &msig = boost::get<MultisignatureOutput>(out.target);
+      if (msig.requiredSignatureCount == 0)
+      {
+        if (error != nullptr)
+        {
+          *error = "contains multisignature output with zero required signatures";
+        }
+        return false;
+      }
+
+      if (hasDuplicateMultisignatureKeys(msig))
+      {
+        if (error != nullptr)
+        {
+          *error = "contains multisignature output with duplicate public keys";
+        }
+        return false;
+      }
+    }
+
+    return true;
   }
 
   /* ---------------------------------------------------------------------------------------------------- */

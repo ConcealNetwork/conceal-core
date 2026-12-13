@@ -158,6 +158,14 @@ namespace cn
       return false;
     }
 
+    std::string msigOutputError;
+    if (!keptByBlock && !m_currency.checkMultisignatureOutputs(tx, height, &msigOutputError))
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id << " " << msigOutputError << ", rejected";
+      tvc.m_verification_failed = true;
+      return false;
+    }
+
     if (!keptByBlock)
     {
       const auto unlockStatus = m_currency.checkTermZeroMultisigUnlock(tx, height);
@@ -622,6 +630,14 @@ namespace cn
       if (m_currency.isUpgradeV9Active(height) && hasNonDecomposedKeyOutput(txd.tx))
       {
         logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has non-decomposed key output amount and will not be included in the block template";
+        continue;
+      }
+
+      std::string msigOutputError;
+      if (!m_currency.checkMultisignatureOutputs(txd.tx, height, &msigOutputError))
+      {
+        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " " << msigOutputError
+                                       << " and will not be included in the block template";
         continue;
       }
 

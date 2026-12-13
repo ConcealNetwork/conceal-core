@@ -1924,3 +1924,481 @@ TEST(UpgradeV9TermZeroUnlock, BlockchainCoreWalkAndLastFailedNotPoisoned) {
   ASSERT_TRUE(blockchain.deinit());
   ASSERT_TRUE(pool.deinit());
 }
+
+TEST(UpgradeV9MultisigOutputs, BlockchainCheckTxOutputsAtAndAboveV9) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger)
+    .depositMinAmount(10000)
+    .depositMinTerm(1)
+    .upgradeHeightV9(v9Height)
+    .currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+  Blockchain blockchain(currency, pool, logger, false, false);
+
+  crypto::PublicKey key1, key2, key3;
+  crypto::SecretKey sec1, sec2, sec3;
+  crypto::generate_keys(key1, sec1);
+  crypto::generate_keys(key2, sec2);
+  crypto::generate_keys(key3, sec3);
+
+  auto makeNonCoinbaseMsigTx = [&](const std::vector<crypto::PublicKey>& keys,
+                                   uint32_t requiredSignatureCount,
+                                   uint32_t term,
+                                   uint64_t amount,
+                                   bool withExtraKeyOutput = false) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    KeyInput keyIn = boost::value_initialized<KeyInput>();
+    keyIn.amount = amount + (withExtraKeyOutput ? 10000 : 0) + currency.minimumFeeV2();
+    keyIn.outputIndexes = {0};
+    tx.inputs.push_back(keyIn);
+    if (withExtraKeyOutput) {
+      tx.outputs.push_back(TransactionOutput{10000, KeyOutput{key3}});
+    }
+    MultisignatureOutput msigOut;
+    msigOut.keys = keys;
+    msigOut.requiredSignatureCount = requiredSignatureCount;
+    msigOut.term = term;
+    tx.outputs.push_back(TransactionOutput{amount, msigOut});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  // 1. requiredSignatureCount == 0 (non-empty keys[], term == 0): accepted pre-V9, rejected at/after V9.
+  Transaction zeroReqTermZero = makeNonCoinbaseMsigTx({key1}, 0, 0, 10000);
+  ASSERT_TRUE(blockchain.check_tx_outputs(zeroReqTermZero, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(zeroReqTermZero, v9Height));
+  ASSERT_FALSE(blockchain.check_tx_outputs(zeroReqTermZero, v9Height + 1));
+
+  // 2. requiredSignatureCount == 0 (non-empty keys[], term > 0): accepted pre-V9, rejected at/after V9.
+  Transaction zeroReqDeposit = makeNonCoinbaseMsigTx({key1}, 0, currency.depositMinTerm(), currency.depositMinAmount());
+  ASSERT_TRUE(blockchain.check_tx_outputs(zeroReqDeposit, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(zeroReqDeposit, v9Height));
+  ASSERT_FALSE(blockchain.check_tx_outputs(zeroReqDeposit, v9Height + 1));
+
+  // 3. requiredSignatureCount == 0 with empty keys[]: accepted pre-V9, rejected at/after V9.
+  Transaction zeroReqEmptyKeys = makeNonCoinbaseMsigTx({}, 0, 0, 10000);
+  ASSERT_TRUE(blockchain.check_tx_outputs(zeroReqEmptyKeys, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(zeroReqEmptyKeys, v9Height));
+  ASSERT_FALSE(blockchain.check_tx_outputs(zeroReqEmptyKeys, v9Height + 1));
+
+  // 4. Duplicate keys adjacent [K1, K1] (requiredSignatureCount == 2 and == 1): accepted pre-V9, rejected at/after V9.
+  Transaction dupKeys2of2 = makeNonCoinbaseMsigTx({key1, key1}, 2, 0, 10000);
+  ASSERT_TRUE(blockchain.check_tx_outputs(dupKeys2of2, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(dupKeys2of2, v9Height));
+  ASSERT_FALSE(blockchain.check_tx_outputs(dupKeys2of2, v9Height + 1));
+
+  Transaction dupKeys1of2 = makeNonCoinbaseMsigTx({key1, key1}, 1, 0, 10000);
+  ASSERT_TRUE(blockchain.check_tx_outputs(dupKeys1of2, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(dupKeys1of2, v9Height));
+  ASSERT_FALSE(blockchain.check_tx_outputs(dupKeys1of2, v9Height + 1));
+
+  // 5. Duplicate keys non-adjacent [K1, K2, K1]: accepted pre-V9, rejected at/after V9.
+  Transaction dupKeysNonAdjacent = makeNonCoinbaseMsigTx({key1, key2, key1}, 2, 0, 10000);
+  ASSERT_TRUE(blockchain.check_tx_outputs(dupKeysNonAdjacent, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(dupKeysNonAdjacent, v9Height));
+  ASSERT_FALSE(blockchain.check_tx_outputs(dupKeysNonAdjacent, v9Height + 1));
+
+  // 6. Transaction containing a valid KeyOutput alongside an invalid MultisignatureOutput is rejected at V9.
+  Transaction mixedOutputs = makeNonCoinbaseMsigTx({key1, key1}, 2, 0, 10000, true);
+  ASSERT_TRUE(blockchain.check_tx_outputs(mixedOutputs, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(mixedOutputs, v9Height));
+
+  // 7. Existing rule unchanged: empty keys[] with requiredSignatureCount >= 1 is rejected both pre-V9 and at V9.
+  Transaction emptyKeysReqOne = makeNonCoinbaseMsigTx({}, 1, 0, 10000);
+  ASSERT_FALSE(blockchain.check_tx_outputs(emptyKeysReqOne, v9Height - 1));
+  ASSERT_FALSE(blockchain.check_tx_outputs(emptyKeysReqOne, v9Height));
+
+  // 8. Controls at V9: KeyOutput, valid term > 0 deposit (1-of-1), and valid distinct-key multisig outputs stay accepted.
+  Transaction keyOnlyTx = boost::value_initialized<Transaction>();
+  keyOnlyTx.version = TRANSACTION_VERSION_1;
+  KeyInput keyOnlyIn = boost::value_initialized<KeyInput>();
+  keyOnlyIn.amount = 20000;
+  keyOnlyIn.outputIndexes = {0};
+  keyOnlyTx.inputs.push_back(keyOnlyIn);
+  keyOnlyTx.outputs.push_back(TransactionOutput{10000, KeyOutput{key1}});
+  keyOnlyTx.signatures.push_back(std::vector<crypto::Signature>(1));
+  ASSERT_TRUE(blockchain.check_tx_outputs(keyOnlyTx, v9Height));
+
+  Transaction validDeposit = makeNonCoinbaseMsigTx({key1}, 1, currency.depositMinTerm(), currency.depositMinAmount());
+  ASSERT_TRUE(blockchain.check_tx_outputs(validDeposit, v9Height));
+
+  Transaction validMsig1of1 = makeNonCoinbaseMsigTx({key1}, 1, 0, 10000);
+  ASSERT_TRUE(blockchain.check_tx_outputs(validMsig1of1, v9Height));
+
+  Transaction validMsig2of2 = makeNonCoinbaseMsigTx({key1, key2}, 2, 0, 10000);
+  ASSERT_TRUE(blockchain.check_tx_outputs(validMsig2of2, v9Height));
+
+  Transaction validMsig2of3 = makeNonCoinbaseMsigTx({key1, key2, key3}, 2, 0, 10000);
+  ASSERT_TRUE(blockchain.check_tx_outputs(validMsig2of3, v9Height));
+
+  // 9. Control: coinbase is excluded from this V9 multisig output rule.
+  Transaction coinbaseWithMsig = boost::value_initialized<Transaction>();
+  coinbaseWithMsig.version = TRANSACTION_VERSION_2;
+  coinbaseWithMsig.inputs.push_back(BaseInput{v9Height});
+  coinbaseWithMsig.outputs.push_back(TransactionOutput{10000, MultisignatureOutput{{key1}, 0, 0}});
+  coinbaseWithMsig.outputs.push_back(TransactionOutput{10000, MultisignatureOutput{{key1, key1}, 2, 0}});
+  ASSERT_TRUE(blockchain.check_tx_outputs(coinbaseWithMsig, v9Height));
+}
+
+TEST(UpgradeV9MultisigOutputs, PoolAdmissionTemplateAndReorgSafety) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger)
+    .depositMinAmount(10000)
+    .depositMinTerm(1)
+    .upgradeHeightV9(v9Height)
+    .currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+
+  crypto::PublicKey key1, key2;
+  crypto::SecretKey sec1, sec2;
+  crypto::generate_keys(key1, sec1);
+  crypto::generate_keys(key2, sec2);
+
+  auto makeMsigTx = [&](const std::vector<crypto::PublicKey>& keys,
+                        uint32_t requiredSignatureCount,
+                        uint32_t term,
+                        uint64_t amount,
+                        uint8_t tag) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    KeyInput keyIn = boost::value_initialized<KeyInput>();
+    keyIn.amount = amount + currency.minimumFeeV2();
+    keyIn.outputIndexes = {0};
+    keyIn.keyImage.data[0] = tag;
+    tx.inputs.push_back(keyIn);
+    MultisignatureOutput msigOut;
+    msigOut.keys = keys;
+    msigOut.requiredSignatureCount = requiredSignatureCount;
+    msigOut.term = term;
+    tx.outputs.push_back(TransactionOutput{amount, msigOut});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+
+  // Pre-V9: pool admits zero-required-signature (non-empty and empty keys[]) and duplicate-key outputs.
+  Transaction preZeroReq = makeMsigTx({key1}, 0, 0, 10000, 1);
+  Transaction preZeroEmpty = makeMsigTx({}, 0, 0, 10000, 2);
+  Transaction preDupKeys = makeMsigTx({key1, key1}, 2, 0, 10000, 3);
+
+  for (const Transaction* txPtr : {&preZeroReq, &preZeroEmpty, &preDupKeys}) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    ASSERT_TRUE(pool.add_tx(*txPtr, tvc, false, v9Height - 1));
+    ASSERT_FALSE(tvc.m_verification_failed);
+    ASSERT_TRUE(tvc.m_added_to_pool);
+  }
+
+  // Pre-V9 block template includes all three.
+  Block preBlock;
+  size_t totalSize = 0;
+  uint64_t totalFee = 0;
+  uint32_t preHeight = v9Height - 1;
+  ASSERT_TRUE(pool.fill_block_template(preBlock, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, preHeight));
+  ASSERT_EQ(3u, preBlock.transactionHashes.size());
+
+  // At V9: block template skips all three pre-V9 pooled transactions.
+  Block v9Block;
+  uint32_t atV9Height = v9Height;
+  ASSERT_TRUE(pool.fill_block_template(v9Block, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, atV9Height));
+  ASSERT_TRUE(v9Block.transactionHashes.empty());
+
+  // At V9: new pool admission (keptByBlock = false) rejects all invalid shapes.
+  Transaction atV9ZeroReq = makeMsigTx({key1}, 0, 0, 10000, 4);
+  Transaction atV9ZeroEmpty = makeMsigTx({}, 0, 0, 10000, 5);
+  Transaction atV9DupAdj = makeMsigTx({key1, key1}, 2, 0, 10000, 6);
+  Transaction atV9DupNonAdj = makeMsigTx({key1, key2, key1}, 2, 0, 10000, 7);
+
+  for (const Transaction* txPtr : {&atV9ZeroReq, &atV9ZeroEmpty, &atV9DupAdj, &atV9DupNonAdj}) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    ASSERT_FALSE(pool.add_tx(*txPtr, tvc, false, v9Height));
+    ASSERT_TRUE(tvc.m_verification_failed);
+    ASSERT_FALSE(tvc.m_added_to_pool);
+  }
+
+  // At V9: valid KeyOutput, term > 0 deposit (1-of-1), and distinct-key 2-of-2 multisig are admitted & templated.
+  Transaction atV9KeyOut = boost::value_initialized<Transaction>();
+  atV9KeyOut.version = TRANSACTION_VERSION_1;
+  KeyInput keyIn = boost::value_initialized<KeyInput>();
+  keyIn.amount = 10000 + currency.minimumFeeV2();
+  keyIn.outputIndexes = {0};
+  keyIn.keyImage.data[0] = 8;
+  atV9KeyOut.inputs.push_back(keyIn);
+  atV9KeyOut.outputs.push_back(TransactionOutput{10000, KeyOutput{key1}});
+  atV9KeyOut.signatures.push_back(std::vector<crypto::Signature>(1));
+
+  Transaction atV9Deposit = makeMsigTx({key1}, 1, currency.depositMinTerm(), currency.depositMinAmount(), 9);
+  Transaction atV9ValidMsig = makeMsigTx({key1, key2}, 2, 0, 10000, 10);
+
+  for (const Transaction* txPtr : {&atV9KeyOut, &atV9Deposit, &atV9ValidMsig}) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    ASSERT_TRUE(pool.add_tx(*txPtr, tvc, false, v9Height));
+    ASSERT_FALSE(tvc.m_verification_failed);
+    ASSERT_TRUE(tvc.m_added_to_pool);
+  }
+
+  Block v9ValidBlock;
+  ASSERT_TRUE(pool.fill_block_template(v9ValidBlock, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, atV9Height));
+  ASSERT_EQ(3u, v9ValidBlock.transactionHashes.size());
+
+  // At V9: reorg rollback (keptByBlock = true) stays accepted so saveTransactions never fails.
+  Transaction reorgZeroReq = makeMsigTx({key1}, 0, 0, 10000, 11);
+  Transaction reorgDupKeys = makeMsigTx({key1, key1}, 2, 0, 10000, 12);
+  for (const Transaction* txPtr : {&reorgZeroReq, &reorgDupKeys}) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    ASSERT_TRUE(pool.add_tx(*txPtr, tvc, true, v9Height));
+    ASSERT_FALSE(tvc.m_verification_failed);
+    ASSERT_TRUE(tvc.m_added_to_pool);
+  }
+}
+
+TEST(UpgradeV9MultisigOutputs, ConsensusPushBlockAndPreForkOutputsRemainSpendable) {
+  const uint32_t v9Height = 14;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger)
+    .depositMinAmount(10000)
+    .depositMinTerm(1)
+    .upgradeHeightV9(v9Height)
+    .currency();
+
+  boost::filesystem::path dataDir;
+  ASSERT_NO_THROW(dataDir = unit_test::createSecureTempDirectory("ccx-v9-msig-outs-"));
+  struct DirCleanup {
+    boost::filesystem::path path;
+    ~DirCleanup() {
+      boost::system::error_code ec;
+      boost::filesystem::remove_all(path, ec);
+    }
+  } cleanup{dataDir};
+
+  class ForwardingValidator : public cn::ITransactionValidator {
+  public:
+    cn::Blockchain* blockchain = nullptr;
+    bool checkTransactionInputs(const cn::Transaction& tx, BlockInfo& maxUsedBlock) override {
+      return blockchain->checkTransactionInputs(tx, maxUsedBlock);
+    }
+    bool checkTransactionInputs(const cn::Transaction& tx, BlockInfo& maxUsedBlock, BlockInfo& lastFailed) override {
+      return blockchain->checkTransactionInputs(tx, maxUsedBlock, lastFailed);
+    }
+    bool haveSpentKeyImages(const cn::Transaction& tx) override {
+      return blockchain->haveSpentKeyImages(tx);
+    }
+    bool checkTransactionSize(size_t blobSize) override {
+      return blockchain->checkTransactionSize(blobSize);
+    }
+  };
+
+  ForwardingValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+  Blockchain blockchain(currency, pool, logger, false, false);
+  validator.blockchain = &blockchain;
+
+  ASSERT_TRUE(pool.init(dataDir.string()));
+  ASSERT_TRUE(blockchain.init(dataDir.string(), false, false));
+
+  AccountBase miner;
+  miner.generate();
+
+  const uint64_t baseTimestamp = static_cast<uint64_t>(time(nullptr)) - 40 * currency.difficultyTarget();
+  auto makeEmptyBlock = [&](uint32_t height, uint64_t fee = 0, size_t txsSize = 0) {
+    Block b = boost::value_initialized<Block>();
+    b.majorVersion = blockchain.get_block_major_version_for_height(height);
+    b.minorVersion = BLOCK_MINOR_VERSION_0;
+    b.previousBlockHash = blockchain.getTailId();
+    b.timestamp = baseTimestamp + height * currency.difficultyTarget();
+    EXPECT_TRUE(currency.constructMinerTx(
+      height, 0, blockchain.getCoinsInCirculation(), txsSize, fee,
+      miner.getAccountKeys().address, b.baseTransaction, BinaryArray(), 11));
+    return b;
+  };
+
+  auto pushCheckpointedBlock = [&](const Block& b, block_verification_context& bvc) {
+    const uint32_t h = blockchain.getCurrentBlockchainHeight();
+    Checkpoints cp(logger);
+    EXPECT_TRUE(cp.add_checkpoint(h, common::podToHex(get_block_hash(b))));
+    blockchain.setCheckpoints(std::move(cp));
+    bvc = boost::value_initialized<block_verification_context>();
+    const bool ok = blockchain.addNewBlock(b, bvc);
+    blockchain.setCheckpoints(Checkpoints(logger));
+    return ok;
+  };
+
+  // Block 1 (pre-V9): fund spendable 1-of-1 term-0 multisig outputs to power later non-coinbase txs.
+  crypto::PublicKey fundPub1, fundPub2, fundPub3, fundPub4, fundPub5;
+  crypto::SecretKey fundSec1, fundSec2, fundSec3, fundSec4, fundSec5;
+  crypto::generate_keys(fundPub1, fundSec1);
+  crypto::generate_keys(fundPub2, fundSec2);
+  crypto::generate_keys(fundPub3, fundSec3);
+  crypto::generate_keys(fundPub4, fundSec4);
+  crypto::generate_keys(fundPub5, fundSec5);
+
+  crypto::PublicKey outPub1, outPub2;
+  crypto::SecretKey outSec1, outSec2;
+  crypto::generate_keys(outPub1, outSec1);
+  crypto::generate_keys(outPub2, outSec2);
+
+  Block fundingBlock = makeEmptyBlock(1);
+  uint64_t totalReward = 0;
+  for (const auto& out : fundingBlock.baseTransaction.outputs) {
+    totalReward += out.amount;
+  }
+  const uint64_t fundAmount1 = 100000;
+  const uint64_t fundAmount2 = 110000;
+  const uint64_t fundAmount3 = 120000;
+  const uint64_t fundAmount4 = 130000;
+  const uint64_t fundAmount5 = 140000;
+  const uint64_t allocated = fundAmount1 + fundAmount2 + fundAmount3 + fundAmount4 + fundAmount5;
+  ASSERT_GT(totalReward, allocated + 10000);
+  const uint64_t remainderAmount = totalReward - allocated;
+
+  fundingBlock.baseTransaction.version = TRANSACTION_VERSION_2;
+  fundingBlock.baseTransaction.outputs.clear();
+  fundingBlock.baseTransaction.outputs.push_back(TransactionOutput{fundAmount1, MultisignatureOutput{{fundPub1}, 1, 0}});
+  fundingBlock.baseTransaction.outputs.push_back(TransactionOutput{fundAmount2, MultisignatureOutput{{fundPub2}, 1, 0}});
+  fundingBlock.baseTransaction.outputs.push_back(TransactionOutput{fundAmount3, MultisignatureOutput{{fundPub3}, 1, 0}});
+  fundingBlock.baseTransaction.outputs.push_back(TransactionOutput{fundAmount4, MultisignatureOutput{{fundPub4}, 1, 0}});
+  fundingBlock.baseTransaction.outputs.push_back(TransactionOutput{fundAmount5, MultisignatureOutput{{fundPub5}, 1, 0}});
+  fundingBlock.baseTransaction.outputs.push_back(TransactionOutput{remainderAmount, KeyOutput{outPub1}});
+
+  block_verification_context bvc;
+  ASSERT_TRUE(pushCheckpointedBlock(fundingBlock, bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+
+  // Advance chain past minedMoneyUnlockWindow (1 + 10 = 11) so block 1 outputs are spendable.
+  while (blockchain.getCurrentBlockchainHeight() < 12u) {
+    const uint32_t h = blockchain.getCurrentBlockchainHeight();
+    ASSERT_TRUE(pushCheckpointedBlock(makeEmptyBlock(h), bvc));
+    ASSERT_TRUE(bvc.m_added_to_main_chain);
+  }
+  ASSERT_EQ(12u, blockchain.getCurrentBlockchainHeight());
+
+  auto makeSignedSpendCreatingOutputs = [&](uint64_t inAmount,
+                                            const std::vector<std::pair<crypto::PublicKey, crypto::SecretKey>>& signers,
+                                            const std::vector<TransactionOutput>& outputs) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_2;
+    tx.inputs.push_back(MultisignatureInput{inAmount, static_cast<uint8_t>(signers.size()), 0, 0});
+    tx.outputs = outputs;
+    const crypto::Hash prefixHash = getObjectHash(*static_cast<const TransactionPrefix*>(&tx));
+    std::vector<crypto::Signature> sigs(signers.size());
+    for (size_t i = 0; i < signers.size(); ++i) {
+      crypto::generate_signature(prefixHash, signers[i].first, signers[i].second, sigs[i]);
+    }
+    tx.signatures.push_back(std::move(sigs));
+    return tx;
+  };
+
+  // Pre-V9 block 12: non-coinbase tx creates zero-req (1 key), zero-req (empty keys[]), and duplicate-key outputs.
+  const uint64_t zeroReqAmount = 20000;
+  const uint64_t zeroEmptyAmount = 30000;
+  const uint64_t dupKeyAmount = 40000;
+  Transaction preV9BadShapesTx = makeSignedSpendCreatingOutputs(
+    fundAmount1,
+    {{fundPub1, fundSec1}},
+    {
+      TransactionOutput{zeroReqAmount, MultisignatureOutput{{outPub1}, 0, 0}},
+      TransactionOutput{zeroEmptyAmount, MultisignatureOutput{{}, 0, 0}},
+      TransactionOutput{dupKeyAmount, MultisignatureOutput{{outPub1, outPub1}, 2, 0}},
+    });
+  tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+  ASSERT_TRUE(pool.add_tx(preV9BadShapesTx, tvc, false, 12));
+
+  Block preV9Block = makeEmptyBlock(
+    12, fundAmount1 - (zeroReqAmount + zeroEmptyAmount + dupKeyAmount), getObjectBinarySize(preV9BadShapesTx));
+  preV9Block.transactionHashes.push_back(getObjectHash(preV9BadShapesTx));
+  ASSERT_TRUE(pushCheckpointedBlock(preV9Block, bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(13u, blockchain.getCurrentBlockchainHeight());
+
+  // Push empty block 13 so next height is 14 (== v9Height).
+  ASSERT_TRUE(pushCheckpointedBlock(makeEmptyBlock(13), bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(v9Height, blockchain.getCurrentBlockchainHeight());
+
+  // At V9 (height 14): consensus pushBlock rejects non-coinbase txs creating any invalid multisig output shape.
+  auto assertV9BlockRejected = [&](const Transaction& tx, uint64_t fee) {
+    tx_verification_context keptTvc = boost::value_initialized<tx_verification_context>();
+    ASSERT_TRUE(pool.add_tx(tx, keptTvc, true, v9Height));
+    Block badBlock = makeEmptyBlock(v9Height, fee, getObjectBinarySize(tx));
+    badBlock.transactionHashes.push_back(getObjectHash(tx));
+    ASSERT_FALSE(pushCheckpointedBlock(badBlock, bvc));
+    ASSERT_TRUE(bvc.m_verification_failed);
+    ASSERT_EQ(v9Height, blockchain.getCurrentBlockchainHeight());
+  };
+
+  Transaction v9ZeroReqTx = makeSignedSpendCreatingOutputs(
+    fundAmount2, {{fundPub2, fundSec2}},
+    {TransactionOutput{50000, MultisignatureOutput{{outPub1}, 0, 0}}});
+  assertV9BlockRejected(v9ZeroReqTx, fundAmount2 - 50000);
+
+  Transaction v9ZeroEmptyTx = makeSignedSpendCreatingOutputs(
+    fundAmount3, {{fundPub3, fundSec3}},
+    {TransactionOutput{50000, MultisignatureOutput{{}, 0, 0}}});
+  assertV9BlockRejected(v9ZeroEmptyTx, fundAmount3 - 50000);
+
+  Transaction v9DupKeyTx = makeSignedSpendCreatingOutputs(
+    fundAmount4, {{fundPub4, fundSec4}},
+    {TransactionOutput{50000, MultisignatureOutput{{outPub1, outPub1}, 2, 0}}});
+  assertV9BlockRejected(v9DupKeyTx, fundAmount4 - 50000);
+
+  // At V9 (height 14): existing pre-V9 outputs with requiredSignatureCount == 0 or duplicate keys stay SPENDABLE!
+  // 1. Spend pre-V9 zero-req (1 key) output with 0 signatures.
+  Transaction spendPreV9ZeroReq = makeSignedSpendCreatingOutputs(
+    zeroReqAmount, {}, {TransactionOutput{10000, KeyOutput{outPub2}}});
+  BlockInfo maxUsed;
+  BlockInfo lastFailed;
+  ASSERT_TRUE(blockchain.checkTransactionInputs(spendPreV9ZeroReq, maxUsed, lastFailed));
+
+  // 2. Spend pre-V9 zero-req (empty keys[]) output with 0 signatures.
+  Transaction spendPreV9ZeroEmpty = makeSignedSpendCreatingOutputs(
+    zeroEmptyAmount, {}, {TransactionOutput{20000, KeyOutput{outPub2}}});
+  maxUsed.clear();
+  lastFailed.clear();
+  ASSERT_TRUE(blockchain.checkTransactionInputs(spendPreV9ZeroEmpty, maxUsed, lastFailed));
+
+  // 3. Spend pre-V9 duplicate-key [outPub1, outPub1] (2-of-2) output with 2 signatures from outSec1.
+  Transaction spendPreV9DupKey = makeSignedSpendCreatingOutputs(
+    dupKeyAmount, {{outPub1, outSec1}, {outPub1, outSec1}}, {TransactionOutput{30000, KeyOutput{outPub2}}});
+  maxUsed.clear();
+  lastFailed.clear();
+  ASSERT_TRUE(blockchain.checkTransactionInputs(spendPreV9DupKey, maxUsed, lastFailed));
+
+  // 4. Create valid 2-of-2 distinct-key term-0 multisig and valid 1-of-1 term > 0 deposit at V9.
+  Transaction v9ValidMsigAndDeposit = makeSignedSpendCreatingOutputs(
+    fundAmount5,
+    {{fundPub5, fundSec5}},
+    {
+      TransactionOutput{50000, MultisignatureOutput{{outPub1, outPub2}, 2, 0}},
+      TransactionOutput{50000, MultisignatureOutput{{outPub2}, 1, currency.depositMinTerm()}},
+    });
+
+  // Mine all four valid V9 transactions into block 14!
+  const uint64_t totalValidFees =
+    (zeroReqAmount - 10000) + (zeroEmptyAmount - 20000) + (dupKeyAmount - 30000) + (fundAmount5 - 100000);
+  size_t totalValidSize = 0;
+  std::vector<crypto::Hash> validHashes;
+  for (const Transaction* txPtr : {&spendPreV9ZeroReq, &spendPreV9ZeroEmpty, &spendPreV9DupKey, &v9ValidMsigAndDeposit}) {
+    tvc = boost::value_initialized<tx_verification_context>();
+    ASSERT_TRUE(pool.add_tx(*txPtr, tvc, false, v9Height));
+    totalValidSize += getObjectBinarySize(*txPtr);
+    validHashes.push_back(getObjectHash(*txPtr));
+  }
+
+  Block v9ValidBlock = makeEmptyBlock(v9Height, totalValidFees, totalValidSize);
+  v9ValidBlock.transactionHashes = validHashes;
+  ASSERT_TRUE(pushCheckpointedBlock(v9ValidBlock, bvc));
+  ASSERT_TRUE(bvc.m_added_to_main_chain);
+  ASSERT_EQ(v9Height + 1, blockchain.getCurrentBlockchainHeight());
+
+  ASSERT_TRUE(blockchain.deinit());
+  ASSERT_TRUE(pool.deinit());
+}

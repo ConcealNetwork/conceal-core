@@ -1,6 +1,6 @@
 # V9 impact map (slices 3, 3.5, 3.6, 4)
 
-Status: living inventory. Last updated 2026-12-10, because slice 3.5 (term-0 multisig spend unlock) is implemented and verified ([progress-v9.md](progress-v9.md)).
+Status: living inventory. Last updated 2026-12-12, because slice 3.6 (multisig output validation) is implemented and verified ([progress-v9.md](progress-v9.md)).
 
 Track every site that must change, inherit, or stay untouched for the shared V9 fork. Adjust rows as each slice lands. Heights: [DEC-0014](DECISIONS.md). Roadmap: [roadmap.md](roadmap.md). Detail notes: [multisig-term0-unlock.md](multisig-term0-unlock.md), [multisig-output-validation.md](multisig-output-validation.md).
 
@@ -90,9 +90,9 @@ See [multisig-term0-unlock.md](multisig-term0-unlock.md).
 
 | Status | Rule | Symbol / site | File | Notes |
 | --- | --- | --- | --- | --- |
-| planned | `requiredSignatureCount == 0` | `check_outs_valid` | `src/CryptoNoteCore/CryptoNoteFormatUtils.cpp` | New outputs only; height-gated |
-| planned | duplicate `keys[]` | `check_outs_valid` | same | Same gate |
-| leave | spends of old outputs | `validateInput` | `Blockchain.cpp` | Must not change; pre-fork shapes stay spendable as today |
+| done | `requiredSignatureCount == 0` | `Currency::checkMultisignatureOutputs`, `Blockchain::check_tx_outputs`, `tx_memory_pool::add_tx` (`!keptByBlock`), `fill_block_template` | `src/CryptoNoteCore/Currency.h`, `.cpp`, `Blockchain.cpp`, `TransactionPool.cpp` | New non-coinbase outputs only at/after V9 (`isUpgradeV9Active(height)`); also covers empty `keys[]` with count 0; `check_outs_valid` stays height-agnostic; `keptByBlock` stays safe for reorg `saveTransactions`; verified 2026-12-12 |
+| done | duplicate `keys[]` | `Currency::hasDuplicateMultisignatureKeys`, `Currency::checkMultisignatureOutputs`, `Blockchain::check_tx_outputs`, `tx_memory_pool::add_tx` (`!keptByBlock`), `fill_block_template` | same | Same gate; `std::unordered_set<crypto::PublicKey>` with `keys.size() <= 1` fast path; verified 2026-12-12 |
+| leave | spends of old outputs | `validateInput` | `Blockchain.cpp` | Untouched; pre-fork outputs stay spendable post-V9 (proved in `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable`) |
 | leave | pre-fork pool reject | pool policy | — | Not adopted (slice 2.95) |
 
 See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progress.md](progress.md) 2026-12-09 slice 2.95.
@@ -120,7 +120,7 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | done | slice 3 (rule 2) | `UpgradeV9TermZeroFee.*` (`tests/UnitTests/TransactionPool.cpp`) | Term-0 fee floor: accept `< V9`, reject `< minimumFeeV2` at/after V9, deposit withdrawal & key-only unchanged, relay & template & `keptByBlock` covered; 2/2 passed 2026-12-10 |
 | done | slice 3 (rule 3) | `UpgradeV9PrettyAmounts.*` (`tests/UnitTests/TransactionPool.cpp`) | Pretty key amounts: accept `< V9`, reject non-pretty `KeyOutput` at/after V9 (incl. coinbase), keep `MultisignatureOutput` exempt, pool admission & template skip & `keptByBlock` covered; 2/2 passed 2026-12-10 |
 | done | slice 3.5 | `UpgradeV9TermZeroUnlock.*` (`tests/UnitTests/TransactionPool.cpp`) | Pre/post V9 unlock classification, exact height boundary (no 1-block slack), timestamp rejection, mixed inputs, `KeyInput`/`term > 0` unchanged, real `Blockchain` `pushBlock`, `lastFailed` non-poisoning, `maxUsedBlock` cache guard, `keptByBlock` safety; 3/3 passed 2026-12-10 |
-| planned | slice 3.6 | pre/post fork outs | Key outs / valid multisig / deposits unchanged |
+| done | slice 3.6 | `UpgradeV9MultisigOutputs.*` (`tests/UnitTests/TransactionPool.cpp`) | Pre/post V9 `requiredSignatureCount == 0` (non-empty and empty `keys[]`) & adjacent/non-adjacent duplicate keys; `KeyOutput`, `term > 0` deposits, valid distinct-key multisig, coinbase, and `keptByBlock` unchanged; real `Blockchain` `pushBlock` + post-V9 spendability of pre-V9 outputs; 3/3 passed 2026-12-12 |
 | planned | slice 4 | v3/v4 compare + lock-height switch | Month count stays integer |
 | done | sync | pre-upgrade chain incl. slice 0 tx | Isolated `conceal-daemon` synced to mainnet height 2218071; `getrawtransactionsbyheights` height 2207851 returned `status: OK`, `tx_count: 5`, `missed_txs: []`, slice 0 tx (`vout: 0`, `output_indexes: []`, `fee: 100000`) verified 2026-12-10 |
 
@@ -136,3 +136,4 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | 2026-12-10 | Section B rule 2 (term-0 multisig fee floor) and rule 3 (pretty key output amounts via `is_valid_decomposed_amount`) verified (7/7 V9 unit tests passed). |
 | 2026-12-10 | Built all 4 binaries + `UnitTests`, `ctest -R "^UnitTests$"` 100% passed, and isolated `conceal-daemon` synced to mainnet height 2218071 serving height 2207851 slice 0 tx (`status: OK`, `missed_txs: []`). Slice 3 closed. |
 | 2026-12-10 | Section C (slice 3.5 term-0 multisig spend unlock) implemented in `Currency`, `Blockchain`, and `TransactionPool`; `UpgradeV9TermZeroUnlock.*` (3/3), all 4 binaries, and full `ctest -R "^UnitTests$"` passed. Slice 3.5 closed. |
+| 2026-12-12 | Section D (slice 3.6 multisig output validation) implemented via `Currency::hasDuplicateMultisignatureKeys` and `Currency::checkMultisignatureOutputs` in `Blockchain::check_tx_outputs` and `TransactionPool`; `UpgradeV9MultisigOutputs.*` (3/3), all 4 binaries, and full `ctest -R "^UnitTests$"` passed. Slice 3.6 closed. |

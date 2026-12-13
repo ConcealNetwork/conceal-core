@@ -88,3 +88,29 @@ Status: done (do not release V9 heights until slices 3.6 and 4 are also included
 ### Next
 
 Proceed to **slice 3.6** (multisig output validation, [multisig-output-validation.md](multisig-output-validation.md)) on the same V9 height. Keep V9 unreleased until slices 3.6 and 4 are complete.
+
+## 2026-12-12 — Slice 3.6 done (multisig output validation)
+
+Status: done (do not release V9 heights until slice 4 is also included).
+
+### What changed
+
+- Added `Currency::hasDuplicateMultisignatureKeys(const MultisignatureOutput&)` and `Currency::checkMultisignatureOutputs(const Transaction&, uint32_t height, std::string *error)` in `src/CryptoNoteCore/Currency.h` and `src/CryptoNoteCore/Currency.cpp`:
+  - Gated inclusively on `isUpgradeV9Active(height)` ([DEC-0014](DECISIONS.md)) and excluded for coinbase (`!is_coinbase(tx)`); pre-V9 behavior is unchanged.
+  - Rejects any non-coinbase `MultisignatureOutput` with `requiredSignatureCount == 0` (also covering empty `keys[]` with count 0; empty `keys[]` with count `>= 1` was already rejected) or duplicate public keys in `keys[]` (`std::unordered_set<crypto::PublicKey>`, matching `core::check_tx_inputs_keyimages_diff`, with an early exit for `keys.size() <= 1`).
+- Enforced at all height-aware consensus and pool boundaries while keeping `check_outs_valid` height-agnostic and leaving `Blockchain::validateInput` untouched so pre-V9 outputs remain valid and spendable:
+  - `Blockchain::check_tx_outputs` (`src/CryptoNoteCore/Blockchain.cpp`) — covers `pushBlock` and `core::check_tx_semantic`.
+  - `tx_memory_pool::add_tx` (`!keptByBlock`, `src/CryptoNoteCore/TransactionPool.cpp`) — rejects new invalid outputs at V9+ while keeping `keptByBlock` safe for reorg `saveTransactions`.
+  - `tx_memory_pool::fill_block_template` (`src/CryptoNoteCore/TransactionPool.cpp`) — skips pre-V9 pooled transactions that would violate the V9 rule at `height`.
+- Added unit tests `UpgradeV9MultisigOutputs.BlockchainCheckTxOutputsAtAndAboveV9`, `UpgradeV9MultisigOutputs.PoolAdmissionTemplateAndReorgSafety`, and `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable` in `tests/UnitTests/TransactionPool.cpp` (following red-green TDD; end-to-end real `Blockchain` proves pre-V9 acceptance, post-V9 rejection, post-V9 spendability of pre-V9 zero-signature and duplicate-key outputs through full `validateInput` signature verification, and unchanged `KeyOutput` / `term > 0` deposit / distinct-key multisig behavior).
+- Marked slice 3.6 ✅ in [roadmap.md](roadmap.md) and updated [multisig-output-validation.md](multisig-output-validation.md) and [v9-impact.md](v9-impact.md).
+
+### Checks
+
+- `./build/tests/unit_tests --gtest_filter="UpgradeV9*:CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate"`: 13/13 passed (82 ms).
+- `cmake --build build --target ConcealDaemon ConcealWallet ConcealWalletd ConcealOptimizer UnitTests -j$(nproc --ignore=2)`: built cleanly.
+- `ctest --test-dir build -R "^UnitTests$" --output-on-failure`: 1/1 passed (100%, 85.02 s).
+
+### Next
+
+Proceed to **slice 4** (interest v4 formula from `ack/interest-v4-standalone`, starting with the v3 vs v4 deposit term grid comparison) on the same V9 height. Keep V9 unreleased until slice 4 is complete.

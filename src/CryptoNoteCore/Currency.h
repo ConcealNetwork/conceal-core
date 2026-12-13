@@ -178,7 +178,9 @@ namespace cn
 
     static bool isTermZeroMultisigSpend(const Transaction &tx);
     static bool hasTermZeroMultisigInput(const Transaction &tx);
+    static bool hasDuplicateMultisignatureKeys(const MultisignatureOutput &output);
     TermZeroMultisigUnlockStatus checkTermZeroMultisigUnlock(const Transaction &tx, uint64_t blockHeight) const;
+    bool checkMultisignatureOutputs(const Transaction &tx, uint32_t height, std::string *error = nullptr) const;
     bool isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut = nullptr) const;
     size_t maxBlockCumulativeSize(uint64_t height) const;
 

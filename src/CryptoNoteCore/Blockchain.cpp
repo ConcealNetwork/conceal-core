@@ -2441,6 +2441,12 @@ namespace cn
     }
 
     std::string error;
+    if (!m_currency.checkMultisignatureOutputs(tx, height, &error))
+    {
+      logger(ERROR, BRIGHT_WHITE) << getObjectHash(tx) << ": " << error;
+      return false;
+    }
+
     for (const TransactionOutput &out : tx.outputs)
     {
       if (!boost::apply_visitor(check_tx_outputs_visitor(tx, height, out.amount, m_currency, error), out.target))
