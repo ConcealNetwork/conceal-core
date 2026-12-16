@@ -114,3 +114,57 @@ Status: done (do not release V9 heights until slice 4 is also included).
 ### Next
 
 Proceed to **slice 4** (interest v4 formula from `ack/interest-v4-standalone`, starting with the v3 vs v4 deposit term grid comparison) on the same V9 height. Keep V9 unreleased until slice 4 is complete.
+
+## 2026-12-15 — Slice 4 done (interest v4, end of interest, creation-height withdrawals)
+
+Status: done. Slices 3, 3.5, 3.6, and 4 are now all in the tree; V9 can ship as one binary. Decision: [DEC-0015](DECISIONS.md).
+
+### What changed
+
+- `Currency::calculateInterestV4(amount, months)`: `floor(amount * months * (i + months - 1) / 12000)` with `i` = 29 / 39 / 49, factor in `uint32_t` (max 720), one `mul128` and one `div128_32`. No `float`, no height read. The tier is chosen by comparing `amount` against `10000 * m_coin` and `20000 * m_coin`, which equals v3's `amount / m_coin` test for integers, so the only division is the final one by 12000. Month count comes only from an exact `n * depositMinTermV3` match, `n` in 1..12.
+- `Currency::calculateInterest` selector, in order: lock at or above `DEPOSIT_HEIGHT_V5` = 7883456 (mainnet and testnet) returns 0; `isUpgradeV9Active(lockHeight)` with a 12-month term uses v4; v3, v2, and legacy unchanged. A term above 12 months falls to v3 and is rejected by `validateOutput` at V9 as before.
+- Withdrawal lock height: from a V9 spend height, `getInterestForInput` prices the deposit at the block that created it (`Blockchain::getDepositCreationHeight`, exposed through `ITransactionValidator` and `ICore`, passed as `Currency::DepositHeightLookup`). Below V9, or without a lookup, `spendHeight - term` stays. Wired into `pushBlock`, `rebuildCache`, `rebuildBlocks`, `check_tx_semantic`, pool `add_tx` / `fill_block_template`, RPC fee reporting, and the block explorer.
+- CLI: `client_helper::confirm_deposit` takes the prospective lock height (local top + 1) and calls `calculateInterest`.
+- Legacy wallet: new deposits are priced at node top + 1 (`WalletTransactionSender`) and re-priced at the creating block on confirmation (`WalletUserTransactionsCache::onTransactionUpdated`). The send path used to price at the unconfirmed sentinel (`uint32_t` max), which the end-of-interest gate now turns into 0; withdrawals pay the cached figure, so that would have dropped the interest. `WalletLegacyApi` deposit tests now expect the creation height instead of a fixed `700000`.
+- Tests: 12 `CurrencyTest` cases in `tests/UnitTests/TestCurrency.cpp` (formula on every legal term for both networks, tier edges and supply ceiling, inclusive V9 gate, 12-term restriction, V5 defaults and barrier, the five withdrawal frames, and the fallback). `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable` asserts `getDepositCreationHeight` on a real `Blockchain`.
+- Wallet work outside this repository: [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md).
+
+### v3 vs v4 grid
+
+Every legal term (1 to 12 months) at seven amounts: both tier edges, a round amount per tier, and two non-round amounts. Cells are the v4 payout in atomic units, with `v4 - v3` in brackets. v3 is the existing binary32 path; v4 is the integer formula. Any non-zero bracket is the consensus change at V9.
+
+| Months | 1,000 | 1,234.567891 | 9,999.999999 | 10,000 | 19,999.999999 | 20,000 | 20,001 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2416666 (0) | 2983539 (0) | 24166666 (0) | 32500000 (0) | 64999999 (−1) | 81666666 (+2) | 81670750 (+6) |
+| 2 | 5000000 (0) | 6172839 (0) | 49999999 (−1) | 66666666 (+2) | 133333333 (+5) | 166666666 (+10) | 166675000 (+8) |
+| 3 | 7750000 (0) | 9567901 (0) | 77499999 (−1) | 102500000 (0) | 204999999 (−1) | 255000000 (0) | 255012750 (+14) |
+| 4 | 10666666 (0) | 13168724 (+1) | 106666666 (+10) | 140000000 (0) | 279999999 (−1) | 346666666 (+10) | 346684000 (+32) |
+| 5 | 13750000 (0) | 16975308 (−2) | 137499999 (−1) | 179166666 (−22) | 358333333 (−43) | 441666666 (+10) | 441688750 (+14) |
+| 6 | 17000000 (0) | 20987654 (0) | 169999999 (+15) | 220000000 (0) | 439999999 (−1) | 540000000 (0) | 540027000 (+56) |
+| 7 | 20416666 (0) | 25205761 (+1) | 204166666 (+10) | 262500000 (−16) | 524999999 (−33) | 641666666 (+42) | 641698750 (+62) |
+| 8 | 24000000 (+2) | 29629629 (+1) | 239999999 (+15) | 306666666 (+10) | 613333333 (+21) | 746666666 (+42) | 746704000 (+64) |
+| 9 | 27750000 (0) | 34259258 (−2) | 277499999 (−1) | 352500000 (0) | 704999999 (−1) | 855000000 (+64) | 855042750 (+62) |
+| 10 | 31666666 (0) | 39094649 (−3) | 316666666 (+10) | 400000000 (−32) | 799999999 (−65) | 966666666 (+42) | 966715000 (+56) |
+| 11 | 35750000 (0) | 44135802 (−2) | 357499999 (−33) | 449166666 (+10) | 898333333 (+21) | 1081666666 (−22) | 1081720750 (+46) |
+| 12 | 40000000 (0) | 49382715 (−1) | 399999999 (−1) | 500000000 (−32) | 999999999 (−65) | 1200000000 (0) | 1200060000 (+96) |
+
+Reading: amounts are CCX (`COIN` = 1,000,000 atomic). The largest gap in the grid is 96 atomic (0.000096 CCX) at 20,001 CCX for 12 months, and v3 pays more than v4 on some cells, so the difference runs both ways. The tier edges move with the integer `amount / COIN`, exactly as v3. At the supply ceiling (`MONEY_SUPPLY`, 12 months, tier 49) v4 returns `12000000000000` without overflow (`CurrencyTest.interestV4TierEdgesAndCeiling`). The grid was produced by a standalone copy of both functions and matches the unit-test anchors (`399999999`, `500000000`, `999999999`, `1200000000`, and `1200059904` vs `1200060000`).
+
+### Checks
+
+- `cmake -S . -B build -DBUILD_TESTS=ON` (test targets exist only with this flag), then `cmake --build build -j$(nproc --ignore=2)`: all targets built, including `ConcealDaemon`, `ConcealWallet`, `ConcealWalletd`, `ConcealOptimizer`, `UnitTests`, and `CoreTests`.
+- `./build/tests/unit_tests --gtest_filter='*interestV4*:*depositHeightV5*:*withdrawal*'`: 12/12 passed. (The end-of-interest height was first named `INTEREST_HEIGHT_V5`; renamed the same day to `DEPOSIT_HEIGHT_V5` to match the existing `DEPOSIT_HEIGHT_Vn` series, [DEC-0015](DECISIONS.md).)
+- `ctest --test-dir build -R '^UnitTests$' --output-on-failure`: 1/1 passed. The first run, before the legacy wallet fix, failed 8 `WalletLegacyApi` deposit tests (sentinel priced at 0); that is what found the wallet regression.
+- Operator rerun on this machine the same day: slice 4 filter 12/12; `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable` plus `WalletLegacyApi` deposit tests 24/24; `UpgradeV9*:CurrencyTest.*` 52/52; `ctest --test-dir build -R '^(UnitTests|CoreTests)$'` 2/2 passed (130.32 s).
+- `ctest --test-dir build -R '^(CoreTests|SystemTests|CryptoTests|DifficultyTests)$'`: passed. `TransfersTests` fails on this machine with "daemon binary wasn't found" (it launches a daemon from a path it cannot find), unrelated to this slice.
+
+### Live result
+
+None. V9 is not active on either network yet, and no binary with these constants has been released.
+
+### Next
+
+- Before cutting the V9 binary, recheck the tip projection in [DEC-0014](DECISIONS.md) and update the heights if the date slipped.
+- Wallets outside this repository (desktop, next-wallet, SDK) follow [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md) before V9.
+- Pause new slices until V9 activates (decided 2026-12-15). Use the month for code review of the V9 diff, a deposit test across the testnet V9 height (1194000), the hard-fork announcement with mandatory-upgrade wording and exact heights, and direct confirmation from pools, exchanges, and explorers, since block version 8 gives no upgrade signal.
+- Slice 5 (MDBX and migration tool) moves after mainnet V9 activation, as a separate non-fork release ([roadmap.md](roadmap.md) slice 5).

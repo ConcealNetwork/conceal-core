@@ -46,6 +46,10 @@ class TransactionValidator : public cn::ITransactionValidator {
   bool checkTransactionSize(size_t blobSize) override {
     return true;
   }
+
+  bool getDepositCreationHeight(const cn::MultisignatureInput& input, uint32_t& height) override {
+    return false;
+  }
 };
 
 class ChainSpentValidator : public TransactionValidator {
@@ -1670,6 +1674,9 @@ TEST(UpgradeV9TermZeroUnlock, BlockchainCoreWalkAndLastFailedNotPoisoned) {
     bool checkTransactionSize(size_t blobSize) override {
       return blockchain->checkTransactionSize(blobSize);
     }
+    bool getDepositCreationHeight(const cn::MultisignatureInput& input, uint32_t& height) override {
+      return blockchain->getDepositCreationHeight(input, height);
+    }
   };
 
   ForwardingValidator validator;
@@ -2194,6 +2201,9 @@ TEST(UpgradeV9MultisigOutputs, ConsensusPushBlockAndPreForkOutputsRemainSpendabl
     bool checkTransactionSize(size_t blobSize) override {
       return blockchain->checkTransactionSize(blobSize);
     }
+    bool getDepositCreationHeight(const cn::MultisignatureInput& input, uint32_t& height) override {
+      return blockchain->getDepositCreationHeight(input, height);
+    }
   };
 
   ForwardingValidator validator;
@@ -2318,6 +2328,15 @@ TEST(UpgradeV9MultisigOutputs, ConsensusPushBlockAndPreForkOutputsRemainSpendabl
   ASSERT_TRUE(pushCheckpointedBlock(preV9Block, bvc));
   ASSERT_TRUE(bvc.m_added_to_main_chain);
   ASSERT_EQ(13u, blockchain.getCurrentBlockchainHeight());
+
+  // Slice 4: the withdrawal interest frame is resolved from the block that created the output.
+  uint32_t creationHeight = 0;
+  ASSERT_TRUE(blockchain.getDepositCreationHeight(MultisignatureInput{fundAmount2, 1, 0, 0}, creationHeight));
+  ASSERT_EQ(1u, creationHeight);
+  ASSERT_TRUE(validator.getDepositCreationHeight(MultisignatureInput{zeroReqAmount, 1, 0, 0}, creationHeight));
+  ASSERT_EQ(12u, creationHeight);
+  ASSERT_FALSE(blockchain.getDepositCreationHeight(MultisignatureInput{zeroReqAmount, 1, 1, 0}, creationHeight));
+  ASSERT_FALSE(blockchain.getDepositCreationHeight(MultisignatureInput{12345, 1, 0, 0}, creationHeight));
 
   // Push empty block 13 so next height is 14 (== v9Height).
   ASSERT_TRUE(pushCheckpointedBlock(makeEmptyBlock(13), bvc));

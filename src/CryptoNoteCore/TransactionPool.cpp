@@ -201,7 +201,8 @@ namespace cn
 
     const bool isTermZeroMultisig = Currency::isTermZeroMultisigSpend(tx);
 
-    uint64_t inputs_amount = m_currency.getTransactionAllInputsAmount(tx, height);
+    const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
+    uint64_t inputs_amount = m_currency.getTransactionAllInputsAmount(tx, height, depositHeight);
     uint64_t outputs_amount = get_outs_money_amount(tx);
 
     logger(DEBUGGING, WHITE) << "Processing tx " << id << " with inputs of " << inputs_amount << " and outputs of " << outputs_amount;
@@ -222,7 +223,7 @@ namespace cn
     }
 
     uint64_t fee = 0;
-    const bool feeValid = m_currency.isTransactionFeeValid(tx, height, &fee);
+    const bool feeValid = m_currency.isTransactionFeeValid(tx, height, &fee, depositHeight);
     if (!keptByBlock && !feeValid)
     {
       logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id << " has insufficient fee (" << m_currency.formatAmount(fee) << "), rejected";
@@ -561,6 +562,11 @@ namespace cn
     return true;
   }
   //---------------------------------------------------------------------------------
+  Currency::DepositHeightLookup tx_memory_pool::depositHeightLookup() const
+  {
+    return [this](const MultisignatureInput &input, uint32_t &height) { return m_validator.getDepositCreationHeight(input, height); };
+  }
+  //---------------------------------------------------------------------------------
   std::string tx_memory_pool::print_pool(bool short_format) const
   {
     std::stringstream ss;
@@ -605,6 +611,7 @@ namespace cn
     max_total_size = std::min(max_total_size, maxCumulativeSize);
 
     BlockTemplate blockTemplate;
+    const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
 
     for (auto it = m_fee_index.begin(); it != m_fee_index.end(); ++it)
     {
@@ -621,7 +628,7 @@ namespace cn
         continue;
       }
 
-      if (!m_currency.isTransactionFeeValid(txd.tx, height))
+      if (!m_currency.isTransactionFeeValid(txd.tx, height, nullptr, depositHeight))
       {
         logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has insufficient fee and will not be included in the block template";
         continue;
@@ -648,7 +655,7 @@ namespace cn
         continue;
       }
 
-      uint64_t inputs_amount = m_currency.getTransactionAllInputsAmount(txd.tx, height);
+      uint64_t inputs_amount = m_currency.getTransactionAllInputsAmount(txd.tx, height, depositHeight);
       uint64_t outputs_amount = get_outs_money_amount(txd.tx);
 
       if (outputs_amount > inputs_amount)

@@ -18,11 +18,15 @@ namespace {
 
 class CurrencyTest : public testing::Test {
 public:
+  // Above every uint32 lock height, so the legacy cases below (which include a
+  // uint32_t(-1) lock) keep testing the pre-V5 formulas.
+  static constexpr uint64_t NO_INTEREST_END = UINT64_C(1) << 32;
   const uint64_t fixed_amount = 1000;
   const uint32_t fixed_term = 400;
   CurrencyTest() :
         builder(m_logger),
-        defaultCurrency(builder.currency()), fixedCurrency(builder.depositMaxTotalRate(10)
+        defaultCurrency(builder.currency()), fixedCurrency(builder.depositHeightV5(NO_INTEREST_END)
+                                                               .depositMaxTotalRate(10)
                                                                .depositMinTotalRateFactor(10)
                                                                .depositMinTerm(1)
                                                                .depositMaxTerm(401)
@@ -329,6 +333,207 @@ TEST_F(CurrencyTest, upgradeHeightV9DefaultsAndInclusiveGate)
   ASSERT_EQ(customCurrency.upgradeHeightV9(), 500u);
   ASSERT_FALSE(customCurrency.isUpgradeV9Active(499));
   ASSERT_TRUE(customCurrency.isUpgradeV9Active(500));
+}
+
+// --- Slice 4: interest v4 and end of interest ---
+
+const uint64_t INTEREST_TEST_COIN = parameters::COIN;
+const uint64_t DELTA_AMOUNT = 20001 * INTEREST_TEST_COIN; // v3 and v4 differ on this amount
+
+uint64_t referenceInterestV4(uint64_t amount, uint32_t months)
+{
+  const uint64_t coins = amount / INTEREST_TEST_COIN;
+  const uint64_t rate = coins >= 20000 ? 49 : (coins >= 10000 ? 39 : 29);
+  return amount * months * (rate + months - 1) / 12000;
+}
+
+Currency::DepositHeightLookup createdAt(uint32_t creationHeight)
+{
+  return [creationHeight](const MultisignatureInput &, uint32_t &height) {
+    height = creationHeight;
+    return true;
+  };
+}
+
+uint64_t withdrawalInputAmount(const Currency &currency, uint64_t amount, uint32_t term, uint32_t creationHeight, uint32_t spendHeight)
+{
+  return currency.getTransactionInputAmount(MultisignatureInput{amount, 1, 4, term}, spendHeight, createdAt(creationHeight));
+}
+
+TEST_F(CurrencyTest, interestV4MatchesIntegerFormulaOnEveryLegalTerm)
+{
+  const std::vector<uint64_t> amounts = {
+      1 * INTEREST_TEST_COIN, 9999999999, 10000 * INTEREST_TEST_COIN, 19999999999,
+      20000 * INTEREST_TEST_COIN, DELTA_AMOUNT, 123456789012, parameters::MONEY_SUPPLY};
+  const Currency testnetCurrency = CurrencyBuilder(m_logger).testnet(true).currency();
+  const std::vector<const Currency *> currencies = {&defaultCurrency, &testnetCurrency};
+
+  for (const Currency *currency : currencies)
+  {
+    const uint32_t lockHeight = static_cast<uint32_t>(currency->upgradeHeightV9());
+    for (uint32_t months = 1; months <= 12; ++months)
+    {
+      const uint32_t term = months * currency->depositMinTermV3();
+      for (uint64_t amount : amounts)
+      {
+        ASSERT_EQ(currency->calculateInterest(amount, term, lockHeight), referenceInterestV4(amount, months))
+            << "amount " << amount << " months " << months << " minTerm " << currency->depositMinTermV3();
+      }
+    }
+  }
+}
+
+TEST_F(CurrencyTest, interestV4TierEdgesAndCeiling)
+{
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(1 * INTEREST_TEST_COIN, 1), 2416u);
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(9999999999, 12), 399999999u);
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(10000 * INTEREST_TEST_COIN, 12), 500000000u);
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(19999999999, 12), 999999999u);
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(20000 * INTEREST_TEST_COIN, 12), 1200000000u);
+
+  // Full emission ceiling at the largest factor (12 months, rate 49): fits uint64.
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(parameters::MONEY_SUPPLY, 12), UINT64_C(12000000000000));
+
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(DELTA_AMOUNT, 0), 0u);
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(DELTA_AMOUNT, 13), 0u);
+}
+
+TEST_F(CurrencyTest, interestV4DiffersFromV3ByOneFinalDivision)
+{
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  ASSERT_EQ(defaultCurrency.calculateInterestV3(DELTA_AMOUNT, term), 1200059904u);
+  ASSERT_EQ(defaultCurrency.calculateInterestV4(DELTA_AMOUNT, 12), 1200060000u);
+}
+
+TEST_F(CurrencyTest, interestV4GateIsInclusiveAtV9)
+{
+  const uint32_t v9 = static_cast<uint32_t>(defaultCurrency.upgradeHeightV9());
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  const uint64_t v3 = defaultCurrency.calculateInterestV3(DELTA_AMOUNT, term);
+  const uint64_t v4 = referenceInterestV4(DELTA_AMOUNT, 12);
+
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, term, v9 - 1), v3);
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, term, v9), v4);
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, term, v9 + 1), v4);
+}
+
+TEST_F(CurrencyTest, interestV4OnlyForTheTwelveMonthTerms)
+{
+  const uint32_t v9 = static_cast<uint32_t>(defaultCurrency.upgradeHeightV9());
+  const uint32_t thirteenMonths = 13 * defaultCurrency.depositMinTermV3();
+
+  // Outside the table: falls through to v3, and is not a legal deposit output.
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, thirteenMonths, v9), defaultCurrency.calculateInterestV3(DELTA_AMOUNT, thirteenMonths));
+  ASSERT_FALSE(defaultCurrency.validateOutput(DELTA_AMOUNT, MultisignatureOutput{{}, 1, thirteenMonths}, v9));
+
+  // Investments and weekly deposits stay on v2.
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, 64800, v9), defaultCurrency.calculateInterestV2(DELTA_AMOUNT, 64800));
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, 5040, v9), defaultCurrency.calculateInterestV2(DELTA_AMOUNT, 5040));
+}
+
+TEST_F(CurrencyTest, depositHeightV5DefaultsAndBarrier)
+{
+  ASSERT_EQ(defaultCurrency.depositHeightV5(), 7883456u);
+  ASSERT_EQ(CurrencyBuilder(m_logger).testnet(true).currency().depositHeightV5(), 7883456u);
+
+  const uint32_t v5 = static_cast<uint32_t>(defaultCurrency.depositHeightV5());
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, term, v5 - 1), referenceInterestV4(DELTA_AMOUNT, 12));
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, term, v5), 0u);
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, term, v5 + 1), 0u);
+  ASSERT_EQ(defaultCurrency.calculateInterest(DELTA_AMOUNT, 64800, v5), 0u);
+
+  // A deposit is still a legal time lock after the end of interest.
+  ASSERT_TRUE(defaultCurrency.validateOutput(DELTA_AMOUNT, MultisignatureOutput{{}, 1, term}, v5));
+}
+
+// The five success checks. Each is a withdrawal: the input amount the chain
+// allows is principal plus the interest of the frame the deposit was created in.
+TEST_F(CurrencyTest, withdrawalCreatedAndSpentBeforeV9PaysV3)
+{
+  const uint32_t v9 = static_cast<uint32_t>(defaultCurrency.upgradeHeightV9());
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  const uint64_t v3 = defaultCurrency.calculateInterestV3(DELTA_AMOUNT, term);
+  ASSERT_NE(v3, referenceInterestV4(DELTA_AMOUNT, 12));
+
+  const uint32_t creation = v9 - 2 * term - 1000;
+  const uint32_t spend = creation + term;
+  ASSERT_LT(spend, v9);
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, creation, spend), DELTA_AMOUNT + v3);
+}
+
+TEST_F(CurrencyTest, withdrawalMaturedBeforeV9SpentAfterV9PaysV3)
+{
+  const uint32_t v9 = static_cast<uint32_t>(defaultCurrency.upgradeHeightV9());
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  const uint64_t v3 = defaultCurrency.calculateInterestV3(DELTA_AMOUNT, term);
+  const uint64_t v4 = referenceInterestV4(DELTA_AMOUNT, 12);
+
+  const uint32_t creation = v9 - term - 1000;
+  ASSERT_LT(creation + term, v9);
+
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, creation, v9 + 5000), DELTA_AMOUNT + v3);
+
+  // Withdrawn so late that spendHeight - term is past V9: the creation height still decides.
+  const uint32_t lateSpend = v9 + term + 5000;
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, creation, lateSpend), DELTA_AMOUNT + v3);
+  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, lateSpend), DELTA_AMOUNT + v4);
+}
+
+TEST_F(CurrencyTest, withdrawalCreatedBeforeV9MaturingAfterV9PaysV3)
+{
+  const uint32_t v9 = static_cast<uint32_t>(defaultCurrency.upgradeHeightV9());
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  const uint64_t v3 = defaultCurrency.calculateInterestV3(DELTA_AMOUNT, term);
+
+  const uint32_t creation = v9 - 1000;
+  ASSERT_GT(creation + term, v9);
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, creation, creation + term), DELTA_AMOUNT + v3);
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, creation, creation + 3 * term), DELTA_AMOUNT + v3);
+}
+
+TEST_F(CurrencyTest, withdrawalCreatedAtOrAfterV9PaysV4)
+{
+  const uint32_t v9 = static_cast<uint32_t>(defaultCurrency.upgradeHeightV9());
+  const uint32_t v5 = static_cast<uint32_t>(defaultCurrency.depositHeightV5());
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  const uint64_t v4 = referenceInterestV4(DELTA_AMOUNT, 12);
+
+  for (uint32_t creation : {v9, v9 + 1, v5 - 1})
+  {
+    ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, creation, creation + term), DELTA_AMOUNT + v4) << "creation " << creation;
+  }
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, v9, v9 + 5 * term), DELTA_AMOUNT + v4);
+}
+
+TEST_F(CurrencyTest, withdrawalKeepsCreationFrameAcrossV5)
+{
+  const uint32_t v9 = static_cast<uint32_t>(defaultCurrency.upgradeHeightV9());
+  const uint32_t v5 = static_cast<uint32_t>(defaultCurrency.depositHeightV5());
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  const uint64_t v3 = defaultCurrency.calculateInterestV3(DELTA_AMOUNT, term);
+  const uint64_t v4 = referenceInterestV4(DELTA_AMOUNT, 12);
+
+  // Created before V9, withdrawn after the end of interest. spendHeight - term alone would be past V5.
+  const uint32_t lateSpend = v5 + term + 1000;
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, v9 - 1000, lateSpend), DELTA_AMOUNT + v3);
+  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, lateSpend), DELTA_AMOUNT);
+
+  // Created in the v4 frame, withdrawn long after the end of interest.
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, v5 - 1, v5 - 1 + term + 100000), DELTA_AMOUNT + v4);
+
+  // Created at the end of interest: principal only.
+  ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, v5, v5 + term), DELTA_AMOUNT);
+}
+
+TEST_F(CurrencyTest, withdrawalFallsBackToSpendMinusTermWhenCreationUnknown)
+{
+  const uint32_t v9 = static_cast<uint32_t>(defaultCurrency.upgradeHeightV9());
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  const Currency::DepositHeightLookup unknown = [](const MultisignatureInput &, uint32_t &) { return false; };
+
+  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, v9 + term, unknown),
+            DELTA_AMOUNT + referenceInterestV4(DELTA_AMOUNT, 12));
 }
 
 const size_t TEST_FUSION_TX_MAX_SIZE = 6000;

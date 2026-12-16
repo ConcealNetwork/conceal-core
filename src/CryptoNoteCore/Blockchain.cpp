@@ -705,6 +705,7 @@ namespace cn
       m_spent_keys.clear();
       m_outputs.clear();
       m_multisignatureOutputs.clear();
+      const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
       for (uint32_t b = 0; b < m_blocks.size(); ++b)
       {
         if (b % 1000 == 0)
@@ -758,7 +759,7 @@ namespace cn
             }
           }
 
-          interest += m_currency.calculateTotalTransactionInterest(transaction.tx, b); //block.height); //block.height shows 0 wrongly sometimes apparently
+          interest += m_currency.calculateTotalTransactionInterest(transaction.tx, b, depositHeight); //block.height); //block.height shows 0 wrongly sometimes apparently
         }
 
         pushToDepositIndex(block, interest);
@@ -789,6 +790,7 @@ namespace cn
     {
       std::chrono::steady_clock::time_point startTime = std::chrono::steady_clock::now();
       uint64_t alreadyGeneratedCoinsPrev = 0;
+      const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
       for (uint32_t b = 0; b < m_blocks.size(); ++b)
       {
         if (b % 10000 == 0)
@@ -800,12 +802,12 @@ namespace cn
         uint64_t fee = 0;
         for (const auto &transaction : block.transactions)
         {
-          uint64_t inAmount = m_currency.getTransactionAllInputsAmount(transaction.tx, block.height);
+          uint64_t inAmount = m_currency.getTransactionAllInputsAmount(transaction.tx, block.height, depositHeight);
           uint64_t outAmount = getOutputAmount(transaction.tx);
           uint64_t txFee = inAmount < outAmount ? cn::parameters::MINIMUM_FEE : inAmount - outAmount;
 
           fee += txFee;
-          interest += m_currency.calculateTotalTransactionInterest(transaction.tx, b);
+          interest += m_currency.calculateTotalTransactionInterest(transaction.tx, b, depositHeight);
         }
 
         std::vector<size_t> lastBlocksSizes;
@@ -2766,6 +2768,7 @@ namespace cn
     size_t cumulative_block_size = coinbase_blob_size;
     uint64_t fee_summary = 0;
     uint64_t interestSummary = 0;
+    const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
 
     for (size_t i = 0; i < transactions.size(); ++i)
     {
@@ -2776,7 +2779,7 @@ namespace cn
 
       uint64_t fee = 0;
       bool isTransactionValid = true;
-      if (!m_currency.isTransactionFeeValid(transactions[i], block.height, &fee))
+      if (!m_currency.isTransactionFeeValid(transactions[i], block.height, &fee, depositHeight))
       {
         isTransactionValid = false;
         logger(INFO, BRIGHT_WHITE) << "Block " << blockHash << " has transaction with insufficient fee: " << tx_id;
@@ -2815,7 +2818,7 @@ namespace cn
 
       cumulative_block_size += blob_size;
       fee_summary += fee;
-      interestSummary += m_currency.calculateTotalTransactionInterest(transactions[i], block.height);
+      interestSummary += m_currency.calculateTotalTransactionInterest(transactions[i], block.height, depositHeight);
     }
 
     if (!checkCumulativeBlockSize(blockHash, cumulative_block_size, block.height))
@@ -3455,6 +3458,23 @@ namespace cn
     outputReference.first = getObjectHash(outputTransaction);
     outputReference.second = outputIndex.outputIndex;
     return true;
+  }
+
+  bool Blockchain::getDepositCreationHeight(const MultisignatureInput &input, uint32_t &height)
+  {
+    std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+    MultisignatureOutputsContainer::const_iterator amountIter = m_multisignatureOutputs.find(input.amount);
+    if (amountIter == m_multisignatureOutputs.end() || amountIter->second.size() <= input.outputIndex)
+    {
+      return false;
+    }
+    height = amountIter->second[input.outputIndex].transactionIndex.block;
+    return true;
+  }
+
+  Currency::DepositHeightLookup Blockchain::depositHeightLookup()
+  {
+    return [this](const MultisignatureInput &input, uint32_t &height) { return getDepositCreationHeight(input, height); };
   }
 
   bool Blockchain::storeBlockchainIndices()

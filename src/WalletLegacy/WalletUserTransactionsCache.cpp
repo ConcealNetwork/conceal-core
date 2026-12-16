@@ -331,8 +331,18 @@ std::deque<std::unique_ptr<WalletLegacyEvent>> WalletUserTransactionsCache::onTr
     events.push_back(std::unique_ptr<WalletLegacyEvent>(new WalletTransactionUpdatedEvent(id)));
 
     if (tr.firstDepositId != WALLET_LEGACY_INVALID_DEPOSIT_ID) {
+      std::vector<DepositId> repricedDepositIds;
       for (auto dId = tr.firstDepositId; dId < tr.firstDepositId + tr.depositCount; ++dId) {
         m_unconfirmedTransactions.eraseCreatedDeposit(dId);
+        /* withdrawals pay the cached interest; consensus prices it at the creating block */
+        if (txInfo.blockHeight != WALLET_LEGACY_UNCONFIRMED_TRANSACTION_HEIGHT) {
+          Deposit& deposit = getDeposit(dId);
+          deposit.interest = currency.calculateInterest(deposit.amount, deposit.term, txInfo.blockHeight);
+          repricedDepositIds.push_back(dId);
+        }
+      }
+      if (!repricedDepositIds.empty()) {
+        events.push_back(std::unique_ptr<WalletLegacyEvent>(new WalletDepositsUpdatedEvent(std::move(repricedDepositIds))));
       }
     }
   }

@@ -1,6 +1,6 @@
 # V9 impact map (slices 3, 3.5, 3.6, 4)
 
-Status: living inventory. Last updated 2026-12-12, because slice 3.6 (multisig output validation) is implemented and verified ([progress-v9.md](progress-v9.md)).
+Status: living inventory. Last updated 2026-12-15, because slice 4 (interest v4, end of interest, creation-height withdrawals) is implemented and verified ([progress-v9.md](progress-v9.md), [DEC-0015](DECISIONS.md)). Earlier update 2026-12-12: slice 3.6 verified.
 
 Track every site that must change, inherit, or stay untouched for the shared V9 fork. Adjust rows as each slice lands. Heights: [DEC-0014](DECISIONS.md). Roadmap: [roadmap.md](roadmap.md). Detail notes: [multisig-term0-unlock.md](multisig-term0-unlock.md), [multisig-output-validation.md](multisig-output-validation.md).
 
@@ -101,13 +101,22 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 
 ## E. Slice 4 — interest v4
 
+Wallet, desktop, next-wallet, and SDK work: [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md).
+
 | Status | Rule | Symbol / site | File | Notes |
 | --- | --- | --- | --- | --- |
-| planned | formula | `calculateInterest` → add `calculateInterestV4` | `src/CryptoNoteCore/Currency.cpp` / `.h` | Source: `ack/interest-v4-standalone`; do not reuse branch gate `DEPOSIT_HEIGHT_V4_1` = 2110000 |
-| planned | lock-height switch | deposits locked at/above V9 use v4; older stay v3 | `Currency::calculateInterest` | Same shared height as slices 3 / 3.5 / 3.6 |
-| planned | chain interest rollups | `calculateTotalTransactionInterest`, `getInterestForInput` | `Currency.cpp`; callers in `Blockchain.cpp` | Follow formula switch |
-| planned | wallet preview | `currency.calculateInterest(...)` call sites | `WalletGreen.cpp`, `WalletLegacy*.cpp` | Confirmation / preview at same height |
-| planned | comparison note | v3 vs v4 grid | [progress-v9.md](progress-v9.md) | Required before enabling height |
+| done | formula | `Currency::calculateInterestV4(amount, months)` | `src/CryptoNoteCore/Currency.cpp` / `.h` | Integer `floor(P*M*(i+M-1)/12000)`, one `mul128` + one `div128_32`; branch gate `DEPOSIT_HEIGHT_V4_1` not reused; verified 2026-12-15 |
+| done | lock-height switch | `Currency::calculateInterest` selector | `Currency.cpp` | V5 gate, then `isUpgradeV9Active(lockHeight)` + exact 12-month term → v4, then v3 / v2 / legacy unchanged ([DEC-0015](DECISIONS.md)) |
+| done | end of interest | `DEPOSIT_HEIGHT_V5`, `TESTNET_DEPOSIT_HEIGHT_V5` (7883456), `depositHeightV5()` + builder | `src/CryptoNoteConfig.h`, `Currency.h`, `.cpp` | `uint64_t`; lock at or above returns 0; output stays valid |
+| done | withdrawal lock height | `Currency::DepositHeightLookup` through `getInterestForInput`, `calculateTotalTransactionInterest`, `getTransactionInputAmount`, `getTransactionAllInputsAmount`, `getTransactionFee`, `isTransactionFeeValid` | `Currency.h`, `.cpp` | From V9 spend height, creation block replaces `spendHeight - term`; fallback when absent |
+| done | creation-height source | `Blockchain::getDepositCreationHeight`, `ITransactionValidator::getDepositCreationHeight`, `ICore::getDepositCreationHeight`, `core::depositHeightLookup` | `Blockchain.h`, `.cpp`, `ITransactionValidator.h`, `ICore.h`, `Core.h`, `.cpp` | Reads `m_multisignatureOutputs[amount][index].transactionIndex.block` under `m_blockchain_lock` |
+| done | chain interest rollups | `Blockchain::pushBlock`, `rebuildCache`, `rebuildBlocks`, `core::check_tx_semantic` | `Blockchain.cpp`, `Core.cpp` | All pass the lookup |
+| done | pool | `tx_memory_pool::add_tx`, `fill_block_template` | `TransactionPool.h`, `.cpp` | Lookup via `m_validator`; no new lock order |
+| done | reporting | RPC `getTransactionFee` calls, explorer input amount / fee | `src/Rpc/RpcServer.cpp`, `src/BlockchainExplorer/BlockchainExplorerDataBuilder.cpp` | Same figures as consensus |
+| done | CLI preview | `client_helper::confirm_deposit`, `ConcealWallet::deposit` | `src/ConcealWallet/ClientHelper.*`, `ConcealWallet.cpp` | `calculateInterest` at local top + 1 |
+| done | legacy wallet | `WalletTransactionSender` (top + 1), `WalletUserTransactionsCache::onTransactionUpdated` (re-price at creating block) | `src/WalletLegacy/` | Fixes 0 interest at the unconfirmed sentinel; withdrawals pay the cached figure |
+| inherit | WalletGreen | `WalletGreen::insertNewDeposit` | `src/Wallet/WalletGreen.cpp` | Inserts only confirmed deposits, at the creating height |
+| done | comparison note | v3 vs v4 grid | [progress-v9.md](progress-v9.md) | 12 terms × 7 amounts; largest gap 96 atomic, both directions |
 
 ---
 
@@ -121,7 +130,7 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | done | slice 3 (rule 3) | `UpgradeV9PrettyAmounts.*` (`tests/UnitTests/TransactionPool.cpp`) | Pretty key amounts: accept `< V9`, reject non-pretty `KeyOutput` at/after V9 (incl. coinbase), keep `MultisignatureOutput` exempt, pool admission & template skip & `keptByBlock` covered; 2/2 passed 2026-12-10 |
 | done | slice 3.5 | `UpgradeV9TermZeroUnlock.*` (`tests/UnitTests/TransactionPool.cpp`) | Pre/post V9 unlock classification, exact height boundary (no 1-block slack), timestamp rejection, mixed inputs, `KeyInput`/`term > 0` unchanged, real `Blockchain` `pushBlock`, `lastFailed` non-poisoning, `maxUsedBlock` cache guard, `keptByBlock` safety; 3/3 passed 2026-12-10 |
 | done | slice 3.6 | `UpgradeV9MultisigOutputs.*` (`tests/UnitTests/TransactionPool.cpp`) | Pre/post V9 `requiredSignatureCount == 0` (non-empty and empty `keys[]`) & adjacent/non-adjacent duplicate keys; `KeyOutput`, `term > 0` deposits, valid distinct-key multisig, coinbase, and `keptByBlock` unchanged; real `Blockchain` `pushBlock` + post-V9 spendability of pre-V9 outputs; 3/3 passed 2026-12-12 |
-| planned | slice 4 | v3/v4 compare + lock-height switch | Month count stays integer |
+| done | slice 4 | `CurrencyTest.interestV4*`, `CurrencyTest.depositHeightV5DefaultsAndBarrier`, `CurrencyTest.withdrawal*` (`tests/UnitTests/TestCurrency.cpp`); `getDepositCreationHeight` asserts in `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable`; `WalletLegacyApi` deposit expectations at creation height | Formula on every legal term (both networks), tiers and ceiling, inclusive gate, 12-term restriction, five withdrawal frames, fallback; 12/12 + full `UnitTests` and `CoreTests` passed 2026-12-15 |
 | done | sync | pre-upgrade chain incl. slice 0 tx | Isolated `conceal-daemon` synced to mainnet height 2218071; `getrawtransactionsbyheights` height 2207851 returned `status: OK`, `tx_count: 5`, `missed_txs: []`, slice 0 tx (`vout: 0`, `output_indexes: []`, `fee: 100000`) verified 2026-12-10 |
 
 ---
@@ -137,3 +146,4 @@ See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progr
 | 2026-12-10 | Built all 4 binaries + `UnitTests`, `ctest -R "^UnitTests$"` 100% passed, and isolated `conceal-daemon` synced to mainnet height 2218071 serving height 2207851 slice 0 tx (`status: OK`, `missed_txs: []`). Slice 3 closed. |
 | 2026-12-10 | Section C (slice 3.5 term-0 multisig spend unlock) implemented in `Currency`, `Blockchain`, and `TransactionPool`; `UpgradeV9TermZeroUnlock.*` (3/3), all 4 binaries, and full `ctest -R "^UnitTests$"` passed. Slice 3.5 closed. |
 | 2026-12-12 | Section D (slice 3.6 multisig output validation) implemented via `Currency::hasDuplicateMultisignatureKeys` and `Currency::checkMultisignatureOutputs` in `Blockchain::check_tx_outputs` and `TransactionPool`; `UpgradeV9MultisigOutputs.*` (3/3), all 4 binaries, and full `ctest -R "^UnitTests$"` passed. Slice 3.6 closed. |
+| 2026-12-15 | Section E (slice 4) implemented: integer v4, end of interest at 7883456, creation-height withdrawal pricing from V9 through `getDepositCreationHeight` ([DEC-0015](DECISIONS.md)), CLI and legacy wallet previews. All targets built; slice 4 tests 12/12, full `UnitTests` and `CoreTests` passed. Slice 4 closed; all four V9 slices are in the tree. |

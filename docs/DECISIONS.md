@@ -982,3 +982,56 @@ Consensus change at and above the heights once shipped. Because `BLOCK_MAJOR_VER
 - This entry.
 
 ---
+
+### DEC-0015: Interest v4 frame, end of interest, and withdrawal lock height
+
+- Date: 2026-12-15
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 4; [progress-v9.md](progress-v9.md) (2026-12-15 slice 4); [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md); [v9-impact.md](v9-impact.md) section E
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+Interest is minted only on withdrawal: `input_amount_visitor` counts a term-nonzero `MultisignatureInput` as `amount + getInterestForInput(input, spendHeight)`. Before this entry the lock height for that call was rebuilt as `spendHeight - term`. That equals the creation height only when the deposit is spent on its unlock block. A late withdrawal moves the rebuilt height forward, so a deposit opened before a boundary (V9, or the end of interest) could be priced in the frame after it. Deposits must keep the frame they were opened in, whatever the withdrawal time. Interest must also end at a fixed height while deposits stay usable as time locks.
+
+#### Decision
+
+- Frame selector in `Currency::calculateInterest(amount, term, lockHeight)`, in this order:
+  1. `lockHeight >= depositHeightV5()` returns 0. The deposit output stays valid; `validateOutput` is unchanged.
+  2. `isUpgradeV9Active(lockHeight)` ([DEC-0014](DECISIONS.md)) and `term == n * depositMinTermV3` for `n` in 1..12 returns `calculateInterestV4(amount, n)`.
+  3. The existing v3, v2, and legacy paths, unchanged.
+- `calculateInterestV4(amount, months)` is `floor(amount * months * (i + months - 1) / 12000)`, with `i` = 29 / 39 / 49 by the existing tiers, one `mul128` and one `div128_32`. It reads no height.
+- `DEPOSIT_HEIGHT_V5` = **7883456** and `TESTNET_DEPOSIT_HEIGHT_V5` = **7883456** in `src/CryptoNoteConfig.h`, `uint64_t` like `m_upgradeHeightV9`, with `CurrencyBuilder::depositHeightV5` and `Currency::depositHeightV5()`. The name continues the `DEPOSIT_HEIGHT_V3` / `DEPOSIT_HEIGHT_V4` series. It was first coded as `INTEREST_HEIGHT_V5` and renamed the same day; behavior is unchanged.
+- Withdrawal lock height: from a V9 spend height, `getInterestForInput` uses the block that created the spent output, through a new `Currency::DepositHeightLookup` argument. Consensus supplies it from `Blockchain::getDepositCreationHeight` (`m_multisignatureOutputs[amount][outputIndex].transactionIndex.block`), exposed as `ITransactionValidator::getDepositCreationHeight` and `ICore::getDepositCreationHeight`. Below a V9 spend height, or when the lookup is absent or fails, `spendHeight - term` stays the lock height.
+- The lookup is threaded through `getTransactionInputAmount`, `getTransactionAllInputsAmount`, `getTransactionFee`, `calculateTotalTransactionInterest`, and `isTransactionFeeValid` as a trailing defaulted parameter, and passed at every consensus and pool site: `Blockchain::pushBlock`, `rebuildCache`, `rebuildBlocks`, `core::check_tx_semantic`, `tx_memory_pool::add_tx`, and `fill_block_template`. RPC fee reporting and the block explorer pass it too.
+
+#### Rationale
+
+Pricing from the creation block makes the frame a property of the deposit. The five required cases (created and withdrawn before V9; matured before V9 but withdrawn after; created before V9 and maturing after; created after V9; the end-of-interest barrier) then follow from the selector alone. Below V9 the old rebuild is kept so historical blocks re-validate byte for byte. A late withdrawal before V9 can only rebuild a height that is still below V9, in the same v3 frame. Wallets already cache interest at the creating block height, so wallet and consensus now agree. The maturity check (`block + term > currentHeight` rejects) guarantees `spendHeight - term` never wraps on a valid spend.
+
+#### Consequences
+
+- `ITransactionValidator` and `ICore` gain one pure virtual. Test stubs implement it.
+- The pool already calls the blockchain under the pool lock, so the lookup adds no new lock order.
+- A deposit opened at `7883455` still earns its frame when withdrawn years later; one opened at `7883456` returns only its principal.
+- The legacy wallet now prices its own new deposits at node top + 1 and re-prices them at the creating block when the transaction confirms (`WalletTransactionSender`, `WalletUserTransactionsCache::onTransactionUpdated`). Before this, the send path priced at the unconfirmed sentinel, which became 0 behind the end-of-interest gate.
+
+#### Compatibility impact
+
+Consensus change at V9 for deposit withdrawals: a V9-lock deposit pays v4, and a pre-V9 deposit withdrawn late after V9 pays its creation frame (v3) instead of the frame of `spendHeight - term`. Old nodes diverge on the first block that contains either. Block header version stays 8 ([DEC-0014](DECISIONS.md)). End of interest is a consensus change at `7883456`.
+
+#### Evidence
+
+- `CurrencyTest.interestV4*`, `CurrencyTest.depositHeightV5DefaultsAndBarrier`, and `CurrencyTest.withdrawal*` in `tests/UnitTests/TestCurrency.cpp`; `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable` asserts `getDepositCreationHeight` on a real `Blockchain`. Full `UnitTests` and `CoreTests` passed 2026-12-15 ([progress-v9.md](progress-v9.md)).
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 4 status.
+- [progress-v9.md](progress-v9.md) — 2026-12-15 slice 4 entry with the v3 vs v4 grid.
+- [v9-impact.md](v9-impact.md) — section E and F rows.
+- [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md) — wallet-side consequences.
+- This entry.
+
+---

@@ -2,7 +2,7 @@
 
 Status: done. Last updated 2026-12-12, because slice 3.6 was implemented and verified (`Currency::hasDuplicateMultisignatureKeys`, `Currency::checkMultisignatureOutputs`, enforced in `Blockchain::check_tx_outputs`, `!keptByBlock` pool admission, and `fill_block_template`; `check_outs_valid` kept height-agnostic and `validateInput` untouched; `UpgradeV9MultisigOutputs.*` 3/3 and full `UnitTests` passed, [progress-v9.md](progress-v9.md)). Previously updated 2026-12-09, because shared V9 heights were chosen ([DEC-0014](DECISIONS.md): mainnet 2245000 / testnet 1194000), and earlier the same day because slice 2.95 recorded zero flagged multisig shapes through height 2213685 and a pre-fork pool reject was not adopted. Last updated 2026-12-05, because the scan is a hard prerequisite and the interaction checks are labeled not affected.
 
-This slice shares the same V9 upgrade height as slices 3, 3.5 and 4. Implemented and verified; do not release V9 heights until slice 4 is also included.
+This slice shares the same V9 upgrade height as slices 3, 3.5 and 4. Implemented and verified; do not release V9 heights until slice 4 is also included (met 2026-12-15, [progress-v9.md](progress-v9.md)).
 
 Roadmap: [roadmap.md](roadmap.md) slice 3.6. Follow-up to [multisig-term0-unlock.md](multisig-term0-unlock.md). Impact map: [v9-impact.md](v9-impact.md) section D.
 

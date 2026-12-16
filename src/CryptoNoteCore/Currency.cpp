@@ -257,6 +257,24 @@ namespace cn
       term = m_depositMaxTermV1;
     }
 
+    /* end of interest: the deposit stays a valid time lock */
+    if (lockHeight >= m_depositHeightV5)
+    {
+      return 0;
+    }
+
+    /* deposits 4.0: month count only from an exact legal term */
+    if (isUpgradeV9Active(lockHeight))
+    {
+      for (uint32_t months = 1; months <= 12; ++months)
+      {
+        if (term == months * m_depositMinTermV3)
+        {
+          return calculateInterestV4(amount, months);
+        }
+      }
+    }
+
     /* deposits 3.0 and investments 1.0 */
     if (term % m_depositMinTermV3 == 0 && lockHeight > m_depositHeightV3)
     {
@@ -430,7 +448,39 @@ namespace cn
     return static_cast<uint64_t>(interest);
   }
 
-  uint64_t Currency::getInterestForInput(const MultisignatureInput &input, uint32_t height) const
+  /* floor(amount * months * (baseAprTenths + months - 1) / 12000), one final division */
+  uint64_t Currency::calculateInterestV4(uint64_t amount, uint32_t months) const
+  {
+    if (months == 0 || months > 12)
+    {
+      return 0;
+    }
+
+    const uint64_t tier2Floor = 10000 * m_coin;
+    const uint64_t tier3Floor = 20000 * m_coin;
+
+    uint32_t baseAprTenths = 29;
+
+    if (amount >= tier2Floor && amount < tier3Floor)
+      baseAprTenths = 39;
+
+    if (amount >= tier3Floor)
+      baseAprTenths = 49;
+
+    const uint32_t factor = months * (baseAprTenths + months - 1);
+
+    uint64_t productHi;
+    const uint64_t productLo = mul128(amount, factor, &productHi);
+
+    uint64_t quotientHi;
+    uint64_t quotientLo;
+    div128_32(productHi, productLo, 12000, &quotientHi, &quotientLo);
+
+    return quotientLo;
+  }
+
+  uint64_t Currency::getInterestForInput(const MultisignatureInput &input, uint32_t height,
+                                         const DepositHeightLookup &depositHeight) const
   {
     /* Reject terms that could never have originated from a valid deposit
        output. The largest legal deposit term across all eras is
@@ -446,12 +496,21 @@ namespace cn
       lockHeight = height;
     }
 
+    /* height - term drifts forward when a deposit is withdrawn late; from V9 the
+       creation height keeps the deposit in the frame it was opened in. */
+    uint32_t creationHeight = 0;
+    if (isUpgradeV9Active(height) && depositHeight && depositHeight(input, creationHeight))
+    {
+      lockHeight = creationHeight;
+    }
+
     return calculateInterest(input.amount, input.term, lockHeight);
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  uint64_t Currency::calculateTotalTransactionInterest(const Transaction &tx, uint32_t height) const
+  uint64_t Currency::calculateTotalTransactionInterest(const Transaction &tx, uint32_t height,
+                                                       const DepositHeightLookup &depositHeight) const
   {
     uint64_t interest = 0;
     for (const TransactionInput &input : tx.inputs)
@@ -461,7 +520,7 @@ namespace cn
         const MultisignatureInput &multisignatureInput = boost::get<MultisignatureInput>(input);
         if (multisignatureInput.term != 0)
         {
-          interest += getInterestForInput(multisignatureInput, height);
+          interest += getInterestForInput(multisignatureInput, height, depositHeight);
         }
       }
     }
@@ -471,19 +530,21 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  uint64_t Currency::getTransactionInputAmount(const TransactionInput &in, uint32_t height) const
+  uint64_t Currency::getTransactionInputAmount(const TransactionInput &in, uint32_t height,
+                                               const DepositHeightLookup &depositHeight) const
   {
-    return boost::apply_visitor(input_amount_visitor(*this, height), in);
+    return boost::apply_visitor(input_amount_visitor(*this, height, depositHeight), in);
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  uint64_t Currency::getTransactionAllInputsAmount(const Transaction &tx, uint32_t height) const
+  uint64_t Currency::getTransactionAllInputsAmount(const Transaction &tx, uint32_t height,
+                                                   const DepositHeightLookup &depositHeight) const
   {
     uint64_t amount = 0;
     for (const auto &in : tx.inputs)
     {
-      amount += getTransactionInputAmount(in, height);
+      amount += getTransactionInputAmount(in, height, depositHeight);
     }
 
     return amount;
@@ -491,7 +552,8 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height) const
+  bool Currency::getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height,
+                                   const DepositHeightLookup &depositHeight) const
   {
     uint64_t amount_in = 0;
     uint64_t amount_out = 0;
@@ -504,7 +566,7 @@ namespace cn
 
     for (const auto &in : tx.inputs)
     {
-      amount_in += getTransactionInputAmount(in, height);
+      amount_in += getTransactionInputAmount(in, height, depositHeight);
     }
 
     for (const auto &o : tx.outputs)
@@ -553,10 +615,11 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  uint64_t Currency::getTransactionFee(const Transaction &tx, uint32_t height) const
+  uint64_t Currency::getTransactionFee(const Transaction &tx, uint32_t height,
+                                       const DepositHeightLookup &depositHeight) const
   {
     uint64_t r = 0;
-    if (!getTransactionFee(tx, r, height))
+    if (!getTransactionFee(tx, r, height, depositHeight))
     {
       r = 0;
     }
@@ -696,10 +759,11 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut) const
+  bool Currency::isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut,
+                                       const DepositHeightLookup &depositHeight) const
   {
     uint64_t fee = 0;
-    const bool feeOk = getTransactionFee(tx, fee, height);
+    const bool feeOk = getTransactionFee(tx, fee, height, depositHeight);
     if (feeOut != nullptr)
     {
       *feeOut = feeOk ? fee : 0;
@@ -1563,6 +1627,7 @@ namespace cn
 
     depositHeightV3(parameters::DEPOSIT_HEIGHT_V3);
     depositHeightV4(parameters::DEPOSIT_HEIGHT_V4);
+    depositHeightV5(parameters::DEPOSIT_HEIGHT_V5);
 
     blockWithMissingInterest(parameters::BLOCK_WITH_MISSING_INTEREST);
 

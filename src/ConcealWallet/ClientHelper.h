@@ -85,7 +85,7 @@ namespace cn
     /**
      * @return - returns false if user rejects deposit
      */
-    bool confirm_deposit(uint32_t term, uint64_t amount, bool is_testnet, const Currency& currency, const logging::LoggerRef& logger) const;
+    bool confirm_deposit(uint32_t term, uint64_t amount, uint32_t lockHeight, bool is_testnet, const Currency& currency, const logging::LoggerRef& logger) const;
 
     /**
      * @return - returns logging config for file and client output

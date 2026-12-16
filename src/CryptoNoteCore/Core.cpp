@@ -294,7 +294,8 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
     return false;
   }
 
-  uint64_t amount_in = m_currency.getTransactionAllInputsAmount(tx, height);
+  const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
+  uint64_t amount_in = m_currency.getTransactionAllInputsAmount(tx, height, depositHeight);
   uint64_t amount_out = get_outs_money_amount(tx);
 
   if (amount_in < amount_out){
@@ -312,7 +313,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
     }
   }
 
-  if (!m_currency.isTransactionFeeValid(tx, height)) {
+  if (!m_currency.isTransactionFeeValid(tx, height, nullptr, depositHeight)) {
     logger(ERROR) << "tx with insufficient fee, rejected for tx id= " << getObjectHash(tx);
     return false;
   }
@@ -975,6 +976,14 @@ bool core::getBlockContainingTx(const crypto::Hash& txId, crypto::Hash& blockId,
 
 bool core::getMultisigOutputReference(const MultisignatureInput& txInMultisig, std::pair<crypto::Hash, size_t>& outputReference) {
   return m_blockchain.getMultisigOutputReference(txInMultisig, outputReference);
+}
+
+bool core::getDepositCreationHeight(const MultisignatureInput& input, uint32_t& height) {
+  return m_blockchain.getDepositCreationHeight(input, height);
+}
+
+Currency::DepositHeightLookup core::depositHeightLookup() {
+  return m_blockchain.depositHeightLookup();
 }
 
 bool core::getGeneratedTransactionsNumber(uint32_t height, uint64_t& generatedTransactions) {

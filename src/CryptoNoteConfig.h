@@ -76,6 +76,7 @@ namespace cn
 		const uint64_t DEPOSIT_MIN_TOTAL_RATE_FACTOR = 0;	 /* constant rate */
 		const uint64_t DEPOSIT_MAX_TOTAL_RATE = 4;			 /* legacy deposits */
 		const uint32_t DEPOSIT_HEIGHT_V4 = 1162162;			 /* enforce deposit terms */
+		const uint64_t DEPOSIT_HEIGHT_V5 = 7883456;			 /* deposits locked at or above this height earn no interest */
 		const uint32_t BLOCK_WITH_MISSING_INTEREST = 425799; /*  */
 
 		static_assert(DEPOSIT_MIN_TERM > 0, "Bad DEPOSIT_MIN_TERM");
@@ -133,6 +134,7 @@ namespace cn
 		const uint32_t TESTNET_DEPOSIT_MAX_TERM_V3 = 12 * 30;	/* testnet deposits 1 year -> 12 hour */
 		const uint32_t TESTNET_DEPOSIT_HEIGHT_V3 = 60;		
 		const uint32_t TESTNET_DEPOSIT_HEIGHT_V4 = 300000;
+		const uint64_t TESTNET_DEPOSIT_HEIGHT_V5 = 7883456;
 		const uint32_t TESTNET_BLOCK_WITH_MISSING_INTEREST = 0; /* testnet is not impacted */
 
 		static_assert(0 < UPGRADE_VOTING_THRESHOLD && UPGRADE_VOTING_THRESHOLD <= 100, "Bad UPGRADE_VOTING_THRESHOLD");

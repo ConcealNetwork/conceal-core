@@ -60,6 +60,9 @@ namespace cn
     bool checkTransactionInputs(const cn::Transaction &tx, BlockInfo &maxUsedBlock, BlockInfo &lastFailed) override;
     bool haveSpentKeyImages(const cn::Transaction &tx) override;
     bool checkTransactionSize(size_t blobSize) override;
+    bool getDepositCreationHeight(const MultisignatureInput &input, uint32_t &height) override;
+
+    Currency::DepositHeightLookup depositHeightLookup();
 
     bool init() { return init(tools::getDefaultDataDirectory(), true, m_testnet); }
     bool init(const std::string &config_folder, bool load_existing, bool testnet);

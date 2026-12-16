@@ -188,6 +188,7 @@ namespace cn {
     bool removeExpiredTransactions();
     bool removeChainSpentTransactions();
     bool is_transaction_ready_to_go(const Transaction& tx, TransactionCheckInfo& txd) const;
+    Currency::DepositHeightLookup depositHeightLookup() const;
     void buildIndices();
     void recountPoolBlobBytes();
 
