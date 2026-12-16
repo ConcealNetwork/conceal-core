@@ -9,9 +9,10 @@
 #include "Blockchain.h"
 
 #include <algorithm>
-#include <numeric>
-#include <cstdio>
 #include <cmath>
+#include <cstdio>
+#include <numeric>
+#include <unordered_set>
 #include <boost/foreach.hpp>
 #include "Common/Math.h"
 #include "Common/int-util.h"
@@ -917,6 +918,9 @@ namespace cn
 
     m_spent_keys.clear();
     m_alternative_chains.clear();
+    m_altTxCache.clear();
+    m_altBlockCachedTxs.clear();
+    m_altTxCacheBytes = 0;
     m_outputs.clear();
 
     m_paymentIdIndex.clear();
@@ -1193,32 +1197,6 @@ namespace cn
         return false;
       }
 
-      // Compare transactions in proposed alt chain vs current main chain and reject if some transaction is missing in the alt chain
-      std::vector<crypto::Hash> mainChainTxHashes;
-      std::vector<crypto::Hash> altChainTxHashes;
-      for (size_t i = m_blocks.size() - 1; i >= split_height; i--)
-      {
-        const Block &b = m_blocks[i].bl;
-        std::copy(b.transactionHashes.begin(), b.transactionHashes.end(), std::inserter(mainChainTxHashes, mainChainTxHashes.end()));
-      }
-      for (const auto &hash : alt_chain)
-      {
-        const Block &b = m_alternative_chains[hash].bl;
-        std::copy(b.transactionHashes.begin(), b.transactionHashes.end(), std::inserter(altChainTxHashes, altChainTxHashes.end()));
-      }
-      for (const auto &tx_hash : mainChainTxHashes)
-      {
-        if (std::find(altChainTxHashes.begin(), altChainTxHashes.end(), tx_hash) == altChainTxHashes.end())
-        {
-          logger(ERROR, BRIGHT_RED) << "Attempting to switch to an alternate chain, but it lacks transaction " << common::podToHex(tx_hash) << " from main chain, rejected";
-          mainChainTxHashes.clear();
-          mainChainTxHashes.shrink_to_fit();
-          altChainTxHashes.clear();
-          altChainTxHashes.shrink_to_fit();
-          return false;
-        }
-      }
-
       // Check block major version matches
       for (const auto &hash : alt_chain)
       {
@@ -1229,40 +1207,71 @@ namespace cn
         }
       }
 
-      //disconnecting old chain
+      // Snapshot the displaced main-chain segment before popping it
       std::list<Block> disconnected_chain;
-      for (size_t i = m_blocks.size() - 1; i >= split_height; i--)
+      std::unordered_map<crypto::Hash, Transaction> displacedTxs;
+      for (size_t i = split_height; i < m_blocks.size(); ++i)
       {
-        Block b = m_blocks[i].bl;
-        popBlock(get_block_hash(b));
-        disconnected_chain.push_front(b);
+        const BlockEntry &entry = m_blocks[i];
+        disconnected_chain.push_back(entry.bl);
+        for (size_t j = 1; j < entry.transactions.size(); ++j)
+        {
+          displacedTxs.emplace(entry.bl.transactionHashes[j - 1], entry.transactions[j].tx);
+        }
       }
 
-      uint32_t height = split_height - 1;
+      // popBlock returns each displaced transaction to the pool before its deposit state is popped
+      while (m_blocks.size() > split_height)
+      {
+        popBlock(get_block_hash(m_blocks.back().bl));
+      }
+
+      // Alt-chain transactions that were in neither the pool nor the displaced segment.
+      // A rollback pops them into the pool, so they are taken out again afterwards.
+      std::vector<crypto::Hash> altOnlyNonPoolTxs;
+      auto removeAltOnlyTxsFromPool = [this, &altOnlyNonPoolTxs]()
+      {
+        Transaction tx;
+        size_t blobSize = 0;
+        uint64_t fee = 0;
+        for (const crypto::Hash &txHash : altOnlyNonPoolTxs)
+        {
+          m_tx_pool.take_tx(txHash, tx, blobSize, fee);
+        }
+      };
 
       //connecting new alternative chain
-      for (auto alt_ch_iter = alt_chain.begin(); alt_ch_iter != alt_chain.end(); alt_ch_iter++)
+      for (auto altIt = alt_chain.begin(); altIt != alt_chain.end(); ++altIt)
       {
-        auto ch_ent = *alt_ch_iter;
+        const crypto::Hash &blockHash = *altIt;
+        const Block &b = m_alternative_chains[blockHash].bl;
+        std::vector<Transaction> transactions;
         block_verification_context bvc = boost::value_initialized<block_verification_context>();
-        const Block &b = m_alternative_chains[ch_ent].bl;
-        bool r = pushBlock(b, get_block_hash(b), bvc, ++height);
-        if (!r || !bvc.m_added_to_main_chain)
+        const bool resolved = resolveAltBlockTransactions(b, displacedTxs, transactions);
+        if (!resolved || !pushBlock(b, transactions, blockHash, bvc) || !bvc.m_added_to_main_chain)
         {
-          logger(INFO, BRIGHT_WHITE) << "Failed to switch to alternative blockchain";
+          logger(INFO, BRIGHT_WHITE) << "Failed to switch to alternative blockchain, block " << blockHash
+                                     << (resolved ? " failed validation" : " has unavailable transactions");
           rollback_blockchain_switching(disconnected_chain, split_height);
-          logger(INFO, BRIGHT_WHITE) << "The block was inserted as invalid while connecting new alternative chain,  block_id: " << get_block_hash(b);
-          m_orthanBlocksIndex.remove(b);
-          m_alternative_chains.erase(ch_ent);
-
-          for (auto alt_ch_to_orph_iter = ++alt_ch_iter; alt_ch_to_orph_iter != alt_chain.end(); alt_ch_to_orph_iter++)
+          removeAltOnlyTxsFromPool();
+          for (auto eraseIt = altIt; eraseIt != alt_chain.end(); ++eraseIt)
           {
-            const Block& bl = m_alternative_chains[*alt_ch_to_orph_iter].bl;
-            m_orthanBlocksIndex.remove(bl);
-            m_alternative_chains.erase(*alt_ch_to_orph_iter);
+            eraseAlternativeBlock(*eraseIt);
           }
 
           return false;
+        }
+
+        // No main-chain transaction may stay in the pool, or a later popBlock would collide with it
+        Transaction tx;
+        size_t blobSize = 0;
+        uint64_t fee = 0;
+        for (const crypto::Hash &txHash : b.transactionHashes)
+        {
+          if (!m_tx_pool.take_tx(txHash, tx, blobSize, fee) && displacedTxs.count(txHash) == 0)
+          {
+            altOnlyNonPoolTxs.push_back(txHash);
+          }
         }
       }
 
@@ -1277,6 +1286,11 @@ namespace cn
           {
             logger(ERROR, BRIGHT_RED) << "Failed to push ex-main chain blocks to alternative chain ";
             rollback_blockchain_switching(disconnected_chain, split_height);
+            removeAltOnlyTxsFromPool();
+            for (const auto &restored : disconnected_chain)
+            {
+              eraseAlternativeBlock(get_block_hash(restored));
+            }
             return false;
           }
         }
@@ -1284,21 +1298,19 @@ namespace cn
 
       std::vector<crypto::Hash> blocksFromCommonRoot;
       blocksFromCommonRoot.reserve(alt_chain.size() + 1);
-      const Block &b = m_alternative_chains[alt_chain.front()].bl;
-      blocksFromCommonRoot.push_back(b.previousBlockHash);
+      blocksFromCommonRoot.push_back(m_alternative_chains[alt_chain.front()].bl.previousBlockHash);
 
       //removing all_chain entries from alternative chain
       for (const auto &ch_ent : alt_chain)
       {
-        const Block &bl = m_alternative_chains[ch_ent].bl;
-        blocksFromCommonRoot.push_back(get_block_hash(bl));
-        m_orthanBlocksIndex.remove(bl);
-        m_alternative_chains.erase(ch_ent);
+        blocksFromCommonRoot.push_back(ch_ent);
+        eraseAlternativeBlock(ch_ent);
       }
 
       sendMessage(BlockchainMessage(ChainSwitchMessage(std::move(blocksFromCommonRoot))));
 
-      logger(INFO, BRIGHT_GREEN) << "Succesfully reorganized on height: " << split_height << ", new blockchain size: " << m_blocks.size();
+      logger(INFO, BRIGHT_GREEN) << "Reorganized at split height " << split_height << ": replaced " << disconnected_chain.size()
+                                 << " blocks with " << alt_chain.size() << " alternative blocks, new blockchain size: " << m_blocks.size();
       return true;
     }
     catch (const std::exception&)
@@ -1306,6 +1318,136 @@ namespace cn
       logger(ERROR, BRIGHT_RED) << "Error during blockchain switching";
       return false;
     }
+  }
+
+  void Blockchain::cacheAlternativeBlockTransactions(const crypto::Hash &blockId, const Block &block)
+  {
+    std::unordered_set<crypto::Hash> seen;
+    std::vector<crypto::Hash> cachedTxs;
+    for (const crypto::Hash &txHash : block.transactionHashes)
+    {
+      if (!seen.insert(txHash).second)
+      {
+        continue;
+      }
+
+      auto cacheIt = m_altTxCache.find(txHash);
+      if (cacheIt != m_altTxCache.end())
+      {
+        ++cacheIt->second.refCount;
+        cachedTxs.push_back(txHash);
+        continue;
+      }
+
+      Transaction tx;
+      if (!m_tx_pool.getTransaction(txHash, tx))
+      {
+        auto indexIt = m_transactionMap.find(txHash);
+        if (indexIt == m_transactionMap.end())
+        {
+          continue;
+        }
+        tx = transactionByIndex(indexIt->second).tx;
+      }
+
+      const size_t blobSize = getObjectBinarySize(tx);
+      if (blobSize > m_altTxCacheMaxBytes || m_altTxCacheBytes > m_altTxCacheMaxBytes - blobSize)
+      {
+        logger(DEBUGGING) << "Alternative block " << blockId << ": transaction " << txHash << " not cached, cache is full";
+        continue;
+      }
+
+      AltTxCacheEntry entry;
+      entry.tx = std::move(tx);
+      entry.blobSize = blobSize;
+      entry.refCount = 1;
+      m_altTxCache.emplace(txHash, std::move(entry));
+      m_altTxCacheBytes += blobSize;
+      cachedTxs.push_back(txHash);
+    }
+
+    if (!cachedTxs.empty())
+    {
+      m_altBlockCachedTxs[blockId] = std::move(cachedTxs);
+    }
+  }
+
+  void Blockchain::eraseAlternativeBlock(const crypto::Hash &blockId)
+  {
+    auto blockIt = m_alternative_chains.find(blockId);
+    if (blockIt == m_alternative_chains.end())
+    {
+      return;
+    }
+
+    m_orthanBlocksIndex.remove(blockIt->second.bl);
+
+    auto cachedIt = m_altBlockCachedTxs.find(blockId);
+    if (cachedIt != m_altBlockCachedTxs.end())
+    {
+      for (const crypto::Hash &txHash : cachedIt->second)
+      {
+        auto cacheIt = m_altTxCache.find(txHash);
+        if (cacheIt != m_altTxCache.end() && --cacheIt->second.refCount == 0)
+        {
+          m_altTxCacheBytes -= cacheIt->second.blobSize;
+          m_altTxCache.erase(cacheIt);
+        }
+      }
+      m_altBlockCachedTxs.erase(cachedIt);
+    }
+
+    m_alternative_chains.erase(blockIt);
+  }
+
+  bool Blockchain::resolveAltBlockTransactions(const Block &block, const std::unordered_map<crypto::Hash, Transaction> &displacedTxs, std::vector<Transaction> &transactions)
+  {
+    transactions.clear();
+    transactions.reserve(block.transactionHashes.size());
+    for (const crypto::Hash &txHash : block.transactionHashes)
+    {
+      auto cacheIt = m_altTxCache.find(txHash);
+      if (cacheIt != m_altTxCache.end())
+      {
+        transactions.push_back(cacheIt->second.tx);
+        continue;
+      }
+
+      auto displacedIt = displacedTxs.find(txHash);
+      if (displacedIt != displacedTxs.end())
+      {
+        transactions.push_back(displacedIt->second);
+        continue;
+      }
+
+      Transaction tx;
+      if (!m_tx_pool.getTransaction(txHash, tx))
+      {
+        logger(DEBUGGING) << "Alternative block transaction " << txHash << " is unavailable";
+        return false;
+      }
+      transactions.push_back(std::move(tx));
+    }
+
+    return true;
+  }
+
+  void Blockchain::setAltTxCacheMaxBytes(size_t maxBytes)
+  {
+    std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+    m_altTxCacheMaxBytes = maxBytes;
+  }
+
+  size_t Blockchain::altTxCacheBytes() const
+  {
+    std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+    return m_altTxCacheBytes;
+  }
+
+  size_t Blockchain::altTxCacheCount() const
+  {
+    std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
+    return m_altTxCache.size();
   }
 
   uint8_t Blockchain::getBlockMajorVersionForHeight(uint32_t height) const
@@ -1753,6 +1895,7 @@ namespace cn
         }
 
         m_orthanBlocksIndex.add(bei.bl);
+        cacheAlternativeBlockTransactions(id, b);
 
         alt_chain.push_back(i_res.first->first);
 
@@ -2824,6 +2967,7 @@ namespace cn
     if (!checkCumulativeBlockSize(blockHash, cumulative_block_size, block.height))
     {
       bvc.m_verification_failed = true;
+      popTransactions(block, minerTransactionHash);
       return false;
     }
 

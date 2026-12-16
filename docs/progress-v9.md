@@ -168,3 +168,37 @@ None. V9 is not active on either network yet, and no binary with these constants
 - Wallets outside this repository (desktop, next-wallet, SDK) follow [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md) before V9.
 - Pause new slices until V9 activates (decided 2026-12-15). Use the month for code review of the V9 diff, a deposit test across the testnet V9 height (1194000), the hard-fork announcement with mandatory-upgrade wording and exact heights, and direct confirmation from pools, exchanges, and explorers, since block version 8 gives no upgrade signal.
 - Slice 5 (MDBX and migration tool) moves after mainnet V9 activation, as a separate non-fork release ([roadmap.md](roadmap.md) slice 5).
+
+## 2026-12-15 — Slice 4.5 done (alternative-chain reorg handling)
+
+Status: done. Non-fork pre-V9 hardening slice; ships with the V9 binary (slices 3, 3.5, 3.6, 4, and 4.5).
+
+### What changed
+
+- **Removed main-tx subset gate** in `Blockchain::switch_to_alternative_blockchain` (`src/CryptoNoteCore/Blockchain.cpp`). Nodes now switch onto a valid heavier (or checkpointed) alternative chain without rejecting it when displaced main-chain transactions are absent; displaced-only transactions return to `m_tx_pool` via existing `popBlock` -> `saveTransactions` -> `popTransactions` order (preserving V9 `depositHeightLookup`).
+- **Bounded, deduplicated alternative-block transaction cache** (`src/CryptoNoteCore/Blockchain.h`, `src/CryptoNoteCore/Blockchain.cpp`):
+  - Added `AltTxCacheEntry`, `m_altTxCache`, `m_altBlockCachedTxs`, `m_altTxCacheBytes`, and `m_altTxCacheMaxBytes` (default `CRYPTONOTE_MEMPOOL_TX_BLOB_BYTES_LIMIT` = 44,784,000 bytes, reusing [DEC-0006](DECISIONS.md)) with `cacheAlternativeBlockTransactions`, `eraseAlternativeBlock`, `resolveAltBlockTransactions`, and lock-guarded inspection/cap helpers (`setAltTxCacheMaxBytes`, `altTxCacheBytes`, `altTxCacheCount`).
+  - Cache provides data availability across competing branches so `tx_memory_pool::removeChainSpentTransactions` (slice 2.1) or pool eviction does not drop an alt chain's conflicting spend before it overtakes main; cache entries never bypass `pushBlock` validation at candidate height and are cleared on alt-block removal and `resetAndSetGenesisBlock`.
+- **Atomic switch and rollback across chain and pool:**
+  - `switch_to_alternative_blockchain` snapshots displaced blocks/transactions, pops to `split_height`, resolves each alt block non-destructively (`m_altTxCache` -> `displacedTxs` -> `m_tx_pool.getTransaction`), pushes via 4-arg `pushBlock`, and removes block transactions from `m_tx_pool` only after `pushBlock` succeeds.
+  - On failure (missing tx, invalid block, V9 rule violation, or failed re-add of displaced blocks), rolls back the chain, removes any alt-only non-pool transactions restored during rollback so `m_tx_pool` stays clean, and erases failed alternative entries and their cache references.
+- **Latent rollback bug fix:** 4-arg `Blockchain::pushBlock` now calls `popTransactions(block, minerTransactionHash)` when `checkCumulativeBlockSize` rejects a block, preventing stale transaction/key-image state on rejected blocks.
+- **Tests:**
+  - Re-enabled `gen_chain_switch_1` in `tests/CoreTests/ChaingenMain.cpp` and updated `tests/CoreTests/ChainSwitch1.cpp` for Conceal coinbase amounts (`MK_COINS(5)`), unlocked funding heads (`blk_0r`/`blk_2r`), and disabled upgrade heights (`V2`..`V9`).
+  - Added `tests/UnitTests/TestAlternativeChainReorg.cpp` (`AltChainReorg.*`, 7 tests) covering omitted displaced txs, conflicting spends surviving `removeChainSpentTransactions`, first- and second-block V9 failure rollback without stranding non-pool alt txs, cache deduplication/refcounting, duplicate-hash release, and byte-cap enforcement.
+
+### Checks
+
+- `cmake -S . -B build` (re-configured to pick up `TestAlternativeChainReorg.cpp`), then `cmake --build build --target ConcealDaemon ConcealWallet ConcealWalletd ConcealOptimizer UnitTests CoreTests -j$(nproc --ignore=2)`: all 6 targets built cleanly.
+- `./build/tests/unit_tests --gtest_filter='AltChainReorg.*'`: 7/7 passed.
+- `ctest --test-dir build -R '^(UnitTests|CoreTests)$' --output-on-failure`: 2/2 passed (`CoreTests` 32.9 s, `UnitTests` 101.8 s); direct `core_tests` run reported 105 tests, 0 failures, with `gen_chain_switch_1` reorganizing cleanly at split height 23.
+
+### Live result
+
+None yet. Non-fork local chain-switch hardening; ready for testnet V9 soak and reorg testing.
+
+### Next
+
+- Keep new slices paused until V9 activates on mainnet.
+- Use the pre-V9 window for code review of the V9 + slice 4.5 diff, testnet V9 activation (height 1194000), fork announcement, and wallet readiness ([interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md)).
+- Slice 5 (MDBX and migration tool) follows after mainnet V9 activation.

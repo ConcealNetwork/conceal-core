@@ -5,11 +5,21 @@
 
 #include "ChainSwitch1.h"
 
+#include "CryptoNoteCore/UpgradeDetector.h"
+
 using namespace cn;
 
 
 gen_chain_switch_1::gen_chain_switch_1()
 {
+  m_currency = CurrencyBuilder(m_logger)
+                   .upgradeHeightV2(UpgradeDetectorBase::UNDEF_HEIGHT)
+                   .upgradeHeightV3(UpgradeDetectorBase::UNDEF_HEIGHT)
+                   .upgradeHeightV6(UpgradeDetectorBase::UNDEF_HEIGHT)
+                   .upgradeHeightV7(UpgradeDetectorBase::UNDEF_HEIGHT)
+                   .upgradeHeightV8(UpgradeDetectorBase::UNDEF_HEIGHT)
+                   .upgradeHeightV9(UpgradeDetectorBase::UNDEF_HEIGHT)
+                   .currency();
   REGISTER_CALLBACK("check_split_not_switched", gen_chain_switch_1::check_split_not_switched);
   REGISTER_CALLBACK("check_split_switched", gen_chain_switch_1::check_split_switched);
 }
@@ -25,9 +35,9 @@ bool gen_chain_switch_1::generate(std::vector<test_event_entry>& events) const
 
   transactions ([n] - tx amount, (m) - block):
   (1)     : miner -[ 5]-> account_1 ( +5 in main chain,  +5 in alt chain)
-  (3)     : miner -[ 7]-> account_2 ( +7 in main chain,  +0 in alt chain), tx will be in tx pool after switch
-  (4), (6): miner -[11]-> account_3 (+11 in main chain, +11 in alt chain)
-  (5)     : miner -[13]-> account_4 ( +0 in main chain, +13 in alt chain), tx will be in tx pool before switch
+  (3)     : miner -[ 5]-> account_2 ( +5 in main chain,  +0 in alt chain), tx will be in tx pool after switch
+  (4), (6): miner -[ 5]-> account_3 ( +5 in main chain,  +5 in alt chain)
+  (5)     : miner -[ 5]-> account_4 ( +0 in main chain,  +5 in alt chain), tx will be in tx pool before switch
 
   transactions orders ([n] - tx amount, (m) - block):
   miner -[1], [2]-> account_1: in main chain (3), (3), in alt chain (5), (6)
@@ -45,15 +55,16 @@ bool gen_chain_switch_1::generate(std::vector<test_event_entry>& events) const
   MAKE_ACCOUNT(events, recipient_account_3);                                                      //  3
   MAKE_ACCOUNT(events, recipient_account_4);                                                      //  4
   REWIND_BLOCKS(events, blk_0r, blk_0, miner_account)                                             // <N blocks>
-  MAKE_TX(events, tx_00, miner_account, recipient_account_1, MK_COINS(5), blk_0);                 //  5 + N
+  MAKE_TX(events, tx_00, miner_account, recipient_account_1, MK_COINS(5), blk_0r);                //  5 + N
   MAKE_NEXT_BLOCK_TX1(events, blk_1, blk_0r, miner_account, tx_00);                               //  6 + N
   MAKE_NEXT_BLOCK(events, blk_2, blk_1, miner_account);                                           //  7 + N
   REWIND_BLOCKS(events, blk_2r, blk_2, miner_account)                                             // <N blocks>
 
-  // Transactions to test account balances after switch
-  MAKE_TX_LIST_START(events, txs_blk_3, miner_account, recipient_account_2, MK_COINS(7), blk_2);  //  8 + 2N
-  MAKE_TX_LIST_START(events, txs_blk_4, miner_account, recipient_account_3, MK_COINS(11), blk_2); //  9 + 2N
-  MAKE_TX_LIST_START(events, txs_blk_5, miner_account, recipient_account_4, MK_COINS(13), blk_2); // 10 + 2N
+  // Transactions to test account balances after switch.
+  // A coinbase output is about 6 CCX, so a single-input payment is at most 5 CCX plus fee.
+  MAKE_TX_LIST_START(events, txs_blk_3, miner_account, recipient_account_2, MK_COINS(5), blk_2);  //  8 + 2N
+  MAKE_TX_LIST_START(events, txs_blk_4, miner_account, recipient_account_3, MK_COINS(5), blk_2);  //  9 + 2N
+  MAKE_TX_LIST_START(events, txs_blk_5, miner_account, recipient_account_4, MK_COINS(5), blk_2);  // 10 + 2N
   std::list<Transaction> txs_blk_6;
   txs_blk_6.push_back(txs_blk_4.front());
 
@@ -114,8 +125,8 @@ bool gen_chain_switch_1::check_split_not_switched(cn::core& c, size_t ev_index, 
   r = find_block_chain(events, chain, mtx, get_block_hash(blocks.back()));
   CHECK_TEST_CONDITION(r);
   CHECK_EQ(MK_COINS(8),  get_balance(m_recipient_account_1, chain, mtx));
-  CHECK_EQ(MK_COINS(10), get_balance(m_recipient_account_2, chain, mtx));
-  CHECK_EQ(MK_COINS(14), get_balance(m_recipient_account_3, chain, mtx));
+  CHECK_EQ(MK_COINS(8),  get_balance(m_recipient_account_2, chain, mtx));
+  CHECK_EQ(MK_COINS(8),  get_balance(m_recipient_account_3, chain, mtx));
   CHECK_EQ(MK_COINS(3),  get_balance(m_recipient_account_4, chain, mtx));
 
   std::vector<Transaction> tx_pool = c.getPoolTransactions();
@@ -124,7 +135,7 @@ bool gen_chain_switch_1::check_split_not_switched(cn::core& c, size_t ev_index, 
   std::vector<size_t> tx_outs;
   uint64_t transfered;
   lookup_acc_outs(m_recipient_account_4.getAccountKeys(), tx_pool.front(), getTransactionPublicKeyFromExtra(tx_pool.front().extra), tx_outs, transfered);
-  CHECK_EQ(MK_COINS(13), transfered);
+  CHECK_EQ(MK_COINS(5), transfered);
 
   m_chain_1.swap(blocks);
   m_tx_pool.swap(tx_pool);
@@ -163,8 +174,8 @@ bool gen_chain_switch_1::check_split_switched(cn::core& c, size_t ev_index, cons
   CHECK_TEST_CONDITION(r);
   CHECK_EQ(MK_COINS(8),  get_balance(m_recipient_account_1, chain, mtx));
   CHECK_EQ(MK_COINS(3),  get_balance(m_recipient_account_2, chain, mtx));
-  CHECK_EQ(MK_COINS(14), get_balance(m_recipient_account_3, chain, mtx));
-  CHECK_EQ(MK_COINS(16), get_balance(m_recipient_account_4, chain, mtx));
+  CHECK_EQ(MK_COINS(8),  get_balance(m_recipient_account_3, chain, mtx));
+  CHECK_EQ(MK_COINS(8),  get_balance(m_recipient_account_4, chain, mtx));
 
   std::vector<Transaction> tx_pool = c.getPoolTransactions();
   CHECK_EQ(1, tx_pool.size());
@@ -173,7 +184,7 @@ bool gen_chain_switch_1::check_split_switched(cn::core& c, size_t ev_index, cons
   std::vector<size_t> tx_outs;
   uint64_t transfered;
   lookup_acc_outs(m_recipient_account_2.getAccountKeys(), tx_pool.front(), tx_outs, transfered);
-  CHECK_EQ(MK_COINS(7), transfered);
+  CHECK_EQ(MK_COINS(5), transfered);
 
   return true;
 }
