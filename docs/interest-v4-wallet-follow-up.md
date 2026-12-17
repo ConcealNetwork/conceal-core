@@ -1,6 +1,6 @@
 # Interest v4 — wallet follow-up (slice 4)
 
-Status: open follow-up for wallets outside this repository. Last updated 2026-12-15, because slice 4 closed: the integer v4 interest formula at the shared V9 lock height, the end of interest at lock height `7883456`, and withdrawals priced at the deposit's creation block from V9 ([DEC-0015](DECISIONS.md)). The CLI and the legacy wallet in this repository are done. Slice 4 does not edit the other repositories.
+Status: open follow-up for wallets outside this repository. Last updated 2026-12-16, because the WalletGreen balance (walletd) now prices unconfirmed deposits at node top + 1 instead of the unconfirmed sentinel. Earlier update 2026-12-15, because slice 4 closed: the integer v4 interest formula at the shared V9 lock height, the end of interest at lock height `7883456`, and withdrawals priced at the deposit's creation block from V9 ([DEC-0015](DECISIONS.md)). The CLI and the legacy wallet in this repository are done. Slice 4 does not edit the other repositories.
 
 Roadmap: [roadmap.md](roadmap.md) slice 4. Impact map: [v9-impact.md](v9-impact.md) section E. Heights: [DEC-0014](DECISIONS.md) (V9), [DEC-0015](DECISIONS.md) (end of interest).
 
@@ -33,6 +33,10 @@ A deposit locked below a boundary keeps that frame when it is withdrawn later, i
 ### walletd
 
 Same `WalletGreen` path as above. No separate formula. Rebuild against this core.
+
+- Done 2026-12-16: the locked and unlocked deposit balances (`WalletGreen::updateBalance`, through `calculateDepositsAmount` in `src/Wallet/WalletUtils.cpp`) priced an unconfirmed deposit at the unconfirmed sentinel (`uint32_t` max), which the end-of-interest gate turns into 0, so the balance jumped on confirmation. It now prices it at node top + 1, the earliest block that can include it, so the frame (v3, v4, or none) follows that height; confirmation stores the real block height, which replaces it. This is display only: consensus prices the withdrawal from the creating block.
+- Done 2026-12-16: each deposit's height is read in the same loop as its amount. A deposit whose transaction is missing from the container (not expected in practice) is skipped. The old code kept a separate height vector that a failed lookup made shorter, which paired later deposits with the wrong heights and read past its end.
+- `WalletLegacy` keeps its own deposit sum and is unchanged.
 
 ### conceal-desktop
 

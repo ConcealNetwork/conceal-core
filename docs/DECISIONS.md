@@ -986,9 +986,9 @@ Consensus change at and above the heights once shipped. Because `BLOCK_MAJOR_VER
 ### DEC-0015: Interest v4 frame, end of interest, and withdrawal lock height
 
 - Date: 2026-12-15
-- Status: Accepted
+- Status: Accepted. Amended 2026-12-16 by the slice 3-4 review (see Amendment below).
 - Owners: Conceal contributors
-- Related work: [roadmap.md](roadmap.md) slice 4; [progress-v9.md](progress-v9.md) (2026-12-15 slice 4); [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md); [v9-impact.md](v9-impact.md) section E
+- Related work: [roadmap.md](roadmap.md) slice 4; [progress-v9.md](progress-v9.md) (2026-12-15 slice 4, 2026-12-16 review fixes); [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md); [v9-impact.md](v9-impact.md) section E
 - Supersedes: none
 - Superseded by: none
 
@@ -1005,7 +1005,7 @@ Interest is minted only on withdrawal: `input_amount_visitor` counts a term-nonz
 - `calculateInterestV4(amount, months)` is `floor(amount * months * (i + months - 1) / 12000)`, with `i` = 29 / 39 / 49 by the existing tiers, one `mul128` and one `div128_32`. It reads no height.
 - `DEPOSIT_HEIGHT_V5` = **7883456** and `TESTNET_DEPOSIT_HEIGHT_V5` = **7883456** in `src/CryptoNoteConfig.h`, `uint64_t` like `m_upgradeHeightV9`, with `CurrencyBuilder::depositHeightV5` and `Currency::depositHeightV5()`. The name continues the `DEPOSIT_HEIGHT_V3` / `DEPOSIT_HEIGHT_V4` series. It was first coded as `INTEREST_HEIGHT_V5` and renamed the same day; behavior is unchanged.
 - Withdrawal lock height: from a V9 spend height, `getInterestForInput` uses the block that created the spent output, through a new `Currency::DepositHeightLookup` argument. Consensus supplies it from `Blockchain::getDepositCreationHeight` (`m_multisignatureOutputs[amount][outputIndex].transactionIndex.block`), exposed as `ITransactionValidator::getDepositCreationHeight` and `ICore::getDepositCreationHeight`. Below a V9 spend height, or when the lookup is absent or fails, `spendHeight - term` stays the lock height.
-- The lookup is threaded through `getTransactionInputAmount`, `getTransactionAllInputsAmount`, `getTransactionFee`, `calculateTotalTransactionInterest`, and `isTransactionFeeValid` as a trailing defaulted parameter, and passed at every consensus and pool site: `Blockchain::pushBlock`, `rebuildCache`, `rebuildBlocks`, `core::check_tx_semantic`, `tx_memory_pool::add_tx`, and `fill_block_template`. RPC fee reporting and the block explorer pass it too.
+- The lookup is threaded through `getTransactionInputAmount`, `getTransactionAllInputsAmount`, `getTransactionFee`, `calculateTotalTransactionInterest`, and `isTransactionFeeValid` as a trailing defaulted parameter, and passed at every consensus and pool site: `Blockchain::pushBlock`, `rebuildCache`, `rebuildBlocks`, `core::check_tx_semantic`, `tx_memory_pool::add_tx`, and `fill_block_template`. RPC fee reporting and the block explorer pass it too. *(Superseded 2026-12-16: the argument is now required, with no default. See Amendment.)*
 
 #### Rationale
 
@@ -1032,6 +1032,65 @@ Consensus change at V9 for deposit withdrawals: a V9-lock deposit pays v4, and a
 - [progress-v9.md](progress-v9.md) — 2026-12-15 slice 4 entry with the v3 vs v4 grid.
 - [v9-impact.md](v9-impact.md) — section E and F rows.
 - [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md) — wallet-side consequences.
+- This entry.
+
+#### Amendment 2026-12-16 (slice 3-4 review)
+
+Corrective, not a strategy shift. The frames above are unchanged; these close gaps found when reviewing slices 3 and 4.
+
+- **Semantic retry keeps the pre-V9 selector.** `core::check_tx_semantic` retries a short pre-V4 spend at height `0` or `uint32` max and accepts it only when the real height is at or below `depositHeightV4`. Those heights wrap `height - term` to about 4.29e9, which the new selector read as past `depositHeightV5` (0 interest) and past V9 (v4). `getInterestForInput` now treats `height < term` or `height > maxBlockHeight()` as a sentinel and prices it with `calculateInterestPreV9` (v3, then v2, then legacy) on the wrapped lock height. The V5 gate and v4 apply only to a real lock height. Without this, a historical transaction accepted only through the retry would stop sync.
+- **Lookup is a required argument.** The `DepositHeightLookup` defaults are removed from all seven entry points (and the `feeOut` default on `isTransactionFeeValid`, which can no longer precede it), so a new consensus caller cannot omit the lookup by accident. The semantic retry passes an explicit empty lookup, because its sentinel height must stay in the pre-V9 frame. Tests, the test generator, and `ChainAudit` (which has no chain index) pass the same empty lookup they got from the default.
+- **A failed lookup is still not a rejection.** Absent or failed still falls back to `spendHeight - term`, as decided above. Rejecting it could refuse a valid withdrawal while the output index is behind.
+- **`pushBlock` checks outputs against inputs at V9.** From a V9 block height, a block is rejected when a transaction's outputs exceed `getTransactionAllInputsAmount` (inputs plus interest for its frame) with the same lookup used for the fee. Pool admission and template fill already did this; the alternative-chain switch calls `pushBlock` without `check_tx_semantic`, so the block path needed it too. Below V9 `pushBlock` is unchanged, because a pre-V4 withdrawal may fit only through the semantic retry, which `pushBlock` does not see. A withdrawal pays principal plus the interest of its frame (v3 before V9, v4 from V9) minus the withdrawal retainer (`MINIMUM_FEE`, 10 atomic); the retainer is enforced by the existing fee path.
+- **Pop re-adds at the popped block's height.** `popBlock` passes `m_blocks.back().height` to `saveTransactions`; it used `m_blocks.size()`, one height later. At the last pre-V9 block that turned the lookup on: a late withdrawal of a deposit created at or before `depositHeightV3`, validated with v3, was re-priced with v2 or legacy, its outputs no longer fit, and the re-add threw.
+- Evidence: `CurrencyTest.withdrawalSemanticRetryHeightsKeepPreV9Interest`, `AltChainReorg.DisplacedWithdrawalBeforeV9ReturnsToPoolAtItsOwnHeight`, `AltChainReorg.AltBlockAtV9WithOverspendingWithdrawalIsRejected`; each failed with its fix disabled. Full `UnitTests` and `CoreTests` passed 2026-12-17 ([progress-v9.md](progress-v9.md)).
+- Compatibility: the sentinel and pop fixes keep historical and reorg behaviour consistent; the `pushBlock` check is a V9 consensus rule that honest V9 nodes already enforced through pool admission and `check_tx_semantic`. The required argument is a compile-time API change only.
+
+---
+
+### DEC-0016: V9 coinbase outputs stay pretty; block fee sum is limited to MAX_COINBASE_OUTPUTS - 1 lines
+
+- Date: 2026-12-16
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 3 (pretty key amounts); [progress-v9.md](progress-v9.md) (2026-12-16 review fixes); [v9-impact.md](v9-impact.md) section B
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+From V9 every new key output, including the coinbase, must be a pretty amount ([v9-impact.md](v9-impact.md) section B). `Currency::constructMinerTx` splits the block reward (penalized subsidy plus penalized fees) into one output per decimal digit, then merged the tail into the previous output until at most `maxOuts` (11) remained. A merged output is not pretty, so at V9 a block whose reward needed more than 11 digits would be built and then rejected by its own node. The retry loop in `core::get_block_template` only adjusts coinbase size and padding; it never removes transactions, so it cannot recover.
+
+#### Decision
+
+- `MAX_COINBASE_OUTPUTS` = 11 in `src/CryptoNoteConfig.h`, passed by both `constructMinerTx` calls in `core::get_block_template`.
+- From V9, `constructMinerTx` never merges. If the reward needs more than `maxOuts` outputs it logs and returns false. Below V9 it still merges down to 11.
+- One coinbase line is kept for the subsidy, so the block's fee sum may take at most `MAX_COINBASE_OUTPUTS - 1` = 10 lines (`Currency::coinbaseFeeOutputCount`, the same digit split `constructMinerTx` uses). The coinbase therefore has at most 11 outputs. An earlier draft said a fee sum of 10 lines was refused; that was off by one, and 10 lines are allowed.
+- Pool admission (`tx_memory_pool::add_tx`, `!keptByBlock`, V9): a transaction with a fee above `minimumFeeV2` (1000 atomic) whose own fee needs more than 10 lines is refused. A fee of 1000 or less is always admitted.
+- Template fill (`fill_block_template`, V9): a transaction that would push the block's fee sum past 10 lines is skipped. It stays in the pool for a later block, unless its own fee (above 1000) can never fit, in which case it is removed from the pool after the loop so it cannot sit at the front of the fee index.
+- Median guard: when the fee sum is large enough that the size penalty could spread the reward past 11 digits (`Currency::penaltyCanSpreadFeeSum`, fee sum at or above `MAX_PRETTY_COINBASE_REWARD - MAX_BLOCK_REWARD`, `MAX_PRETTY_COINBASE_REWARD` = 10^11), the template stays within the median minus the coinbase reserve, so no penalty applies.
+
+#### Rationale
+
+A reward below 10^11 has at most 11 digits, so the subsidy plus a fee sum of 10 lines always fits without merging, and the penalty only lowers digits. Refusing to merge keeps the coinbase valid by construction instead of relying on a retry that cannot drop transactions. Skipping, rather than ejecting, keeps a valid transaction that only overflows this block (for example a fee of 1111 next to fees that already fill the lines) for the next one. Ejecting only the fees that can never fit stops a single transaction from blocking template fill forever.
+
+#### Consequences
+
+- A large fee is still accepted when it fits in 10 lines (for example 200000000000 is one line).
+- Template fill is unchanged below V9.
+
+#### Compatibility impact
+
+Pool and miner policy at V9; no new consensus rule beyond the existing V9 pretty-amount check, which the coinbase now always passes.
+
+#### Evidence
+
+- `UpgradeV9PrettyCoinbase.ConstructMinerTxNeverMergesAtV9` and `UpgradeV9PrettyCoinbase.PoolEjectsFeeThatCannotBePaidInPrettyCoinbase` (`tests/UnitTests/TransactionPool.cpp`); both failed with the fix disabled. Full `UnitTests` and `CoreTests` passed 2026-12-17 ([progress-v9.md](progress-v9.md)).
+
+#### Documentation impact
+
+- [v9-impact.md](v9-impact.md) — section B rows and section F tests.
+- [progress-v9.md](progress-v9.md) — 2026-12-16 entry.
 - This entry.
 
 ---

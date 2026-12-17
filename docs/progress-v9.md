@@ -202,3 +202,33 @@ None yet. Non-fork local chain-switch hardening; ready for testnet V9 soak and r
 - Keep new slices paused until V9 activates on mainnet.
 - Use the pre-V9 window for code review of the V9 + slice 4.5 diff, testnet V9 activation (height 1194000), fork announcement, and wallet readiness ([interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md)).
 - Slice 5 (MDBX and migration tool) follows after mainnet V9 activation.
+
+## 2026-12-16 — Slice 3-4 review fixes
+
+Status: done. Corrective fixes from the code review of slices 3 and 4; no roadmap status change and no strategy shift. Decisions: [DEC-0015](DECISIONS.md) amendment, [DEC-0016](DECISIONS.md).
+
+### What changed
+
+- **Semantic-retry sentinel (`Currency::getInterestForInput`).** The retry in `core::check_tx_semantic` prices at height `0` or `uint32` max; the wrapped lock height was hitting the V5 gate (0) and the V9 gate (v4). Sentinel heights (`height < term` or `height > maxBlockHeight()`) now use `calculateInterestPreV9` (v3, v2, legacy), so pre-V4 withdrawals accepted only by the retry still re-validate on sync.
+- **Pop re-add height (`Blockchain::popBlock`).** `saveTransactions` now gets `m_blocks.back().height` instead of `m_blocks.size()` (one higher), so displaced transactions are re-priced in the frame they were validated in.
+- **Block outputs vs inputs (`Blockchain::pushBlock`).** From V9, a block is rejected when a transaction's outputs exceed its inputs plus interest. This covers the alternative-chain switch, which calls `pushBlock` without `check_tx_semantic`. Pre-V9 blocks are not re-checked. A withdrawal pays principal plus the interest of its frame (v3 before V9, v4 from V9) minus the withdrawal retainer (`MINIMUM_FEE`, 10 atomic).
+- **Pretty coinbase (`Currency::constructMinerTx`, `tx_memory_pool`).** From V9 the coinbase is never merged into a non-pretty output (`MAX_COINBASE_OUTPUTS` = 11). The block fee sum may take at most `MAX_COINBASE_OUTPUTS - 1` = 10 lines, one line being kept for the subsidy. `add_tx` refuses a fee above 1000 that alone needs more than 10 lines; `fill_block_template` skips a transaction that only overflows the current block (it stays in the pool) and removes one that can never fit; a median guard applies when the size penalty could spread a fee sum at or above `MAX_PRETTY_COINBASE_REWARD - MAX_BLOCK_REWARD` (10^11 minus the subsidy). The review draft said 10 lines were refused; the limit is more than 10.
+- **WalletGreen balance.** `calculateDepositsAmount` moved to `src/Wallet/WalletUtils.cpp`. Unconfirmed deposits are priced at node top + 1 instead of 0, and a failed transaction lookup skips that deposit instead of desynchronising a parallel height vector.
+- **Multisig version error.** `check_tx_outputs_visitor` builds the message with `std::to_string(m_tx.version)`; adding the version to the literal offset the pointer ("ontains … version " with no number). Rejection was already correct.
+- **Required deposit lookup.** The `DepositHeightLookup` defaults are gone from the interest and fee helpers (and `feeOut` on `isTransactionFeeValid`). Only the semantic retry passes an explicit empty lookup in production; tests, `TestGenerator`, and `ChainAudit` pass the empty lookup they used to get by default. A failed lookup still falls back to `spendHeight - term`.
+
+### Checks
+
+- Every new test was run with its fix disabled and failed, then passed with the fix: `CurrencyTest.withdrawalSemanticRetryHeightsKeepPreV9Interest`, `AltChainReorg.DisplacedWithdrawalBeforeV9ReturnsToPoolAtItsOwnHeight`, `AltChainReorg.AltBlockAtV9WithOverspendingWithdrawalIsRejected`, `UpgradeV9PrettyCoinbase.ConstructMinerTxNeverMergesAtV9`, `UpgradeV9PrettyCoinbase.PoolEjectsFeeThatCannotBePaidInPrettyCoinbase`, `TransfersContainer_depositsAmount.unconfirmedDepositPricedAtGivenHeightAndUnknownTransactionSkipped`, and check 10 of `UpgradeV9MultisigOutputs.BlockchainCheckTxOutputsAtAndAboveV9`.
+- The required-lookup change is enforced by the compiler: every caller that omitted the lookup failed to build until it passed one.
+- `cmake --build build -j$(nproc --ignore=2)`: all targets built. `ctest -R '^(UnitTests|CoreTests)$'`: 2/2 passed (final run just after midnight, 2026-12-17). Tests ran with `HOME` set to a fresh `mktemp -d /tmp/...` directory, never the operator's data directory.
+
+### Live result
+
+None. V9 is not active, and no from-genesis mainnet or testnet sync has been run with these fixes. That sync, and a testnet run across height 1194000, remain operator checks.
+
+### Next
+
+- Operator: from-genesis mainnet and testnet sync with this binary, then a deposit and withdrawal across the testnet V9 height (1194000).
+- `ChainAudit` has no chain index and totals V9 withdrawals at `spendHeight - term`; acceptable for an audit display, revisit only if it is used to check V9 blocks.
+- Keep new slices paused until V9 activates on mainnet.
