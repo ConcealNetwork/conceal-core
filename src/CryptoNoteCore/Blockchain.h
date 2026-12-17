@@ -487,7 +487,7 @@ namespace cn
     {
       if (m_tx.version < TRANSACTION_VERSION_2)
       {
-        m_error = "contains multisignature output but have version " + m_tx.version;
+        m_error = "contains multisignature output but have version " + std::to_string(m_tx.version);
         return false;
       }
 

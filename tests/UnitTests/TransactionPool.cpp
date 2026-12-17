@@ -2154,6 +2154,14 @@ TEST(UpgradeV9MultisigOutputs, BlockchainCheckTxOutputsAtAndAboveV9) {
   coinbaseWithMsig.outputs.push_back(TransactionOutput{10000, MultisignatureOutput{{key1}, 0, 0}});
   coinbaseWithMsig.outputs.push_back(TransactionOutput{10000, MultisignatureOutput{{key1, key1}, 2, 0}});
   ASSERT_TRUE(blockchain.check_tx_outputs(coinbaseWithMsig, v9Height));
+
+  // 10. A version 1 transaction with a multisig output is rejected, and the error names its version.
+  Transaction v1Msig = makeNonCoinbaseMsigTx({key1}, 1, 0, 10000);
+  v1Msig.version = TRANSACTION_VERSION_1;
+  ASSERT_FALSE(blockchain.check_tx_outputs(v1Msig, v9Height));
+  std::string error;
+  ASSERT_FALSE(boost::apply_visitor(check_tx_outputs_visitor(v1Msig, v9Height, v1Msig.outputs[0].amount, currency, error), v1Msig.outputs[0].target));
+  EXPECT_EQ("contains multisignature output but have version 1", error);
 }
 
 TEST(UpgradeV9MultisigOutputs, PoolAdmissionTemplateAndReorgSafety) {
