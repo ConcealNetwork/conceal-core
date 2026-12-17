@@ -154,6 +154,10 @@ namespace cn
 	const uint64_t FOUNDATION_TRUST = (UINT64_C(12000000) * parameters::COIN); // locked funds to secure network  (Consensus II)
 	const uint64_t MAX_BLOCK_REWARD = (UINT64_C(15) * parameters::COIN);	   // max reward (Consensus I)
 	const uint64_t MAX_BLOCK_REWARD_V1 = (UINT64_C(6) * parameters::COIN);
+	const size_t MAX_COINBASE_OUTPUTS = 11;
+	/* A reward below 10^11 has at most 11 decimal digits, so the size penalty cannot spread
+	   it over more than MAX_COINBASE_OUTPUTS outputs. */
+	const uint64_t MAX_PRETTY_COINBASE_REWARD = UINT64_C(100000000000);
 	const uint64_t REWARD_INCREASE_INTERVAL = (UINT64_C(21900));			   // aprox. 1 month (+ 0.25 CCX increment per month)
 
 	const char BLOCKCHAIN_DIR[] = "conceal";

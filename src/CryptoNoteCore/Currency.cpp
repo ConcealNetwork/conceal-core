@@ -275,6 +275,11 @@ namespace cn
       }
     }
 
+    return calculateInterestPreV9(amount, term, lockHeight);
+  }
+
+  uint64_t Currency::calculateInterestPreV9(uint64_t amount, uint32_t term, uint32_t lockHeight) const
+  {
     /* deposits 3.0 and investments 1.0 */
     if (term % m_depositMinTermV3 == 0 && lockHeight > m_depositHeightV3)
     {
@@ -491,6 +496,15 @@ namespace cn
     }
 
     uint32_t lockHeight = height - input.term;
+
+    /* check_tx_semantic retries pre-V4 spends at height 0 or uint32 max. That wrapped
+       lock height is not a block, so it is priced with the pre-V9 formula it was
+       accepted with, not compared against V9 or DEPOSIT_HEIGHT_V5. */
+    if (height < input.term || height > m_maxBlockHeight)
+    {
+      return calculateInterestPreV9(input.amount, input.term, lockHeight);
+    }
+
     if (height == m_blockWithMissingInterest)
     {
       lockHeight = height;
@@ -796,6 +810,16 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
+  size_t Currency::coinbaseFeeOutputCount(uint64_t feeSum) const
+  {
+    size_t count = 0;
+    decompose_amount_into_digits(
+        feeSum, m_defaultDustThreshold, [&count](uint64_t) { ++count; }, [&count](uint64_t) { ++count; });
+    return count;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
   bool Currency::constructMinerTx(uint32_t height, size_t medianSize, uint64_t alreadyGeneratedCoins, size_t currentBlockSize,
                                   uint64_t fee, const AccountPublicAddress &minerAddress, Transaction &tx,
                                   const BinaryArray &extraNonce /* = BinaryArray()*/, size_t maxOuts /* = 1*/) const
@@ -833,6 +857,14 @@ namespace cn
     if (!(1 <= maxOuts))
     {
       logger(ERROR, BRIGHT_RED) << "max_out must be non-zero";
+      return false;
+    }
+
+    /* Merging the tail would write a non-pretty output, which V9 rejects. */
+    if (isUpgradeV9Active(height) && maxOuts < outAmounts.size())
+    {
+      logger(ERROR, BRIGHT_RED) << "Block reward " << formatAmount(blockReward) << " needs " << outAmounts.size()
+                                << " coinbase outputs, more than " << maxOuts;
       return false;
     }
 

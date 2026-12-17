@@ -5,6 +5,8 @@
 
 #include "gtest/gtest.h"
 
+#include <limits>
+
 #include "crypto/crypto.h"
 #include "CryptoNoteCore/Currency.h"
 #include "CryptoNoteCore/TransactionApi.h"
@@ -534,6 +536,31 @@ TEST_F(CurrencyTest, withdrawalFallsBackToSpendMinusTermWhenCreationUnknown)
 
   ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, v9 + term, unknown),
             DELTA_AMOUNT + referenceInterestV4(DELTA_AMOUNT, 12));
+}
+
+// check_tx_semantic retries a pre-V4 spend at height 0 or uint32 max, with no lookup.
+// The wrapped lock height must keep the v3 / v2 interest it was accepted with.
+TEST_F(CurrencyTest, withdrawalSemanticRetryHeightsKeepPreV9Interest)
+{
+  const uint32_t term = defaultCurrency.depositMaxTermV3();
+  const uint32_t weekly = 5040;
+  const uint64_t v3 = defaultCurrency.calculateInterestV3(DELTA_AMOUNT, term);
+  const uint64_t v2 = defaultCurrency.calculateInterestV2(DELTA_AMOUNT, weekly);
+  ASSERT_NE(v3, 0u);
+  ASSERT_NE(v3, referenceInterestV4(DELTA_AMOUNT, 12));
+  ASSERT_NE(v2, 0u);
+
+  for (uint32_t retryHeight : {uint32_t(0), std::numeric_limits<uint32_t>::max()})
+  {
+    ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, retryHeight),
+              DELTA_AMOUNT + v3) << "retry height " << retryHeight;
+    ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, weekly}, retryHeight),
+              DELTA_AMOUNT + v2) << "retry height " << retryHeight;
+  }
+
+  // A real lock height at the end of interest still earns nothing.
+  const uint32_t v5 = static_cast<uint32_t>(defaultCurrency.depositHeightV5());
+  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, v5 + term), DELTA_AMOUNT);
 }
 
 const size_t TEST_FUSION_TX_MAX_SIZE = 6000;

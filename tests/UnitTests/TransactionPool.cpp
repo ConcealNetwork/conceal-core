@@ -1420,6 +1420,111 @@ TEST(UpgradeV9PrettyAmounts, PoolAdmissionTemplateAndReorgSafety) {
   ASSERT_TRUE(tvc.m_added_to_pool);
 }
 
+TEST(UpgradeV9PrettyCoinbase, ConstructMinerTxNeverMergesAtV9) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger).upgradeHeightV9(v9Height).currency();
+  AccountBase miner;
+  miner.generate();
+
+  auto subsidyAt = [&](uint32_t height) {
+    uint64_t reward = 0;
+    int64_t emissionChange = 0;
+    EXPECT_TRUE(currency.getBlockReward(0, 0, 0, 0, height, reward, emissionChange));
+    return reward;
+  };
+  auto build = [&](uint32_t height, uint64_t reward, Transaction &tx) {
+    return currency.constructMinerTx(height, 0, 0, 0, reward - subsidyAt(height), miner.getAccountKeys().address, tx,
+                                     BinaryArray(), MAX_COINBASE_OUTPUTS);
+  };
+  auto allPretty = [](const Transaction &tx) {
+    return std::all_of(tx.outputs.begin(), tx.outputs.end(),
+                       [](const TransactionOutput &out) { return is_valid_decomposed_amount(out.amount); });
+  };
+
+  Transaction tx;
+  ASSERT_TRUE(build(v9Height, subsidyAt(v9Height) + 2000, tx));
+  EXPECT_TRUE(allPretty(tx));
+
+  ASSERT_TRUE(build(v9Height, UINT64_C(11111111111), tx));
+  EXPECT_EQ(MAX_COINBASE_OUTPUTS, tx.outputs.size());
+  EXPECT_TRUE(allPretty(tx));
+
+  EXPECT_FALSE(build(v9Height, UINT64_C(111111111111), tx));
+
+  // Before V9 the tail is still merged down to MAX_COINBASE_OUTPUTS.
+  ASSERT_TRUE(build(v9Height - 1, UINT64_C(111111111111), tx));
+  EXPECT_EQ(MAX_COINBASE_OUTPUTS, tx.outputs.size());
+  EXPECT_FALSE(allPretty(tx));
+}
+
+TEST(UpgradeV9PrettyCoinbase, PoolEjectsFeeThatCannotBePaidInPrettyCoinbase) {
+  const uint32_t v9Height = 1000;
+  logging::ConsoleLogger logger;
+  Currency currency = CurrencyBuilder(logger).upgradeHeightV9(v9Height).currency();
+  TransactionValidator validator;
+  FakeTimeProvider timeProvider;
+  tx_memory_pool pool(currency, validator, timeProvider, logger);
+
+  auto makeFeeTx = [&](uint64_t fee, uint8_t tag) {
+    Transaction tx = boost::value_initialized<Transaction>();
+    tx.version = TRANSACTION_VERSION_1;
+    KeyInput keyIn = boost::value_initialized<KeyInput>();
+    keyIn.amount = 1000 + fee;
+    keyIn.outputIndexes = {0};
+    keyIn.keyImage.data[0] = tag;
+    tx.inputs.push_back(keyIn);
+    crypto::PublicKey outKey;
+    crypto::SecretKey outSecret;
+    crypto::generate_keys(outKey, outSecret);
+    tx.outputs.push_back(TransactionOutput{1000, KeyOutput{outKey}});
+    tx.signatures.push_back(std::vector<crypto::Signature>(1));
+    return tx;
+  };
+  auto add = [&](const Transaction &tx, uint32_t height) {
+    tx_verification_context tvc = boost::value_initialized<tx_verification_context>();
+    return pool.add_tx(tx, tvc, false, height);
+  };
+
+  // 11 powers of ten: stored before V9, refused at V9.
+  const uint64_t elevenLines = UINT64_C(11111111111);
+  const Transaction storedBeforeV9 = makeFeeTx(elevenLines, 1);
+  ASSERT_TRUE(add(storedBeforeV9, v9Height - 1));
+  EXPECT_FALSE(add(makeFeeTx(elevenLines, 2), v9Height));
+
+  // One power of ten, however large, and the regular fee are admitted.
+  const Transaction oneLineFee = makeFeeTx(UINT64_C(200000000000), 3);
+  ASSERT_TRUE(add(oneLineFee, v9Height));
+  const Transaction regularFee = makeFeeTx(currency.minimumFeeV2(), 4);
+  ASSERT_TRUE(add(regularFee, v9Height));
+  // Ten powers of ten fit alone, but not on top of oneLineFee: skipped, kept for a later block.
+  const Transaction tenLineFee = makeFeeTx(UINT64_C(1111111111), 5);
+  ASSERT_TRUE(add(tenLineFee, v9Height));
+
+  Block block;
+  size_t totalSize = 0;
+  uint64_t totalFee = 0;
+  uint32_t height = v9Height;
+  ASSERT_TRUE(pool.fill_block_template(block, currency.blockGrantedFullRewardZone(),
+    std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, height));
+
+  const std::unordered_set<crypto::Hash> included(block.transactionHashes.begin(), block.transactionHashes.end());
+  const std::unordered_set<crypto::Hash> expected = {getObjectHash(oneLineFee), getObjectHash(regularFee)};
+  EXPECT_EQ(expected, included);
+  EXPECT_EQ(UINT64_C(200000001000), totalFee);
+  EXPECT_FALSE(pool.have_tx(getObjectHash(storedBeforeV9)));
+  EXPECT_TRUE(pool.have_tx(getObjectHash(tenLineFee)));
+  EXPECT_TRUE(pool.have_tx(getObjectHash(oneLineFee)));
+  EXPECT_TRUE(pool.have_tx(getObjectHash(regularFee)));
+
+  // A fee sum the size penalty could spread keeps the block at the median.
+  const size_t median = currency.minerTxBlobReservedSize() + getObjectBinarySize(oneLineFee) +
+                        getObjectBinarySize(regularFee) - 1;
+  ASSERT_TRUE(pool.fill_block_template(block, median, std::numeric_limits<size_t>::max(), 0, totalSize, totalFee, height));
+  const std::vector<crypto::Hash> onlyLargeFee = {getObjectHash(oneLineFee)};
+  EXPECT_EQ(onlyLargeFee, block.transactionHashes);
+}
+
 TEST(UpgradeV9TermZeroUnlock, CurrencyUnlockClassification) {
   const uint32_t v9Height = 1000;
   logging::ConsoleLogger logger;

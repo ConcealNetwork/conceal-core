@@ -28,8 +28,13 @@ namespace
 {
   const size_t FUNDING_OUTPUT_COUNT = 8;
   const uint64_t TX_FEE = 1000;
+  const uint64_t WITHDRAWAL_RETAINER = parameters::MINIMUM_FEE;
   const uint32_t PRE_V9_HEIGHT = 1000;
   const uint32_t FUNDED_CHAIN_SIZE = 12;
+  const uint32_t DEPOSIT_TERM = 4;
+  const uint32_t DEPOSIT_HEIGHT = FUNDED_CHAIN_SIZE;
+  const uint32_t WITHDRAWAL_HEIGHT = DEPOSIT_HEIGHT + DEPOSIT_TERM + 1;
+  const uint32_t DEPOSIT_V9_HEIGHT = WITHDRAWAL_HEIGHT + 1;
 
   class ForwardingValidator : public ITransactionValidator
   {
@@ -103,8 +108,13 @@ namespace
     // with distinct amounts, each spendable from height FUNDED_CHAIN_SIZE with global index 0.
     void initChain(uint32_t v9Height)
     {
+      initChain(CurrencyBuilder(m_logger).upgradeHeightV9(v9Height).currency());
+    }
+
+    void initChain(const Currency &currency)
+    {
       m_dataDir = unit_test::createSecureTempDirectory("ccx-alt-reorg-");
-      m_currency.reset(new Currency(CurrencyBuilder(m_logger).upgradeHeightV9(v9Height).currency()));
+      m_currency.reset(new Currency(currency));
       m_pool.reset(new tx_memory_pool(*m_currency, m_validator, m_timeProvider, m_logger));
       m_blockchain.reset(new Blockchain(*m_currency, *m_pool, m_logger, false, false));
       m_validator.m_blockchain = m_blockchain.get();
@@ -151,9 +161,7 @@ namespace
       size_t txsSize = 0;
       for (const Transaction &tx : txs)
       {
-        uint64_t inputAmount = 0;
-        EXPECT_TRUE(get_inputs_money_amount(tx, inputAmount));
-        fee += inputAmount - get_outs_money_amount(tx);
+        fee += m_currency->getTransactionFee(tx, height);
         txsSize += getObjectBinarySize(tx);
         block.transactionHashes.push_back(getObjectHash(tx));
       }
@@ -166,23 +174,29 @@ namespace
     // Each call uses a fresh output key, so two spends of one funding output differ by hash but share the key image.
     Transaction makeSpend(size_t fundingIndex, const std::vector<uint64_t> &outputAmounts)
     {
+      std::vector<TransactionOutput> outputs;
+      for (uint64_t amount : outputAmounts)
+      {
+        crypto::PublicKey outKey;
+        crypto::SecretKey outSecret;
+        crypto::generate_keys(outKey, outSecret);
+        outputs.push_back(TransactionOutput{amount, KeyOutput{outKey}});
+      }
+      return makeSpendTo(fundingIndex, TRANSACTION_VERSION_1, outputs);
+    }
+
+    Transaction makeSpendTo(size_t fundingIndex, uint8_t version, const std::vector<TransactionOutput> &outputs)
+    {
       const FundingOutput &funding = m_funding[fundingIndex];
       Transaction tx = boost::value_initialized<Transaction>();
-      tx.version = TRANSACTION_VERSION_1;
+      tx.version = version;
 
       KeyInput input = boost::value_initialized<KeyInput>();
       input.amount = funding.amount;
       input.outputIndexes = {0};
       crypto::generate_key_image(funding.publicKey, funding.secretKey, input.keyImage);
       tx.inputs.push_back(input);
-
-      for (uint64_t amount : outputAmounts)
-      {
-        crypto::PublicKey outKey;
-        crypto::SecretKey outSecret;
-        crypto::generate_keys(outKey, outSecret);
-        tx.outputs.push_back(TransactionOutput{amount, KeyOutput{outKey}});
-      }
+      tx.outputs = outputs;
 
       const crypto::Hash prefixHash = getObjectHash(*static_cast<const TransactionPrefix *>(&tx));
       std::vector<const crypto::PublicKey *> ring = {&funding.publicKey};
@@ -195,6 +209,58 @@ namespace
     Transaction makeStandardSpend(size_t fundingIndex)
     {
       return makeSpend(fundingIndex, {static_cast<uint64_t>(fundingIndex + 1) * 1000000});
+    }
+
+    // Deposit at DEPOSIT_HEIGHT (the V3 height), mined and matured; the next height is WITHDRAWAL_HEIGHT.
+    // Withdrawn at WITHDRAWAL_HEIGHT it is v3 priced; from DEPOSIT_V9_HEIGHT the creation-height
+    // lookup prices it with the legacy formula.
+    void initMaturedDeposit()
+    {
+      ASSERT_NO_FATAL_FAILURE(initChain(CurrencyBuilder(m_logger)
+                                            .upgradeHeightV9(DEPOSIT_V9_HEIGHT)
+                                            .depositMinTerm(1)
+                                            .depositMinTermV3(DEPOSIT_TERM)
+                                            .depositHeightV3(DEPOSIT_HEIGHT)
+                                            .currency()));
+
+      crypto::generate_keys(m_depositKey, m_depositSecret);
+      m_depositAmount = m_funding[0].amount - TX_FEE;
+      const Transaction depositTx = makeSpendTo(
+          0, TRANSACTION_VERSION_2,
+          {TransactionOutput{m_depositAmount, MultisignatureOutput{{m_depositKey}, 1, DEPOSIT_TERM}}});
+      ASSERT_NO_FATAL_FAILURE(addToPool(depositTx, false));
+      ASSERT_TRUE(addBlock(makeBlock(m_blockchain->getTailId(), DEPOSIT_HEIGHT, {depositTx})));
+      ASSERT_TRUE(m_bvc.m_added_to_main_chain);
+      while (m_blockchain->getCurrentBlockchainHeight() < WITHDRAWAL_HEIGHT)
+      {
+        ASSERT_TRUE(addBlock(makeBlock(m_blockchain->getTailId(), m_blockchain->getCurrentBlockchainHeight(), {})));
+      }
+    }
+
+    // Withdraws principal plus v3 interest less the retainer, as pretty key outputs.
+    Transaction makeV3Withdrawal()
+    {
+      const uint64_t v3Interest = m_currency->calculateInterest(m_depositAmount, DEPOSIT_TERM, WITHDRAWAL_HEIGHT - DEPOSIT_TERM);
+      const uint64_t legacyInterest = m_currency->calculateInterest(m_depositAmount, DEPOSIT_TERM, DEPOSIT_HEIGHT);
+      EXPECT_GT(v3Interest, legacyInterest + WITHDRAWAL_RETAINER);
+
+      Transaction tx = boost::value_initialized<Transaction>();
+      tx.version = TRANSACTION_VERSION_2;
+      tx.inputs.push_back(MultisignatureInput{m_depositAmount, 1, 0, DEPOSIT_TERM});
+      auto addOutput = [&tx](uint64_t amount)
+      {
+        crypto::PublicKey outKey;
+        crypto::SecretKey outSecret;
+        crypto::generate_keys(outKey, outSecret);
+        tx.outputs.push_back(TransactionOutput{amount, KeyOutput{outKey}});
+      };
+      decompose_amount_into_digits(m_depositAmount + v3Interest - WITHDRAWAL_RETAINER, 0, addOutput, addOutput);
+
+      const crypto::Hash prefixHash = getObjectHash(*static_cast<const TransactionPrefix *>(&tx));
+      crypto::Signature signature;
+      crypto::generate_signature(prefixHash, m_depositKey, m_depositSecret, signature);
+      tx.signatures.push_back({signature});
+      return tx;
     }
 
     bool addBlock(const Block &block)
@@ -238,6 +304,9 @@ namespace
     AccountBase m_miner;
     uint64_t m_baseTimestamp = 0;
     std::vector<FundingOutput> m_funding;
+    crypto::PublicKey m_depositKey;
+    crypto::SecretKey m_depositSecret;
+    uint64_t m_depositAmount = 0;
     block_verification_context m_bvc;
   };
 }
@@ -425,6 +494,68 @@ TEST_F(AltChainReorg, FailedSecondAltBlockAtV9RollsBackChainAndPool)
   ASSERT_EQ(expectedAlt, alternativeBlockHashes());
   ASSERT_EQ(2u, m_blockchain->altTxCacheCount());
   ASSERT_EQ(getObjectBinarySize(txShared) + getObjectBinarySize(txAltOnly), m_blockchain->altTxCacheBytes());
+}
+
+// The displaced block's transactions return to the pool priced at that block's height.
+// One height later is V9: the creation-height lookup would move this withdrawal from v3
+// to the legacy formula, its outputs would exceed its inputs, and the switch would fail.
+TEST_F(AltChainReorg, DisplacedWithdrawalBeforeV9ReturnsToPoolAtItsOwnHeight)
+{
+  ASSERT_NO_FATAL_FAILURE(initMaturedDeposit());
+  const Transaction withdrawalTx = makeV3Withdrawal();
+  const crypto::Hash withdrawalHash = getObjectHash(withdrawalTx);
+
+  const crypto::Hash parent = m_blockchain->getTailId();
+  ASSERT_NO_FATAL_FAILURE(addToPool(withdrawalTx, false));
+  const Block m1 = makeBlock(parent, WITHDRAWAL_HEIGHT, {withdrawalTx});
+  ASSERT_TRUE(addBlock(m1));
+  ASSERT_TRUE(m_bvc.m_added_to_main_chain);
+  ASSERT_TRUE(m_blockchain->haveTransaction(withdrawalHash));
+
+  const Block a1 = makeBlock(parent, WITHDRAWAL_HEIGHT, {});
+  ASSERT_TRUE(addBlock(a1));
+  ASSERT_FALSE(m_bvc.m_added_to_main_chain);
+  const Block a2 = makeBlock(get_block_hash(a1), DEPOSIT_V9_HEIGHT, {});
+  ASSERT_TRUE(addBlock(a2));
+  ASSERT_TRUE(m_bvc.m_switched_to_alt_chain);
+
+  ASSERT_EQ(get_block_hash(a2), m_blockchain->getTailId());
+  ASSERT_FALSE(m_blockchain->haveTransaction(withdrawalHash));
+  ASSERT_TRUE(m_pool->have_tx(withdrawalHash));
+}
+
+// Admitted before V9 with v3 interest, the withdrawal reaches an alternative block at V9,
+// where the creation-height lookup gives legacy interest. The switch pushes that block
+// without the pool or semantic checks, so pushBlock itself must refuse the overspend.
+TEST_F(AltChainReorg, AltBlockAtV9WithOverspendingWithdrawalIsRejected)
+{
+  ASSERT_NO_FATAL_FAILURE(initMaturedDeposit());
+  const Transaction withdrawalTx = makeV3Withdrawal();
+  const crypto::Hash withdrawalHash = getObjectHash(withdrawalTx);
+  Blockchain &blockchain = *m_blockchain;
+  const Currency::DepositHeightLookup creationHeight = [&blockchain](const MultisignatureInput &input, uint32_t &height)
+  {
+    return blockchain.getDepositCreationHeight(input, height);
+  };
+  ASSERT_GT(get_outs_money_amount(withdrawalTx),
+            m_currency->getTransactionAllInputsAmount(withdrawalTx, DEPOSIT_V9_HEIGHT, creationHeight));
+
+  const crypto::Hash parent = m_blockchain->getTailId();
+  ASSERT_NO_FATAL_FAILURE(addToPool(withdrawalTx, false));
+  const Block m1 = makeBlock(parent, WITHDRAWAL_HEIGHT, {});
+  ASSERT_TRUE(addBlock(m1));
+  ASSERT_TRUE(m_bvc.m_added_to_main_chain);
+
+  const Block a1 = makeBlock(parent, WITHDRAWAL_HEIGHT, {});
+  ASSERT_TRUE(addBlock(a1));
+  ASSERT_FALSE(m_bvc.m_added_to_main_chain);
+  const Block a2 = makeBlock(get_block_hash(a1), DEPOSIT_V9_HEIGHT, {withdrawalTx});
+  ASSERT_FALSE(addBlock(a2));
+  ASSERT_TRUE(m_bvc.m_verification_failed);
+  ASSERT_FALSE(m_bvc.m_switched_to_alt_chain);
+
+  ASSERT_EQ(get_block_hash(m1), m_blockchain->getTailId());
+  ASSERT_FALSE(m_blockchain->haveTransaction(withdrawalHash));
 }
 
 TEST_F(AltChainReorg, SharedAltTxIsCachedOnceAndRefcounted)

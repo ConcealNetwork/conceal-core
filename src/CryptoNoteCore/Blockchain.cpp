@@ -2946,6 +2946,15 @@ namespace cn
         logger(INFO, BRIGHT_WHITE) << "Transaction " << tx_id << " has at least one invalid output";
       }
 
+      /* Pre-V9 blocks keep their historical acceptance: a pre-V4 withdrawal may only fit
+         through the semantic retry, which this check does not see. */
+      if (m_currency.isUpgradeV9Active(block.height) &&
+          get_outs_money_amount(transactions[i]) > m_currency.getTransactionAllInputsAmount(transactions[i], block.height, depositHeight))
+      {
+        isTransactionValid = false;
+        logger(INFO, BRIGHT_WHITE) << "Block " << blockHash << " has transaction spending more than its inputs: " << tx_id;
+      }
+
       if (!isTransactionValid)
       {
         logger(INFO, BRIGHT_WHITE) << "Block " << blockHash << " has at least one invalid transaction: " << tx_id;
@@ -3094,8 +3103,7 @@ namespace cn
       transactions[i] = m_blocks.back().transactions[1 + i].tx;
     }
 
-    auto height = static_cast<uint32_t>(m_blocks.size()); //height of popped block should be same as number of blocks
-    saveTransactions(transactions, height);
+    saveTransactions(transactions, m_blocks.back().height);
 
     popTransactions(m_blocks.back(), getObjectHash(m_blocks.back().bl.baseTransaction));
 

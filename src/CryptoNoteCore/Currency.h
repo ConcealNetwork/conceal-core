@@ -141,6 +141,10 @@ namespace cn
     uint64_t upgradeHeight(uint8_t majorVersion) const;
     uint64_t upgradeHeightV9() const { return m_upgradeHeightV9; }
     bool isUpgradeV9Active(uint64_t height) const { return height >= m_upgradeHeightV9; }
+    /* Coinbase lines the block's fee sum takes, split as constructMinerTx splits the reward. */
+    size_t coinbaseFeeOutputCount(uint64_t feeSum) const;
+    /* A penalized reward this large may need more than MAX_COINBASE_OUTPUTS lines. */
+    static bool penaltyCanSpreadFeeSum(uint64_t feeSum) { return feeSum >= MAX_PRETTY_COINBASE_REWARD - MAX_BLOCK_REWARD; }
     unsigned int upgradeVotingThreshold() const { return m_upgradeVotingThreshold; }
     uint32_t upgradeVotingWindow() const { return m_upgradeVotingWindow; }
     uint32_t upgradeWindow() const { return m_upgradeWindow; }
@@ -240,6 +244,8 @@ namespace cn
 
     bool generateGenesisBlock();
     uint64_t baseRewardFunction(uint64_t alreadyGeneratedCoins, uint32_t height) const;
+    /* Interest formula for a lock height before V9: v3, v2, or legacy, chosen from the term. */
+    uint64_t calculateInterestPreV9(uint64_t amount, uint32_t term, uint32_t lockHeight) const;
 
     uint64_t m_maxBlockHeight;
     size_t m_maxBlockBlobSize;

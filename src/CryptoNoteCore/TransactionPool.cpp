@@ -232,6 +232,15 @@ namespace cn
       return false;
     }
 
+    if (!keptByBlock && m_currency.isUpgradeV9Active(height) && fee > m_currency.minimumFeeV2() &&
+        m_currency.coinbaseFeeOutputCount(fee) > MAX_COINBASE_OUTPUTS - 1)
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << id << " fee " << m_currency.formatAmount(fee)
+                                     << " cannot be paid in pretty coinbase outputs, rejected";
+      tvc.m_verification_failed = true;
+      return false;
+    }
+
     bool isFusionTransaction = fee == 0 && m_currency.isFusionTransaction(tx, blobSize);
 
     if (ttl.ttl != 0 && !keptByBlock)
@@ -612,6 +621,7 @@ namespace cn
 
     BlockTemplate blockTemplate;
     const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
+    std::vector<crypto::Hash> ejectedIds;
 
     for (auto it = m_fee_index.begin(); it != m_fee_index.end(); ++it)
     {
@@ -619,6 +629,15 @@ namespace cn
 
       if (m_ttlIndex.count(txd.id) > 0)
       {
+        continue;
+      }
+
+      if (m_currency.isUpgradeV9Active(height) && m_currency.coinbaseFeeOutputCount(fee + txd.fee) > MAX_COINBASE_OUTPUTS - 1)
+      {
+        if (txd.fee > m_currency.minimumFeeV2() && m_currency.coinbaseFeeOutputCount(txd.fee) > MAX_COINBASE_OUTPUTS - 1)
+        {
+          ejectedIds.push_back(txd.id);
+        }
         continue;
       }
 
@@ -666,6 +685,11 @@ namespace cn
       }
 
       size_t blockSizeLimit = (txd.fee == 0) ? median_size : max_total_size;
+      if (m_currency.isUpgradeV9Active(height) && Currency::penaltyCanSpreadFeeSum(fee + txd.fee))
+      {
+        const size_t reserved = m_currency.minerTxBlobReservedSize();
+        blockSizeLimit = std::min(blockSizeLimit, median_size > reserved ? median_size - reserved : 0);
+      }
       if (blockSizeLimit < total_size + txd.blobSize)
       {
         continue;
@@ -684,6 +708,20 @@ namespace cn
       {
         logger(DEBUGGING) << "Transaction " << txd.id << " was not included in the block template";
       }
+    }
+
+    for (const crypto::Hash &id : ejectedIds)
+    {
+      auto it = m_transactions.find(id);
+      if (it != m_transactions.end())
+      {
+        logger(INFO) << "Tx " << id << " removed from tx pool: its fee cannot be paid in pretty coinbase outputs";
+        removeTransaction(it);
+      }
+    }
+    if (!ejectedIds.empty())
+    {
+      m_observerManager.notify(&ITxPoolObserver::txDeletedFromPool);
     }
 
     bl.transactionHashes = blockTemplate.getTransactions();
