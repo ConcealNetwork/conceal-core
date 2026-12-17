@@ -161,7 +161,7 @@ namespace
       size_t txsSize = 0;
       for (const Transaction &tx : txs)
       {
-        fee += m_currency->getTransactionFee(tx, height);
+        fee += m_currency->getTransactionFee(tx, height, Currency::DepositHeightLookup());
         txsSize += getObjectBinarySize(tx);
         block.transactionHashes.push_back(getObjectHash(tx));
       }

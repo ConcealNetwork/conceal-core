@@ -560,7 +560,7 @@ TEST_F(tx_pool, fillblock_same_size)
     auto iter = transactions.find(th);
     ASSERT_TRUE(iter != transactions.end());
 
-    if (currency.getTransactionFee(*iter->second, 0) > fee)
+    if (currency.getTransactionFee(*iter->second, 0, Currency::DepositHeightLookup()) > fee)
       ++doubleFee;
   }
 
@@ -1121,21 +1121,21 @@ TEST(UpgradeV9TermZeroFee, CurrencyEnforcesMinFeeV2OnlyOnTermZeroMultisigAtV9) {
   Transaction belowFloorTx = makeMultisigSpend(10000, 10000 - (currency.minimumFeeV2() - 1), 0, 2);
   uint64_t fee = 0;
 
-  ASSERT_TRUE(currency.isTransactionFeeValid(zeroFeeTx, v9Height - 1, &fee));
+  ASSERT_TRUE(currency.isTransactionFeeValid(zeroFeeTx, v9Height - 1, &fee, Currency::DepositHeightLookup()));
   ASSERT_EQ(0u, fee);
-  ASSERT_FALSE(currency.isTransactionFeeValid(zeroFeeTx, v9Height, &fee));
-  ASSERT_FALSE(currency.isTransactionFeeValid(zeroFeeTx, v9Height + 1, &fee));
+  ASSERT_FALSE(currency.isTransactionFeeValid(zeroFeeTx, v9Height, &fee, Currency::DepositHeightLookup()));
+  ASSERT_FALSE(currency.isTransactionFeeValid(zeroFeeTx, v9Height + 1, &fee, Currency::DepositHeightLookup()));
 
-  ASSERT_TRUE(currency.isTransactionFeeValid(belowFloorTx, v9Height - 1, &fee));
+  ASSERT_TRUE(currency.isTransactionFeeValid(belowFloorTx, v9Height - 1, &fee, Currency::DepositHeightLookup()));
   ASSERT_EQ(currency.minimumFeeV2() - 1, fee);
-  ASSERT_FALSE(currency.isTransactionFeeValid(belowFloorTx, v9Height, &fee));
+  ASSERT_FALSE(currency.isTransactionFeeValid(belowFloorTx, v9Height, &fee, Currency::DepositHeightLookup()));
 
   // Pure term==0 multisig spend meeting or exceeding minimumFeeV2 passes at V9.
   Transaction exactFloorTx = makeMultisigSpend(10000, 10000 - currency.minimumFeeV2(), 0, 3);
   Transaction aboveFloorTx = makeMultisigSpend(10000, 10000 - (2 * currency.minimumFeeV2()), 0, 4);
-  ASSERT_TRUE(currency.isTransactionFeeValid(exactFloorTx, v9Height, &fee));
+  ASSERT_TRUE(currency.isTransactionFeeValid(exactFloorTx, v9Height, &fee, Currency::DepositHeightLookup()));
   ASSERT_EQ(currency.minimumFeeV2(), fee);
-  ASSERT_TRUE(currency.isTransactionFeeValid(aboveFloorTx, v9Height, &fee));
+  ASSERT_TRUE(currency.isTransactionFeeValid(aboveFloorTx, v9Height, &fee, Currency::DepositHeightLookup()));
   ASSERT_EQ(2 * currency.minimumFeeV2(), fee);
 
   // Mixed KeyInput + term==0 MultisignatureInput still requires minimumFeeV2 at V9.
@@ -1145,19 +1145,19 @@ TEST(UpgradeV9TermZeroFee, CurrencyEnforcesMinFeeV2OnlyOnTermZeroMultisigAtV9) {
   keyIn.outputIndexes = {0};
   mixedKeyAndTermZero.inputs.push_back(keyIn);
   mixedKeyAndTermZero.signatures.push_back(std::vector<crypto::Signature>(1));
-  ASSERT_TRUE(currency.isTransactionFeeValid(mixedKeyAndTermZero, v9Height - 1, &fee));
-  ASSERT_FALSE(currency.isTransactionFeeValid(mixedKeyAndTermZero, v9Height, &fee));
+  ASSERT_TRUE(currency.isTransactionFeeValid(mixedKeyAndTermZero, v9Height - 1, &fee, Currency::DepositHeightLookup()));
+  ASSERT_FALSE(currency.isTransactionFeeValid(mixedKeyAndTermZero, v9Height, &fee, Currency::DepositHeightLookup()));
 
   // Deposit withdrawal (term != 0) keeps current fee path, including MINIMUM_FEE shortcut when outputs > inputs.
   Transaction depositWithdraw = makeMultisigSpend(10000, 12000, 21900, 6);
-  ASSERT_TRUE(currency.isTransactionFeeValid(depositWithdraw, v9Height, &fee));
+  ASSERT_TRUE(currency.isTransactionFeeValid(depositWithdraw, v9Height, &fee, Currency::DepositHeightLookup()));
   ASSERT_EQ(parameters::MINIMUM_FEE, fee);
 
   // Mixed term!=0 and term==0 multisig inputs is a deposit withdrawal -> keeps current fee path.
   Transaction mixedWithdraw = depositWithdraw;
   mixedWithdraw.inputs.push_back(MultisignatureInput{5000, 1, 7, 0});
   mixedWithdraw.signatures.push_back(std::vector<crypto::Signature>(1));
-  ASSERT_TRUE(currency.isTransactionFeeValid(mixedWithdraw, v9Height, &fee));
+  ASSERT_TRUE(currency.isTransactionFeeValid(mixedWithdraw, v9Height, &fee, Currency::DepositHeightLookup()));
 
   // Key-only 0-fee transaction (e.g. fusion / TTL) stays accepted at V9.
   Transaction keyOnlyZeroFee = boost::value_initialized<Transaction>();
@@ -1165,7 +1165,7 @@ TEST(UpgradeV9TermZeroFee, CurrencyEnforcesMinFeeV2OnlyOnTermZeroMultisigAtV9) {
   keyOnlyZeroFee.inputs.push_back(keyIn);
   keyOnlyZeroFee.outputs.push_back(TransactionOutput{5000, KeyOutput{}});
   keyOnlyZeroFee.signatures.push_back(std::vector<crypto::Signature>(1));
-  ASSERT_TRUE(currency.isTransactionFeeValid(keyOnlyZeroFee, v9Height, &fee));
+  ASSERT_TRUE(currency.isTransactionFeeValid(keyOnlyZeroFee, v9Height, &fee, Currency::DepositHeightLookup()));
   ASSERT_EQ(0u, fee);
 }
 

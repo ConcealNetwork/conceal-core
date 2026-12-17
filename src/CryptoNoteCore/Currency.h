@@ -177,17 +177,17 @@ namespace cn
     /* From V9 the interest frame is the deposit's creation height when depositHeight resolves it;
        otherwise it is height - term. Consensus callers must pass depositHeight. */
     uint64_t getInterestForInput(const MultisignatureInput &input, uint32_t height,
-                                 const DepositHeightLookup &depositHeight = DepositHeightLookup()) const;
+                                 const DepositHeightLookup &depositHeight) const;
     uint64_t calculateTotalTransactionInterest(const Transaction &tx, uint32_t height,
-                                               const DepositHeightLookup &depositHeight = DepositHeightLookup()) const;
+                                               const DepositHeightLookup &depositHeight) const;
     uint64_t getTransactionInputAmount(const TransactionInput &in, uint32_t height,
-                                       const DepositHeightLookup &depositHeight = DepositHeightLookup()) const;
+                                       const DepositHeightLookup &depositHeight) const;
     uint64_t getTransactionAllInputsAmount(const Transaction &tx, uint32_t height,
-                                           const DepositHeightLookup &depositHeight = DepositHeightLookup()) const;
+                                           const DepositHeightLookup &depositHeight) const;
     bool getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height,
-                           const DepositHeightLookup &depositHeight = DepositHeightLookup()) const;
+                           const DepositHeightLookup &depositHeight) const;
     uint64_t getTransactionFee(const Transaction &tx, uint32_t height,
-                               const DepositHeightLookup &depositHeight = DepositHeightLookup()) const;
+                               const DepositHeightLookup &depositHeight) const;
     enum class TermZeroMultisigUnlockStatus
     {
       Valid,
@@ -200,8 +200,8 @@ namespace cn
     static bool hasDuplicateMultisignatureKeys(const MultisignatureOutput &output);
     TermZeroMultisigUnlockStatus checkTermZeroMultisigUnlock(const Transaction &tx, uint64_t blockHeight) const;
     bool checkMultisignatureOutputs(const Transaction &tx, uint32_t height, std::string *error = nullptr) const;
-    bool isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut = nullptr,
-                               const DepositHeightLookup &depositHeight = DepositHeightLookup()) const;
+    bool isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut,
+                               const DepositHeightLookup &depositHeight) const;
     size_t maxBlockCumulativeSize(uint64_t height) const;
 
     bool constructMinerTx(uint32_t height, size_t medianSize, uint64_t alreadyGeneratedCoins, size_t currentBlockSize,

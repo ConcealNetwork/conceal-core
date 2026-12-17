@@ -301,7 +301,8 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
   if (amount_in < amount_out){
 	  //correct check for unknown deposit creation height
 	  uint32_t testHeight = height > parameters::END_MULTIPLIER_BLOCK ? 0 : (uint32_t)(-1); //try other mode
-	  amount_in = m_currency.getTransactionAllInputsAmount(tx, testHeight);
+	  /* No lookup: the sentinel height must keep the pre-V9 height - term frame. */
+	  amount_in = m_currency.getTransactionAllInputsAmount(tx, testHeight, Currency::DepositHeightLookup());
     if (height > m_currency.depositHeightV4() || amount_in < amount_out)
     {
       logger(ERROR) << "tx with wrong amounts: ins " << amount_in << ", outs " << amount_out << ", rejected for tx id= " << getObjectHash(tx);

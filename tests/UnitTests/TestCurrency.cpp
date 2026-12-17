@@ -84,7 +84,7 @@ TEST_F(CurrencyTest, calculateInterestNoOverflow) {
 TEST_F(CurrencyTest, calculateTotalTransactionInterestEmpty) {
   auto currency = builder.depositMaxTotalRate(0).depositMinTotalRateFactor(0).depositMaxTerm(1).currency();
   for (auto h : heights){
-	ASSERT_EQ(currency.calculateTotalTransactionInterest(transaction, h), 0);
+	ASSERT_EQ(currency.calculateTotalTransactionInterest(transaction, h, Currency::DepositHeightLookup()), 0);
   }
 }
 
@@ -94,7 +94,7 @@ TEST_F(CurrencyTest, calculateTotalTransactionInterestOneTransaction)
   ASSERT_EQ(transaction.inputs.size(), 1);
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.calculateTotalTransactionInterest(transaction, h), 99 * multiplier(h - fixed_term));
+    ASSERT_EQ(fixedCurrency.calculateTotalTransactionInterest(transaction, h, Currency::DepositHeightLookup()), 99 * multiplier(h - fixed_term));
   }
 }
 
@@ -104,7 +104,7 @@ TEST_F(CurrencyTest, calculateTotalTransactionInterestThreeTransactions)
   ASSERT_EQ(transaction.inputs.size(), 3);
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.calculateTotalTransactionInterest(transaction, h), 99 * 3 * multiplier(h - fixed_term));
+    ASSERT_EQ(fixedCurrency.calculateTotalTransactionInterest(transaction, h, Currency::DepositHeightLookup()), 99 * 3 * multiplier(h - fixed_term));
   }
 }
 
@@ -114,7 +114,7 @@ TEST_F(CurrencyTest, calculateTotalTransactionInterestNonDepositInput)
   ASSERT_EQ(transaction.inputs.size(), 1);
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.calculateTotalTransactionInterest(transaction, h), 0);
+    ASSERT_EQ(fixedCurrency.calculateTotalTransactionInterest(transaction, h, Currency::DepositHeightLookup()), 0);
   }
 }
 
@@ -126,19 +126,19 @@ TEST_F(CurrencyTest, calculateTotalTransactionInterestMixedInput)
   ASSERT_EQ(transaction.inputs.size(), 12);
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.calculateTotalTransactionInterest(transaction, h), 99 * 10 * multiplier(h - fixed_term));
+    ASSERT_EQ(fixedCurrency.calculateTotalTransactionInterest(transaction, h, Currency::DepositHeightLookup()), 99 * 10 * multiplier(h - fixed_term));
   }
 }
 
 TEST_F(CurrencyTest, getTransactionInputAmountInputToKey) {
 	for (auto h : heights){
-		ASSERT_EQ(defaultCurrency.getTransactionInputAmount(KeyInput{10, {}, {}}, h), 10);
+		ASSERT_EQ(defaultCurrency.getTransactionInputAmount(KeyInput{10, {}, {}}, h, Currency::DepositHeightLookup()), 10);
 	}
 }
 
 TEST_F(CurrencyTest, getTransactionInputAmountMultisignature) {
 	for (auto h : heights){
-		ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{10, 1, 2, 0}, h), 10);
+		ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{10, 1, 2, 0}, h, Currency::DepositHeightLookup()), 10);
 	}
 }
 
@@ -146,13 +146,13 @@ TEST_F(CurrencyTest, getTransactionInputAmountDeposit)
 {
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.getTransactionInputAmount(MultisignatureInput{fixed_amount, 1, 2, fixed_term}, h), fixed_amount + 99 * multiplier(h - fixed_term));
+    ASSERT_EQ(fixedCurrency.getTransactionInputAmount(MultisignatureInput{fixed_amount, 1, 2, fixed_term}, h, Currency::DepositHeightLookup()), fixed_amount + 99 * multiplier(h - fixed_term));
   }
 }
 
 TEST_F(CurrencyTest, getTransactionAllInputsAmountZero) {
 	for (auto h : heights){
-	  ASSERT_EQ(fixedCurrency.getTransactionAllInputsAmount(transaction, h), 0);
+	  ASSERT_EQ(fixedCurrency.getTransactionAllInputsAmount(transaction, h, Currency::DepositHeightLookup()), 0);
 	}
 }
 
@@ -161,7 +161,7 @@ TEST_F(CurrencyTest, getTransactionAllInputsAmountThreeDeposits)
   setupTransactionInputs(3);
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.getTransactionAllInputsAmount(transaction, h), (fixed_amount + 99 * multiplier(h - fixed_term)) * 3);
+    ASSERT_EQ(fixedCurrency.getTransactionAllInputsAmount(transaction, h, Currency::DepositHeightLookup()), (fixed_amount + 99 * multiplier(h - fixed_term)) * 3);
   }
 }
 
@@ -172,13 +172,13 @@ TEST_F(CurrencyTest, getTransactionAllInputsAmountMixedInput)
   transaction.inputs.emplace_back(MultisignatureInput{11, 2, 3, 0});
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.getTransactionAllInputsAmount(transaction, h), (fixed_amount + 99 * multiplier(h - fixed_term)) * 3 + 10 + 11);
+    ASSERT_EQ(fixedCurrency.getTransactionAllInputsAmount(transaction, h, Currency::DepositHeightLookup()), (fixed_amount + 99 * multiplier(h - fixed_term)) * 3 + 10 + 11);
   }
 }
 
 TEST_F(CurrencyTest, getTransactionFeeZero) {
   for (auto h : heights){
-	ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h), 0);
+	ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h, Currency::DepositHeightLookup()), 0);
   }
 }
 
@@ -186,7 +186,7 @@ TEST_F(CurrencyTest, getTransactionFeeOnlyOutputs) {
   setupTransactionInputs(0);
   setupTransactionOutputs(2);
   for (auto h : heights){
-	ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h), 0);
+	ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h, Currency::DepositHeightLookup()), 0);
   }
 }
 
@@ -194,7 +194,7 @@ TEST_F(CurrencyTest, getTransactionFeeRefOnlyOutputs) {
   setupTransactionInputs(0);
   setupTransactionOutputs(2);
   for (auto h : heights){
-	ASSERT_FALSE(fixedCurrency.getTransactionFee(transaction, fee, h));
+	ASSERT_FALSE(fixedCurrency.getTransactionFee(transaction, fee, h, Currency::DepositHeightLookup()));
   }
 }
 
@@ -204,7 +204,7 @@ TEST_F(CurrencyTest, getTransactionFeeEqualInputsOutputs)
   setupTransactionOutputs(2);
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h + fixed_term), fixedCurrency.calculateInterest(fixed_amount, fixed_term, h) * 2);
+    ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h + fixed_term, Currency::DepositHeightLookup()), fixedCurrency.calculateInterest(fixed_amount, fixed_term, h) * 2);
   }
 }
 
@@ -214,7 +214,7 @@ TEST_F(CurrencyTest, getTransactionFeeRefEqualInputsOutputs)
   setupTransactionOutputs(2);
   for (auto h : heights)
   {
-    ASSERT_TRUE(fixedCurrency.getTransactionFee(transaction, fee, h + fixed_term));
+    ASSERT_TRUE(fixedCurrency.getTransactionFee(transaction, fee, h + fixed_term, Currency::DepositHeightLookup()));
     ASSERT_EQ(fee, fixedCurrency.calculateInterest(fixed_amount, fixed_term, h) * 2);
   }
 }
@@ -225,7 +225,7 @@ TEST_F(CurrencyTest, getTransactionFeeOnlyInputs)
   setupTransactionOutputs(0);
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h + fixed_term), (fixedCurrency.calculateInterest(fixed_amount, fixed_term, h) + fixed_amount) * 2);
+    ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h + fixed_term, Currency::DepositHeightLookup()), (fixedCurrency.calculateInterest(fixed_amount, fixed_term, h) + fixed_amount) * 2);
   }
 }
 
@@ -235,7 +235,7 @@ TEST_F(CurrencyTest, getTransactionFeeRefOnlyInputs)
   setupTransactionOutputs(0);
   for (auto h : heights)
   {
-    ASSERT_TRUE(fixedCurrency.getTransactionFee(transaction, fee, h + fixed_term));
+    ASSERT_TRUE(fixedCurrency.getTransactionFee(transaction, fee, h + fixed_term, Currency::DepositHeightLookup()));
     ASSERT_EQ(fee, (fixedCurrency.calculateInterest(fixed_amount, fixed_term, h) + fixed_amount) * 2);
   }
 }
@@ -246,7 +246,7 @@ TEST_F(CurrencyTest, getTransactionFeeBaseTransaction)
   transaction.outputs.emplace_back(TransactionOutput{6000000000, KeyOutput{}});
   for (auto h : heights)
   {
-    ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h), 0);
+    ASSERT_EQ(fixedCurrency.getTransactionFee(transaction, h, Currency::DepositHeightLookup()), 0);
   }
 }
 
@@ -261,7 +261,7 @@ TEST_F(CurrencyTest, overlongDepositTermYieldsNoInterest)
   tx.inputs.emplace_back(MultisignatureInput{defaultCurrency.depositMinAmount() * 6, 1, 4, forgedTerm});
   for (auto h : heights)
   {
-    ASSERT_EQ(defaultCurrency.calculateTotalTransactionInterest(tx, h), 0);
+    ASSERT_EQ(defaultCurrency.calculateTotalTransactionInterest(tx, h, Currency::DepositHeightLookup()), 0);
   }
 }
 
@@ -272,7 +272,7 @@ TEST_F(CurrencyTest, overlongDepositTermInputAmountHasNoInterest)
   const uint64_t amount = defaultCurrency.depositMinAmount() * 6;
   for (auto h : heights)
   {
-    ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{amount, 1, 4, forgedTerm}, h), amount);
+    ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{amount, 1, 4, forgedTerm}, h, Currency::DepositHeightLookup()), amount);
   }
 }
 
@@ -284,7 +284,7 @@ TEST_F(CurrencyTest, legalDepositTermInterestUnchanged)
   tx.inputs.emplace_back(MultisignatureInput{fixed_amount, 1, 4, 400});
   for (auto h : heights)
   {
-    ASSERT_EQ(currency.calculateTotalTransactionInterest(tx, h), currency.calculateInterest(fixed_amount, 400, h - 400));
+    ASSERT_EQ(currency.calculateTotalTransactionInterest(tx, h, Currency::DepositHeightLookup()), currency.calculateInterest(fixed_amount, 400, h - 400));
     ASSERT_GT(currency.calculateInterest(fixed_amount, 400, h - 400), 0u);
   }
 }
@@ -479,7 +479,7 @@ TEST_F(CurrencyTest, withdrawalMaturedBeforeV9SpentAfterV9PaysV3)
   // Withdrawn so late that spendHeight - term is past V9: the creation height still decides.
   const uint32_t lateSpend = v9 + term + 5000;
   ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, creation, lateSpend), DELTA_AMOUNT + v3);
-  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, lateSpend), DELTA_AMOUNT + v4);
+  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, lateSpend, Currency::DepositHeightLookup()), DELTA_AMOUNT + v4);
 }
 
 TEST_F(CurrencyTest, withdrawalCreatedBeforeV9MaturingAfterV9PaysV3)
@@ -519,7 +519,7 @@ TEST_F(CurrencyTest, withdrawalKeepsCreationFrameAcrossV5)
   // Created before V9, withdrawn after the end of interest. spendHeight - term alone would be past V5.
   const uint32_t lateSpend = v5 + term + 1000;
   ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, v9 - 1000, lateSpend), DELTA_AMOUNT + v3);
-  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, lateSpend), DELTA_AMOUNT);
+  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, lateSpend, Currency::DepositHeightLookup()), DELTA_AMOUNT);
 
   // Created in the v4 frame, withdrawn long after the end of interest.
   ASSERT_EQ(withdrawalInputAmount(defaultCurrency, DELTA_AMOUNT, term, v5 - 1, v5 - 1 + term + 100000), DELTA_AMOUNT + v4);
@@ -552,15 +552,15 @@ TEST_F(CurrencyTest, withdrawalSemanticRetryHeightsKeepPreV9Interest)
 
   for (uint32_t retryHeight : {uint32_t(0), std::numeric_limits<uint32_t>::max()})
   {
-    ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, retryHeight),
+    ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, retryHeight, Currency::DepositHeightLookup()),
               DELTA_AMOUNT + v3) << "retry height " << retryHeight;
-    ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, weekly}, retryHeight),
+    ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, weekly}, retryHeight, Currency::DepositHeightLookup()),
               DELTA_AMOUNT + v2) << "retry height " << retryHeight;
   }
 
   // A real lock height at the end of interest still earns nothing.
   const uint32_t v5 = static_cast<uint32_t>(defaultCurrency.depositHeightV5());
-  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, v5 + term), DELTA_AMOUNT);
+  ASSERT_EQ(defaultCurrency.getTransactionInputAmount(MultisignatureInput{DELTA_AMOUNT, 1, 4, term}, v5 + term, Currency::DepositHeightLookup()), DELTA_AMOUNT);
 }
 
 const size_t TEST_FUSION_TX_MAX_SIZE = 6000;
