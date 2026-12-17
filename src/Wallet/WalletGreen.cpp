@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -61,17 +61,6 @@ namespace
         [&amounts](uint64_t dust) { amounts.push_back(dust); });
 
     return amounts;
-  }
-
-  uint64_t calculateDepositsAmount(
-      const std::vector<cn::TransactionOutputInformation> &transfers,
-      const cn::Currency &currency,
-      const std::vector<uint32_t> &heights)
-  {
-    int index = 0;
-    return std::accumulate(transfers.begin(), transfers.end(), static_cast<uint64_t>(0), [&currency, &index, &heights](uint64_t sum, const cn::TransactionOutputInformation &deposit) {
-      return sum + deposit.amount + currency.calculateInterest(deposit.amount, deposit.term, heights[index++]);
-    });
   }
 
   void asyncRequestCompletion(platform_system::Event &requestFinished)
@@ -4089,37 +4078,16 @@ namespace cn
 
     /* Update locked deposit balance, this will cover deposits, as well 
        as investments since they are all deposits with different parameters */
+    const uint32_t unconfirmedLockHeight = m_node.getLastLocalBlockHeight() + 1;
     std::vector<TransactionOutputInformation> transfers2;
     container->getOutputs(transfers2, ITransfersContainer::IncludeTypeDeposit | ITransfersContainer::IncludeStateLocked | ITransfersContainer::IncludeStateSoftLocked);
-
-    std::vector<uint32_t> heights2;
-    for (const auto &transfer2 : transfers2)
-    {
-      crypto::Hash hash2 = transfer2.transactionHash;
-      TransactionInformation info2;
-      if (container->getTransactionInformation(hash2, info2, nullptr, nullptr))
-      {
-        heights2.push_back(info2.blockHeight);
-      }
-    }
-    uint64_t locked = calculateDepositsAmount(transfers2, m_currency, heights2);
+    uint64_t locked = calculateDepositsAmount(transfers2, m_currency, *container, unconfirmedLockHeight);
 
     /* This updates the unlocked deposit balance, these are the deposits that have matured
        and can be withdrawn */
     std::vector<TransactionOutputInformation> transfers;
     container->getOutputs(transfers, ITransfersContainer::IncludeTypeDeposit | ITransfersContainer::IncludeStateUnlocked);
-
-    std::vector<uint32_t> heights;
-    for (const auto &transfer : transfers)
-    {
-      crypto::Hash hash = transfer.transactionHash;
-      TransactionInformation info;
-      if (container->getTransactionInformation(hash, info, nullptr, nullptr))
-      {
-        heights.push_back(info.blockHeight);
-      }
-    }
-    uint64_t unlocked = calculateDepositsAmount(transfers, m_currency, heights);
+    uint64_t unlocked = calculateDepositsAmount(transfers, m_currency, *container, unconfirmedLockHeight);
 
     /* Now do the same thing for overall deposit balances */
     if (it->lockedDepositBalance < locked)
