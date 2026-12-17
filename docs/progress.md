@@ -1055,3 +1055,11 @@ Re-run the failed Ubuntu 22.04 job. If `depositsBalancesAfterWithdrawDeposit` fa
 
 Continued in [progress-v9.md](progress-v9.md).
 
+## 2026-12-17 — Isolated mesh interest check
+
+Full note: [progress-v9.md](progress-v9.md) 2026-12-17.
+
+### Live result
+
+Isolated testnet mesh. Two deposit amounts. Pre-mock-V9 and post-mock-V9 lock heights. 10 CCX paid the same interest on both sides of the mock height. Amount `1701931` paid `4113` before the mock height and `4112` after it. All four deposits were withdrawn. Test concluded satisfactory.
+

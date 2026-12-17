@@ -232,3 +232,28 @@ None. V9 is not active, and no from-genesis mainnet or testnet sync has been run
 - Operator: from-genesis mainnet and testnet sync with this binary, then a deposit and withdrawal across the testnet V9 height (1194000).
 - `ChainAudit` has no chain index and totals V9 withdrawals at `spendHeight - term`; acceptable for an audit display, revisit only if it is used to check V9 blocks.
 - Keep new slices paused until V9 activates on mainnet.
+
+## 2026-12-17 — Isolated mesh interest check
+
+Status: satisfactory. Isolated testnet mesh, temporary mock V9 heights, two deposit amounts locked before and after those heights. Public testnet height 1194000 was not used. The mock `TESTNET_UPGRADE_HEIGHT_V9` values were local only and are reverted to 1194000.
+
+### What changed
+
+- No production rule change. Temporary local mock heights `1172720` and `1172742` were used for the rehearsal and then restored.
+
+### Checks
+
+- Isolated daemons A/B on loopback, exclusive peers, wallet against node A.
+- Four term-30 deposits created and withdrawn. Cached interest and withdrawal payouts checked against the lock-height frame.
+
+### Live result
+
+- Amount `10000000` (10 CCX): v3 and v4 both pay `24166`. Pre-mock and post-mock deposits both cached `24166`. Each withdrawal returned `10024156` (principal + interest − 10 atomic retainer).
+- Amount `1701931`: v3 pays `4113`, v4 pays `4112`. Pre-mock lock height `1172738` (mock V9 `1172742`) cached `4113` and returned `1706034`. Post-mock lock height `1172747` cached `4112` and returned `1706033`.
+- All four deposits were withdrawn. Mesh tips matched after the last withdrawal.
+- Test concluded satisfactory.
+
+### Next
+
+- Public testnet activation at height 1194000 remains the operator check.
+- Keep new slices paused until V9 activates on mainnet.
