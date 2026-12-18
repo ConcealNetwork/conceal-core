@@ -255,5 +255,16 @@ Status: satisfactory. Isolated testnet mesh, temporary mock V9 heights, two depo
 
 ### Next
 
-- Public testnet activation at height 1194000 remains the operator check.
+- Public testnet activation at height 1200000 remains the operator check.
 - Keep new slices paused until V9 activates on mainnet.
+
+## 2026-12-18 — V9 heights pushed to ~2027-01-25 / ~2027-01-20
+
+### What changed
+
+- Updated `UPGRADE_HEIGHT_V9` from `2245000` to `2250000` (mainnet, ~2027-01-25 from tip `2222841` at 720 blocks/day) and `TESTNET_UPGRADE_HEIGHT_V9` from `1194000` to `1200000` (testnet, ~2027-01-20) in `src/CryptoNoteConfig.h` and active docs ([DEC-0014](DECISIONS.md)).
+
+### Next
+
+- Public testnet activation at height `1200000` remains the operator check.
+- Keep new slices paused until V9 activates on mainnet (`2250000`).

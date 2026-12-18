@@ -13,7 +13,7 @@ The chain adds interest on the withdrawal. `input_amount_visitor` counts a term-
 | Lock height | Frame |
 | --- | --- |
 | at or above `7883456` | 0 interest; the deposit output stays valid as a time lock |
-| at or above V9 (`2245000` mainnet, `1194000` testnet) and one of the 12 month terms | v4 integer formula |
+| at or above V9 (`2250000` mainnet, `1200000` testnet) and one of the 12 month terms | v4 integer formula |
 | above `depositHeightV3` and a multiple of the month term | v3 float formula, unchanged |
 | otherwise | v2 or the legacy path, unchanged |
 

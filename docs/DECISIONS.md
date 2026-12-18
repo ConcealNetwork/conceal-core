@@ -948,12 +948,12 @@ Slices 3, 3.5, 3.6, and 4 share one consensus upgrade after V8. The height must 
 
 #### Decision
 
-- Planned calendar: mainnet about **2027-01-15**; testnet about **2027-01-12** (three days earlier).
-- Provisional constants from tips on 2026-12-09 (720 blocks/day, rounded with a small buffer):
-  - `UPGRADE_HEIGHT_V9` = **2245000**
-  - `TESTNET_UPGRADE_HEIGHT_V9` = **1194000**
+- Planned calendar (updated 2026-12-18; originally ~2027-01-15 / ~2027-01-12 at 2245000 / 1194000): mainnet about **2027-01-25**; testnet about **2027-01-20** (five days earlier).
+- Constants from mainnet tip **2222841** on 2026-12-18 (720 blocks/day, rounded cleanly):
+  - `UPGRADE_HEIGHT_V9` = **2250000** (~37.7 days from 2222841 -> ~2027-01-25)
+  - `TESTNET_UPGRADE_HEIGHT_V9` = **1200000** (~2027-01-20)
 - Both networks get a V9 height. Do not publish these constants in a release until slices 3, 3.5, 3.6, and 4 are all included.
-- Activation wiring (decided 2026-12-09): **height-only gate, keeping `BLOCK_MAJOR_VERSION_8`** (no `BLOCK_MAJOR_VERSION_9` and no `BasicUpgradeDetector` entry), matching earlier tx/deposit upgrades (`UPGRADE_HEIGHT_V4`, `UPGRADE_HEIGHT_V5`, `DEPOSIT_HEIGHT_V3`, `DEPOSIT_HEIGHT_V4`). Every V9 rule checks **`Currency::isUpgradeV9Active(height)`** (`height >= m_upgradeHeightV9`), active inclusively at 2245000 / 1194000.
+- Activation wiring (decided 2026-12-09): **height-only gate, keeping `BLOCK_MAJOR_VERSION_8`** (no `BLOCK_MAJOR_VERSION_9` and no `BasicUpgradeDetector` entry), matching earlier tx/deposit upgrades (`UPGRADE_HEIGHT_V4`, `UPGRADE_HEIGHT_V5`, `DEPOSIT_HEIGHT_V3`, `DEPOSIT_HEIGHT_V4`). Every V9 rule checks **`Currency::isUpgradeV9Active(height)`** (`height >= m_upgradeHeightV9`), active inclusively at 2250000 / 1200000.
 - If the ship date slips past the tip projection, recompute from a fresh tip with the same calendar targets and update this entry and [progress-v9.md](progress-v9.md) before cutting the binary. The 2026-12-09 height-choice note stays in [progress.md](progress.md).
 
 #### Rationale

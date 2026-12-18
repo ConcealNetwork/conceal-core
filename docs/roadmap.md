@@ -29,7 +29,7 @@ Last updated: 2026-12-17, because an isolated testnet mesh rehearsal of slice 4 
 | 2.93 | ✅ | Code hygiene | no | Ring-signature scratch buffer is heap-allocated. No ring-size rule. [DEC-0011](DECISIONS.md) |
 | 2.94 | ✅ | DNSSEC checkpoint TXT | no | Accept a checkpoint TXT only when it validates against the pinned `conceal.id` DS. [DEC-0012](DECISIONS.md) |
 | 2.95 | ✅ | Multisig output scan | no | Mainnet through 2213685: zero flagged shapes. Gates slices 3.5 and 3.6 |
-| 3 | ✅ | One upgrade height | yes | Height-only V9 mainnet 2245000 / testnet 1194000 ([DEC-0014](DECISIONS.md)). Three rules, `UnitTests`, and pre-upgrade sync verified; do not release until 3.5, 3.6, and 4 are included |
+| 3 | ✅ | One upgrade height | yes | Height-only V9 mainnet 2250000 / testnet 1200000 ([DEC-0014](DECISIONS.md)). Three rules, `UnitTests`, and pre-upgrade sync verified; do not release until 3.5, 3.6, and 4 are included |
 | 3.5 | ✅ | Term-0 multisig spend unlock | yes | Done on V9 heights ([DEC-0014](DECISIONS.md)); `UpgradeV9TermZeroUnlock.*` and full `UnitTests` passed. Ship together with slices 3, 3.6 and 4 (all done 2026-12-15). [multisig-term0-unlock.md](multisig-term0-unlock.md) |
 | 3.6 | ✅ | Multisig output validation | yes | Done on V9 heights ([DEC-0014](DECISIONS.md)); `UpgradeV9MultisigOutputs.*` and full `UnitTests` passed. Ship together with slices 3, 3.5 and 4 (all done 2026-12-15). [multisig-output-validation.md](multisig-output-validation.md) |
 | 4 | ✅ | Interest v4 formula | yes | Done on V9 heights ([DEC-0014](DECISIONS.md)); end of interest at 7883456 and creation-height withdrawals ([DEC-0015](DECISIONS.md)). Full `UnitTests` and `CoreTests` passed. Isolated mesh interest check 2026-12-17 satisfactory ([progress-v9.md](progress-v9.md)). V9 can ship with slices 3, 3.5, 3.6 and 4 together. |
@@ -257,7 +257,7 @@ else if (ttl.ttl - now > std::max(m_currency.mempoolTxLiveTime(), m_currency.blo
 
 - **Goal:** the transaction rules start at one new height after upgrade V8 (`UPGRADE_HEIGHT_V8`, currently 661300). The height number is chosen at the start of this slice and recorded in [progress.md](progress.md) and [DECISIONS.md](DECISIONS.md). Below that height, today's rules stay. Slices 3.5, 3.6 and 4 use this same height. Do not ship the height until slices 3.5, 3.6 and 4 are included.
 - **Depends on:** slice 0 for the zero-output rule. The chain must already serve the historical empty-index transaction.
-- **Fork:** yes. One height, shared with slices 3.5, 3.6 and 4. Planned V9: mainnet **2245000**, testnet **1194000** ([DEC-0014](DECISIONS.md); calendar about 2027-01-15 / 2027-01-12). Living site map: [v9-impact.md](v9-impact.md) (V8 scope stays; V9 covers wiring plus slices 3 / 3.5 / 3.6 / 4).
+- **Fork:** yes. One height, shared with slices 3.5, 3.6 and 4. Planned V9: mainnet **2250000**, testnet **1200000** ([DEC-0014](DECISIONS.md); calendar about 2027-01-25 / 2027-01-20). Living site map: [v9-impact.md](v9-impact.md) (V8 scope stays; V9 covers wiring plus slices 3 / 3.5 / 3.6 / 4).
 - **Done so far:** height chosen and recorded ([progress.md](progress.md) 2026-12-09, [DEC-0014](DECISIONS.md)). Pretty-amount scan note exists (2026-12-09 slice 2.95 appendix). Section A height-only wiring (`UPGRADE_HEIGHT_V9`, `Currency::isUpgradeV9Active`), all three Section B rules (zero outputs, term-0 multisig fee floor + V9 relay alignment, pretty key output amounts via `is_valid_decomposed_amount`), full `UnitTests`, and live pre-upgrade mainnet sync + height 2207851 slice 0 tx RPC check are done and verified ([progress-v9.md](progress-v9.md) 2026-12-10). Release remains gated until slices 3.5, 3.6, and 4 are on the same height.
 - **Rules at and after the height:**
   - Reject a non-coinbase transaction with zero outputs. Transactions already in the chain stay valid.
@@ -298,7 +298,7 @@ else if (ttl.ttl - now > std::max(m_currency.mempoolTxLiveTime(), m_currency.blo
 ### 4. Interest v4 formula
 
 - **Goal:** replace the v3 float interest path with the integer formula from `origin/ack/interest-v4-standalone` (`calculateInterestV4`). The branch comment describes it as the same result as v3, with a different compute method and order: `P × M × (i + M - 1) / 12000`, where `i` is the base rate in tenths of a percent (29, 39, or 49).
-- **Depends on:** slice 3. Activation is the slice 3 upgrade height, shared with slices 3.5 and 3.6 ([DEC-0014](DECISIONS.md): mainnet 2245000 / testnet 1194000). The branch's own gate, `DEPOSIT_HEIGHT_V4_1` = 2110000, is not reused.
+- **Depends on:** slice 3. Activation is the slice 3 upgrade height, shared with slices 3.5 and 3.6 ([DEC-0014](DECISIONS.md): mainnet 2250000 / testnet 1200000). The branch's own gate, `DEPOSIT_HEIGHT_V4_1` = 2110000, is not reused.
 - **Status:** done 2026-12-15 ([progress-v9.md](progress-v9.md), [DEC-0015](DECISIONS.md)).
 - **Fork:** yes. Same height as slices 3, 3.5 and 3.6. Deposits locked before that height keep v3.
 - **Scope added during the slice (2026-12-15, incremental):** interest ends for deposits locked at or above `DEPOSIT_HEIGHT_V5` = 7883456 on both networks; such deposits stay valid time locks. From a V9 spend height, a withdrawal is priced at the deposit's creation block instead of `spendHeight - term`, so a late withdrawal never moves a deposit into a later frame. Both are in [DEC-0015](DECISIONS.md).

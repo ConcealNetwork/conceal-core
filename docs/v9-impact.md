@@ -10,10 +10,10 @@ Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until
 
 | Network | Constant | Value | Calendar aim |
 | --- | --- | --- | --- |
-| Mainnet | `UPGRADE_HEIGHT_V9` | 2245000 | ~2027-01-15 |
-| Testnet | `TESTNET_UPGRADE_HEIGHT_V9` | 1194000 | ~2027-01-12 |
+| Mainnet | `UPGRADE_HEIGHT_V9` | 2250000 | ~2027-01-25 |
+| Testnet | `TESTNET_UPGRADE_HEIGHT_V9` | 1200000 | ~2027-01-20 |
 
-**Activation semantics (decided 2026-12-09):** height-only gate — **keep `BLOCK_MAJOR_VERSION_8`** (no `BLOCK_MAJOR_VERSION_9`, no `BasicUpgradeDetector`, no `serializeBlockHeader` bump). All V9 rules check **`m_currency.isUpgradeV9Active(height)`** (`height >= m_upgradeHeightV9`), active **inclusively at** block 2245000 (mainnet) / 1194000 (testnet).
+**Activation semantics (decided 2026-12-09):** height-only gate — **keep `BLOCK_MAJOR_VERSION_8`** (no `BLOCK_MAJOR_VERSION_9`, no `BasicUpgradeDetector`, no `serializeBlockHeader` bump). All V9 rules check **`m_currency.isUpgradeV9Active(height)`** (`height >= m_upgradeHeightV9`), active **inclusively at** block 2250000 (mainnet) / 1200000 (testnet).
 
 ## Scope split: V8 vs V9
 
@@ -49,7 +49,7 @@ Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until
 
 | Status | Slice | Symbol / site | File | Notes |
 | --- | --- | --- | --- | --- |
-| done | wiring | `UPGRADE_HEIGHT_V9` (2245000), `TESTNET_UPGRADE_HEIGHT_V9` (1194000) | `src/CryptoNoteConfig.h` | Height-only; no `BLOCK_MAJOR_VERSION_9` |
+| done | wiring | `UPGRADE_HEIGHT_V9` (2250000), `TESTNET_UPGRADE_HEIGHT_V9` (1200000) | `src/CryptoNoteConfig.h` | Height-only; no `BLOCK_MAJOR_VERSION_9` |
 | done | wiring | `m_upgradeHeightV9`, `upgradeHeightV9()`, `isUpgradeV9Active(height)`, builder & testnet override | `src/CryptoNoteCore/Currency.h` | Inclusive `height >= m_upgradeHeightV9` |
 | done | wiring | builder default `upgradeHeightV9(parameters::UPGRADE_HEIGHT_V9)` | `src/CryptoNoteCore/Currency.cpp` | Near `upgradeHeightV8` |
 | leave | wiring | `Currency::upgradeHeight(uint8_t)` | `src/CryptoNoteCore/Currency.cpp` | Major-version detector switch stays at V8 |

@@ -6,7 +6,7 @@ This slice shares the same future upgrade height as slices 3, 3.6 and 4. Do not 
 
 Roadmap: [roadmap.md](roadmap.md) slice 3.5. Impact map: [v9-impact.md](v9-impact.md) section C.
 
-Slices 3, 3.5, 3.6, and 4 share one upgrade height (zero outputs, term-0 fee floor, pretty amounts, this spend unlock, multisig output validation, interest v4): mainnet **2245000**, testnet **1194000** ([DEC-0014](DECISIONS.md)). Do not ship it until all four slices are included.
+Slices 3, 3.5, 3.6, and 4 share one upgrade height (zero outputs, term-0 fee floor, pretty amounts, this spend unlock, multisig output validation, interest v4): mainnet **2250000**, testnet **1200000** ([DEC-0014](DECISIONS.md)). Do not ship it until all four slices are included.
 
 ## What the slice is for
 
