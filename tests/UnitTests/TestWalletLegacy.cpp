@@ -309,6 +309,7 @@ protected:
   cn::DepositId makeDepositAndUnlock(uint64_t amount, uint32_t term, uint64_t fee, uint64_t mixin = 0);
   cn::TransactionId withdrawDeposits(const std::vector<cn::DepositId>& ids, uint64_t fee);
   uint64_t calculateTotalDepositAmount(uint64_t amount, uint32_t term, uint32_t height);
+  uint32_t depositCreationHeight(cn::WalletLegacy& wallet, cn::DepositId id);
 
   logging::ConsoleLogger m_logger;
   cn::Currency m_currency;
@@ -507,6 +508,15 @@ cn::TransactionId WalletLegacyApi::withdrawDeposits(const std::vector<cn::Deposi
 
 uint64_t WalletLegacyApi::calculateTotalDepositAmount(uint64_t amount, uint32_t term, uint32_t height) {
   return m_currency.calculateInterest(amount, term, height) + amount;
+}
+
+uint32_t WalletLegacyApi::depositCreationHeight(cn::WalletLegacy& wallet, cn::DepositId id) {
+  cn::Deposit deposit;
+  cn::WalletLegacyTransaction creatingTransaction;
+  EXPECT_TRUE(wallet.getDeposit(id, deposit));
+  EXPECT_TRUE(wallet.getTransaction(deposit.creatingTransactionId, creatingTransaction));
+  EXPECT_NE(cn::WALLET_LEGACY_UNCONFIRMED_TRANSACTION_HEIGHT, creatingTransaction.blockHeight);
+  return creatingTransaction.blockHeight;
 }
 
 TEST_F(WalletLegacyApi, initAndSave) {
@@ -2153,6 +2163,7 @@ TEST_F(WalletLegacyApi, depositReturnsCorrectDeposit) {
   const uint32_t TERM = m_currency.depositMinTerm();
   const uint64_t FEE = m_currency.minimumFeeV2();
   const uint64_t AMOUNT = m_currency.depositMinAmount();
+  const uint32_t lockHeight = aliceNode->getLastLocalBlockHeight() + 1;
 
   auto txId = alice->deposit(TERM, AMOUNT, FEE);
   WaitWalletSend(aliceWalletObserver.get());
@@ -2173,7 +2184,7 @@ TEST_F(WalletLegacyApi, depositReturnsCorrectDeposit) {
   EXPECT_EQ(cn::WALLET_LEGACY_INVALID_TRANSACTION_ID, deposit.spendingTransactionId);
   EXPECT_EQ(TERM, deposit.term);
   EXPECT_EQ(AMOUNT, deposit.amount);
-  EXPECT_EQ(m_currency.calculateInterest(deposit.amount, deposit.term, 700000), deposit.interest);
+  EXPECT_EQ(m_currency.calculateInterest(deposit.amount, deposit.term, lockHeight), deposit.interest);
 
   alice->shutdown();
 }
@@ -2187,6 +2198,7 @@ TEST_F(WalletLegacyApi, depositWithMixinReturnsCorrectDeposit) {
   const uint32_t TERM = m_currency.depositMinTerm();
   const uint64_t AMOUNT = m_currency.depositMinAmount();
   const uint64_t FEE = m_currency.minimumFeeV2();
+  const uint32_t lockHeight = aliceNode->getLastLocalBlockHeight() + 1;
 
   auto txId = alice->deposit(TERM, AMOUNT, FEE, 3);
   WaitWalletSend(aliceWalletObserver.get());
@@ -2207,7 +2219,7 @@ TEST_F(WalletLegacyApi, depositWithMixinReturnsCorrectDeposit) {
   EXPECT_EQ(cn::WALLET_LEGACY_INVALID_TRANSACTION_ID, deposit.spendingTransactionId);
   EXPECT_EQ(TERM, deposit.term);
   EXPECT_EQ(AMOUNT, deposit.amount);
-  EXPECT_EQ(m_currency.calculateInterest(deposit.amount, deposit.term, 700000), deposit.interest);
+  EXPECT_EQ(m_currency.calculateInterest(deposit.amount, deposit.term, lockHeight), deposit.interest);
 
   alice->shutdown();
 }
@@ -2235,9 +2247,11 @@ TEST_F(WalletLegacyApi, depositsRestoredAfterSerialization) {
   const uint32_t TERM1 = m_currency.depositMinTerm();
   const uint32_t TERM2 = m_currency.depositMinTerm() + 1;
 
+  const uint32_t lockHeight1 = aliceNode->getLastLocalBlockHeight() + 1;
   auto firstTx = alice->deposit(TERM1, AMOUNT1, m_currency.minimumFee());
   WaitWalletSend(aliceWalletObserver.get());
 
+  const uint32_t lockHeight2 = aliceNode->getLastLocalBlockHeight() + 1;
   auto secondTx = alice->deposit(TERM2, AMOUNT2, m_currency.minimumFee());
   WaitWalletSend(aliceWalletObserver.get());
 
@@ -2258,7 +2272,7 @@ TEST_F(WalletLegacyApi, depositsRestoredAfterSerialization) {
   EXPECT_EQ(TERM1, deposit1.term);
   EXPECT_EQ(firstTx, deposit1.creatingTransactionId);
   EXPECT_EQ(cn::WALLET_LEGACY_INVALID_TRANSACTION_ID, deposit1.spendingTransactionId);
-  EXPECT_EQ(m_currency.calculateInterest(deposit1.amount, deposit1.term, 700000), deposit1.interest);
+  EXPECT_EQ(m_currency.calculateInterest(deposit1.amount, deposit1.term, lockHeight1), deposit1.interest);
 
   cn::Deposit deposit2;
   ASSERT_TRUE(bob->getDeposit(1, deposit2));
@@ -2266,7 +2280,7 @@ TEST_F(WalletLegacyApi, depositsRestoredAfterSerialization) {
   EXPECT_EQ(TERM2, deposit2.term);
   EXPECT_EQ(secondTx, deposit2.creatingTransactionId);
   EXPECT_EQ(cn::WALLET_LEGACY_INVALID_TRANSACTION_ID, deposit2.spendingTransactionId);
-  EXPECT_EQ(m_currency.calculateInterest(deposit2.amount, deposit2.term, 700000), deposit2.interest);
+  EXPECT_EQ(m_currency.calculateInterest(deposit2.amount, deposit2.term, lockHeight2), deposit2.interest);
 
   bob->shutdown();
 }
@@ -2431,7 +2445,7 @@ TEST_F(WalletLegacyApi, depositsWithdraw) {
   auto id = makeDepositAndUnlock(AMOUNT, TERM, FEE);
 
   withdrawDeposits({id}, FEE2);
-  EXPECT_EQ(calculateTotalDepositAmount(AMOUNT, TERM, 700000) - FEE2, alice->pendingBalance());
+  EXPECT_EQ(calculateTotalDepositAmount(AMOUNT, TERM, depositCreationHeight(*alice, id)) - FEE2, alice->pendingBalance());
 
   alice->shutdown();
 }
@@ -2626,7 +2640,7 @@ TEST_F(WalletLegacyApi, depositsBalancesAfterWithdrawDeposit) {
 
   EXPECT_EQ(0, depositActual);
   EXPECT_EQ(0, alice->pendingDepositBalance());
-  EXPECT_EQ(calculateTotalDepositAmount(AMOUNT, TERM, 700000) - FEE2, pendingBalance);
+  EXPECT_EQ(calculateTotalDepositAmount(AMOUNT, TERM, depositCreationHeight(*alice, depositId)) - FEE2, pendingBalance);
   EXPECT_EQ(initialActualBalance - AMOUNT - FEE,  alice->actualBalance());
 
   alice->shutdown();
@@ -2802,7 +2816,7 @@ TEST_F(WalletLegacyApi, serializeLockedDeposit) {
   EXPECT_EQ(cn::WALLET_LEGACY_INVALID_TRANSACTION_ID, deposit.spendingTransactionId);
   EXPECT_EQ(TERM, deposit.term);
   EXPECT_EQ(AMOUNT, deposit.amount);
-  EXPECT_EQ(m_currency.calculateInterest(AMOUNT, TERM, 700000), deposit.interest);
+  EXPECT_EQ(m_currency.calculateInterest(AMOUNT, TERM, depositCreationHeight(*bob, 0)), deposit.interest);
   EXPECT_TRUE(deposit.locked);
 
   bob->shutdown();
@@ -2838,7 +2852,7 @@ TEST_F(WalletLegacyApi, serializeUnlockedDeposit) {
   EXPECT_EQ(cn::WALLET_LEGACY_INVALID_TRANSACTION_ID, deposit.spendingTransactionId);
   EXPECT_EQ(TERM, deposit.term);
   EXPECT_EQ(AMOUNT, deposit.amount);
-  EXPECT_EQ(m_currency.calculateInterest(AMOUNT, TERM, 700000), deposit.interest);
+  EXPECT_EQ(m_currency.calculateInterest(AMOUNT, TERM, depositCreationHeight(*bob, 0)), deposit.interest);
   EXPECT_FALSE(deposit.locked);
 
   bob->shutdown();
@@ -2876,7 +2890,7 @@ TEST_F(WalletLegacyApi, serializeSpentDeposit) {
   EXPECT_EQ(2, deposit.spendingTransactionId);
   EXPECT_EQ(TERM, deposit.term);
   EXPECT_EQ(AMOUNT, deposit.amount);
-  EXPECT_EQ(m_currency.calculateInterest(AMOUNT, TERM, 700000), deposit.interest);
+  EXPECT_EQ(m_currency.calculateInterest(AMOUNT, TERM, depositCreationHeight(*bob, 0)), deposit.interest);
   EXPECT_FALSE(deposit.locked);
 
   bob->shutdown();

@@ -1690,7 +1690,10 @@ bool conceal_wallet::deposit(const std::vector<std::string> &args)
       return true;
     }
 
-    if (!m_chelper.confirm_deposit(deposit_term, deposit_amount, m_testnet, m_currency, logger))
+    /* the creating block is at least the next one */
+    const uint32_t lockHeight = m_node->getLastLocalBlockHeight() + 1;
+
+    if (!m_chelper.confirm_deposit(deposit_term, deposit_amount, lockHeight, m_testnet, m_currency, logger))
     {
       logger(ERROR) << "Deposit is not being created.";
       return true;

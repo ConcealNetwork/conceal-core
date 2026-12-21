@@ -22,7 +22,7 @@ read the commit ID for `--version`, and makepkg verifies the bundle's SHA256.
 From a checkout of the commit you want, as a normal user:
 
 ```bash
-sudo pacman -S --needed base-devel git cmake boost unbound
+sudo pacman -Syu --needed base-devel git cmake boost unbound
 
 commit=$(git rev-parse HEAD)
 work=$(mktemp -d)
@@ -42,6 +42,39 @@ cd "$work" && makepkg
 
 Install the result with `sudo pacman -U ./conceal-core-*.pkg.tar.zst`. This
 local build uses `pkgrel=0`. The Omarchy and AUR recipe below keeps `pkgrel=1`.
+
+### If `unbound` 404s or OpenSSL blocks the upgrade
+
+Official Arch moved `openssl` to 4.x and keeps SONAME 3 in `openssl-3`.
+Omarchy `stable-mirror` can be mid-sync: a DB entry for `unbound` with a
+missing package file, or a transaction that pulls `openssl` 4.x while
+installed packages still require `libcrypto.so=3-64`.
+
+Do not force OpenSSL with `--nodeps`. Do not drop `unbound` from the
+PKGBUILD for Omarchy; shared linking is what lets the user's own `unbound`
+match that machine's OpenSSL.
+
+Diagnose:
+
+```bash
+pacman -Q openssl openssl-3 unbound 2>&1
+pacman -Si openssl openssl-3 unbound 2>&1 | grep -E '^(Name|Version|Provides|Depends|Repository|Download)'
+```
+
+Then run a full upgrade so OpenSSL 4, `openssl-3`, and rebuilt dependents
+land in one transaction:
+
+```bash
+sudo pacman -Syu
+sudo pacman -S --needed unbound
+```
+
+If `stable-mirror.omarchy.org` still 404s or the OpenSSL transaction stays
+inconsistent, move to an Omarchy channel whose Arch snapshot already has
+OpenSSL 4 (rc/edge, or a stable release that includes that move), then
+retry the two commands above. Mixing official Arch package DBs with an
+Omarchy-only mirror list without a full consistent upgrade causes the same
+SONAME break.
 
 ## Omarchy submission
 
@@ -91,7 +124,7 @@ Neither wants a date in the version.
 # Maintainer: Conceal Network <ccx@conceal.network>
 
 pkgname=conceal-core
-pkgver=6.7.7
+pkgver=6.8.0
 pkgrel=1
 pkgdesc='Conceal Network command-line node and wallets (conceal-daemon, conceal-wallet, conceal-walletd, conceal-optimizer)'
 arch=('x86_64')
@@ -131,7 +164,7 @@ package() {
 ```
 
 `arch=('x86_64')` only: the build needs AES-NI (`-maes`), so Omarchy's CI
-does not build aarch64. This recipe targets the `6.7.7` tag. 6.7.6 was the
+does not build aarch64. This recipe targets the `6.8.0` tag. 6.7.6 was the
 first release with the `conceal-*` binary names (docs/binary-naming.md). The
 `6.7.5` tag still builds `conceald`, `concealwallet`, `walletd`, and
 `optimizer`, so a `6.7.5` recipe must use the old names in its install loop.
@@ -146,7 +179,7 @@ first release with the `conceal-*` binary names (docs/binary-naming.md). The
 ```
 
 The `github` watch reads GitHub Releases. The pattern has no `v` because
-upstream tags look like `6.7.7`, and it must match the whole tag.
+upstream tags look like `6.8.0`, and it must match the whole tag.
 
 ### 4. Fill the checksum
 
@@ -184,8 +217,8 @@ bin/build --package conceal-core
 The package is written, unsigned, to `build-output/edge/x86_64/`. Copy it to
 the Omarchy VM and run the developer test from
 [docs/packaging.md](../../docs/packaging.md): `sha256sum`,
-`sudo pacman -U`, and the `--version` checks. The commit must be the `6.7.7`
-tag's commit, from `git rev-parse 6.7.7^{commit}`. Then remove it.
+`sudo pacman -U`, and the `--version` checks. The commit must be the `6.8.0`
+tag's commit, from `git rev-parse 6.8.0^{commit}`. Then remove it.
 
 On Arch or Omarchy, also check the upstream watch:
 
@@ -199,7 +232,7 @@ Expect `"status": "skipped"` with `"reason": "already current"`.
 
 ```bash
 git add pkgbuilds/conceal-core
-git commit -m "Add conceal-core 6.7.7"
+git commit -m "Add conceal-core 6.8.0"
 git push -u origin add-conceal-core
 gh pr create --repo omacom/omarchy-pkgs --base master --fill --web
 ```

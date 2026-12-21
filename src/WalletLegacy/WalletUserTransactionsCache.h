@@ -118,6 +118,7 @@ private:
                              TransactionId creatingTransactionId,
                              const Currency& currency, uint32_t height);
   std::vector<DepositId> processSpentDeposits(TransactionId spendingTransactionId, const std::vector<TransactionOutputInformation>& spentDepositOutputs);
+  std::vector<DepositId> confirmCreatedDeposits(const WalletLegacyTransaction& transaction, uint32_t blockHeight, const Currency& currency);
   DepositId getDepositId(const crypto::Hash& creatingTransactionHash, uint32_t outputInTransaction);
 
   std::vector<DepositId> getDepositIdsBySpendingTransaction(TransactionId transactionId);

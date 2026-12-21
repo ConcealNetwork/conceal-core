@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 #include <boost/utility.hpp>
@@ -26,6 +27,10 @@ namespace cn
   {
   public:
     static const std::vector<uint64_t> PRETTY_AMOUNTS;
+
+    /* Withdrawal side: given a withdrawal vin (type 03 MultisignatureInput), yields the height of the
+       block holding the deposit transaction whose type 03 vout it spends. */
+    typedef std::function<bool(const MultisignatureInput &, uint32_t &)> DepositHeightLookup;
 
     uint64_t maxBlockHeight() const { return m_maxBlockHeight; }
     size_t maxBlockBlobSize() const { return m_maxBlockBlobSize; }
@@ -118,6 +123,7 @@ namespace cn
 
     uint32_t depositHeightV3() const { return m_depositHeightV3; }
     uint32_t depositHeightV4() const { return m_depositHeightV4; }
+    uint64_t depositHeightV5() const { return m_depositHeightV5; }
 
     size_t maxBlockSizeInitial() const { return m_maxBlockSizeInitial; }
     uint64_t maxBlockSizeGrowthSpeedNumerator() const { return m_maxBlockSizeGrowthSpeedNumerator; }
@@ -133,6 +139,12 @@ namespace cn
     uint64_t mempoolTxBlobBytesLimit() const { return m_mempoolTxBlobBytesLimit; }
 
     uint64_t upgradeHeight(uint8_t majorVersion) const;
+    uint64_t upgradeHeightV9() const { return m_upgradeHeightV9; }
+    bool isUpgradeV9Active(uint64_t height) const { return height >= m_upgradeHeightV9; }
+    /* Coinbase lines the block's fee sum takes, split as constructMinerTx splits the reward. */
+    size_t coinbaseFeeOutputCount(uint64_t feeSum) const;
+    /* A penalized reward this large may need more than MAX_COINBASE_OUTPUTS lines. */
+    static bool penaltyCanSpreadFeeSum(uint64_t feeSum) { return feeSum >= MAX_PRETTY_COINBASE_REWARD - MAX_BLOCK_REWARD; }
     unsigned int upgradeVotingThreshold() const { return m_upgradeVotingThreshold; }
     uint32_t upgradeVotingWindow() const { return m_upgradeVotingWindow; }
     uint32_t upgradeWindow() const { return m_upgradeWindow; }
@@ -161,12 +173,35 @@ namespace cn
     uint64_t calculateInterest(uint64_t amount, uint32_t term, uint32_t lockHeight) const;
     uint64_t calculateInterestV2(uint64_t amount, uint32_t term) const;
     uint64_t calculateInterestV3(uint64_t amount, uint32_t term) const;
-    uint64_t getInterestForInput(const MultisignatureInput &input, uint32_t height) const;
-    uint64_t calculateTotalTransactionInterest(const Transaction &tx, uint32_t height) const;
-    uint64_t getTransactionInputAmount(const TransactionInput &in, uint32_t height) const;
-    uint64_t getTransactionAllInputsAmount(const Transaction &tx, uint32_t height) const;
-    bool getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height) const;
-    uint64_t getTransactionFee(const Transaction &tx, uint32_t height) const;
+    uint64_t calculateInterestV4(uint64_t amount, uint32_t months) const;
+    /* From V9 the interest frame is the deposit's creation height when depositHeight resolves it;
+       otherwise it is height - term. Consensus callers must pass depositHeight. */
+    uint64_t getInterestForInput(const MultisignatureInput &input, uint32_t height,
+                                 const DepositHeightLookup &depositHeight) const;
+    uint64_t calculateTotalTransactionInterest(const Transaction &tx, uint32_t height,
+                                               const DepositHeightLookup &depositHeight) const;
+    uint64_t getTransactionInputAmount(const TransactionInput &in, uint32_t height,
+                                       const DepositHeightLookup &depositHeight) const;
+    uint64_t getTransactionAllInputsAmount(const Transaction &tx, uint32_t height,
+                                           const DepositHeightLookup &depositHeight) const;
+    bool getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height,
+                           const DepositHeightLookup &depositHeight) const;
+    uint64_t getTransactionFee(const Transaction &tx, uint32_t height,
+                               const DepositHeightLookup &depositHeight) const;
+    enum class TermZeroMultisigUnlockStatus
+    {
+      Valid,
+      NotYetUnlocked,
+      InvalidTimestampUnlock
+    };
+
+    static bool isTermZeroMultisigSpend(const Transaction &tx);
+    static bool hasTermZeroMultisigInput(const Transaction &tx);
+    static bool hasDuplicateMultisignatureKeys(const MultisignatureOutput &output);
+    TermZeroMultisigUnlockStatus checkTermZeroMultisigUnlock(const Transaction &tx, uint64_t blockHeight) const;
+    bool checkMultisignatureOutputs(const Transaction &tx, uint32_t height, std::string *error = nullptr) const;
+    bool isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut,
+                               const DepositHeightLookup &depositHeight) const;
     size_t maxBlockCumulativeSize(uint64_t height) const;
 
     bool constructMinerTx(uint32_t height, size_t medianSize, uint64_t alreadyGeneratedCoins, size_t currentBlockSize,
@@ -209,6 +244,8 @@ namespace cn
 
     bool generateGenesisBlock();
     uint64_t baseRewardFunction(uint64_t alreadyGeneratedCoins, uint32_t height) const;
+    /* Interest formula for a lock height before V9: v3, v2, or legacy, chosen from the term. */
+    uint64_t calculateInterestPreV9(uint64_t amount, uint32_t term, uint32_t lockHeight) const;
 
     uint64_t m_maxBlockHeight;
     size_t m_maxBlockBlobSize;
@@ -258,6 +295,7 @@ namespace cn
 
     uint32_t m_depositHeightV3;
     uint32_t m_depositHeightV4;
+    uint64_t m_depositHeightV5;
 
     uint32_t m_blockWithMissingInterest;
 
@@ -279,6 +317,7 @@ namespace cn
     uint64_t m_upgradeHeightV6;
     uint64_t m_upgradeHeightV7;
     uint64_t m_upgradeHeightV8;
+    uint64_t m_upgradeHeightV9;
 
     unsigned int m_upgradeVotingThreshold;
     uint32_t m_upgradeVotingWindow;
@@ -508,6 +547,11 @@ namespace cn
       m_currency.m_depositHeightV4 = val;
       return *this;
     }
+    CurrencyBuilder &depositHeightV5(uint64_t val)
+    {
+      m_currency.m_depositHeightV5 = val;
+      return *this;
+    }
 
     CurrencyBuilder &blockWithMissingInterest(uint32_t val)
     {
@@ -593,6 +637,11 @@ namespace cn
       m_currency.m_upgradeHeightV8 = val;
       return *this;
     }
+    CurrencyBuilder &upgradeHeightV9(uint64_t val)
+    {
+      m_currency.m_upgradeHeightV9 = val;
+      return *this;
+    }
 
     CurrencyBuilder &upgradeVotingThreshold(unsigned int val);
     CurrencyBuilder &upgradeVotingWindow(uint32_t val)
@@ -666,6 +715,7 @@ namespace cn
 
         depositHeightV3(parameters::TESTNET_DEPOSIT_HEIGHT_V3);
         depositHeightV4(parameters::TESTNET_DEPOSIT_HEIGHT_V4);
+        depositHeightV5(parameters::TESTNET_DEPOSIT_HEIGHT_V5);
 
         blockWithMissingInterest(parameters::TESTNET_BLOCK_WITH_MISSING_INTEREST);
 
@@ -674,6 +724,7 @@ namespace cn
         upgradeHeightV6(parameters::TESTNET_UPGRADE_HEIGHT_V6);
         upgradeHeightV7(parameters::TESTNET_UPGRADE_HEIGHT_V7);
         upgradeHeightV8(parameters::TESTNET_UPGRADE_HEIGHT_V8);
+        upgradeHeightV9(parameters::TESTNET_UPGRADE_HEIGHT_V9);
       }
       return *this;
     }
@@ -687,9 +738,11 @@ namespace cn
   private:
     const Currency &m_currency;
     uint32_t m_height;
+    const Currency::DepositHeightLookup &m_depositHeight;
 
   public:
-    input_amount_visitor(const Currency &currency, uint32_t height) : m_currency(currency), m_height(height) {}
+    input_amount_visitor(const Currency &currency, uint32_t height, const Currency::DepositHeightLookup &depositHeight)
+        : m_currency(currency), m_height(height), m_depositHeight(depositHeight) {}
     uint64_t operator()(const BaseInput &) const { return 0; }
     uint64_t operator()(const KeyInput &keyInput) const
     {
@@ -703,7 +756,7 @@ namespace cn
       }
       else
       {
-        return multisignatureInput.amount + m_currency.getInterestForInput(multisignatureInput, m_height);
+        return multisignatureInput.amount + m_currency.getInterestForInput(multisignatureInput, m_height, m_depositHeight);
       }
     }
   };

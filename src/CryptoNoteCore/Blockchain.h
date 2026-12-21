@@ -9,6 +9,8 @@
 #pragma once
 
 #include <atomic>
+#include <unordered_map>
+#include <vector>
 
 #include <parallel_hashmap/phmap.h>
 
@@ -60,6 +62,9 @@ namespace cn
     bool checkTransactionInputs(const cn::Transaction &tx, BlockInfo &maxUsedBlock, BlockInfo &lastFailed) override;
     bool haveSpentKeyImages(const cn::Transaction &tx) override;
     bool checkTransactionSize(size_t blobSize) override;
+    bool getDepositCreationHeight(const MultisignatureInput &input, uint32_t &height) override;
+
+    Currency::DepositHeightLookup depositHeightLookup();
 
     bool init() { return init(tools::getDefaultDataDirectory(), true, m_testnet); }
     bool init(const std::string &config_folder, bool load_existing, bool testnet);
@@ -107,7 +112,7 @@ namespace cn
     bool getBackwardBlocksSize(size_t from_height, std::vector<size_t> &sz, size_t count);
     bool getTransactionOutputGlobalIndexes(const crypto::Hash &tx_id, std::vector<uint32_t> &indexs);
     bool get_out_by_msig_gindex(uint64_t amount, uint64_t gindex, MultisignatureOutput &out);
-    bool checkTransactionInputs(const Transaction &tx, uint32_t &pmax_used_block_height, crypto::Hash &max_used_block_id, BlockInfo *tail = nullptr);
+    bool checkTransactionInputs(const Transaction &tx, uint32_t &pmax_used_block_height, crypto::Hash &max_used_block_id, BlockInfo *tail = nullptr, bool *isNotYetUnlocked = nullptr);
     uint64_t getCurrentCumulativeBlocksizeLimit() const;
     uint64_t blockDifficulty(size_t i);
     bool getBlockContainingTransaction(const crypto::Hash &txId, crypto::Hash &blockId, uint32_t &blockHeight);
@@ -219,6 +224,10 @@ namespace cn
     bool rollbackBlockchainTo(uint32_t height);
     bool have_tx_keyimg_as_spent(const crypto::KeyImage &key_im);
 
+    void setAltTxCacheMaxBytes(size_t maxBytes);
+    size_t altTxCacheBytes() const;
+    size_t altTxCacheCount() const;
+
   private:
     bool m_testnet = false;
     struct MultisignatureOutputUsage
@@ -267,6 +276,13 @@ namespace cn
       }
     };
 
+    struct AltTxCacheEntry
+    {
+      Transaction tx;
+      size_t blobSize = 0;
+      uint32_t refCount = 0;
+    };
+
     using key_images_container = parallel_flat_hash_map<crypto::KeyImage, uint32_t>;
     using blocks_ext_by_hash = parallel_flat_hash_map<crypto::Hash, BlockEntry>;
     using outputs_container = parallel_flat_hash_map<uint64_t, std::vector<std::pair<TransactionIndex, uint16_t>>>; //crypto::Hash - tx hash, size_t - index of out in transaction
@@ -281,6 +297,12 @@ namespace cn
     key_images_container m_spent_keys;
     size_t m_current_block_cumul_sz_limit = 0;
     blocks_ext_by_hash m_alternative_chains; // crypto::Hash -> block_extended_info
+    // Transactions referenced by alternative blocks, kept so a competing chain stays
+    // switchable after its transactions leave the pool. Data availability only.
+    std::unordered_map<crypto::Hash, AltTxCacheEntry> m_altTxCache;
+    std::unordered_map<crypto::Hash, std::vector<crypto::Hash>> m_altBlockCachedTxs;
+    size_t m_altTxCacheBytes = 0;
+    size_t m_altTxCacheMaxBytes = static_cast<size_t>(parameters::CRYPTONOTE_MEMPOOL_TX_BLOB_BYTES_LIMIT);
     outputs_container m_outputs;
 
     std::string m_config_folder;
@@ -320,6 +342,9 @@ namespace cn
 
     bool switch_to_alternative_blockchain(const std::list<crypto::Hash> &alt_chain, bool discard_disconnected_chain);
     bool handle_alternative_block(const Block &b, const crypto::Hash &id, block_verification_context &bvc, bool sendNewAlternativeBlockMessage = true);
+    void cacheAlternativeBlockTransactions(const crypto::Hash &blockId, const Block &block);
+    void eraseAlternativeBlock(const crypto::Hash &blockId);
+    bool resolveAltBlockTransactions(const Block &block, const std::unordered_map<crypto::Hash, Transaction> &displacedTxs, std::vector<Transaction> &transactions);
     difficulty_type get_next_difficulty_for_alternative_chain(const std::list<crypto::Hash> &alt_chain, const BlockEntry &bei);
     void pushToDepositIndex(const BlockEntry &block, uint64_t interest);
     bool prevalidate_miner_transaction(const Block &b, uint32_t height) const;
@@ -339,8 +364,8 @@ namespace cn
     bool getBlockCumulativeSize(const Block &block, size_t &cumulativeSize);
     bool update_next_comulative_size_limit();
     bool check_tx_input(const KeyInput &txin, const crypto::Hash &tx_prefix_hash, const std::vector<crypto::Signature> &sig, uint32_t *pmax_related_block_height = nullptr);
-    bool checkTransactionInputs(const Transaction &tx, const crypto::Hash &tx_prefix_hash, uint32_t *pmax_used_block_height = nullptr);
-    bool checkTransactionInputs(const Transaction &tx, uint32_t *pmax_used_block_height = nullptr);
+    bool checkTransactionInputs(const Transaction &tx, const crypto::Hash &tx_prefix_hash, uint32_t *pmax_used_block_height = nullptr, bool *isNotYetUnlocked = nullptr);
+    bool checkTransactionInputs(const Transaction &tx, uint32_t *pmax_used_block_height = nullptr, bool *isNotYetUnlocked = nullptr);
 
     const TransactionEntry &transactionByIndex(TransactionIndex index);
     bool pushBlock(const Block &blockData, const crypto::Hash &id, block_verification_context &bvc, uint32_t height);
@@ -450,13 +475,19 @@ namespace cn
         return false;
       }
 
+      if (m_currency.isUpgradeV9Active(m_height) && !is_valid_decomposed_amount(m_amount))
+      {
+        m_error = "output with invalid decomposed amount";
+        return false;
+      }
+
       return true;
     }
     bool operator()(const MultisignatureOutput &out) const
     {
       if (m_tx.version < TRANSACTION_VERSION_2)
       {
-        m_error = "contains multisignature output but have version " + m_tx.version;
+        m_error = "contains multisignature output but have version " + std::to_string(m_tx.version);
         return false;
       }
 

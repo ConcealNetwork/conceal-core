@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.5)
 
 include(CheckCXXCompilerFlag)
-set(VERSION "6.7.7")
-set(VERSION_BUILD_NO "Trebopala")
+set(VERSION "6.8.0")
+set(VERSION_BUILD_NO "Bandua")
 # Packaged from main commits
 set(COMMIT 5f6de8b)
 set(REFS " (HEAD -> master)")

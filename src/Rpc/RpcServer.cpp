@@ -436,7 +436,7 @@ bool RpcServer::fill_f_block_details_response(const crypto::Hash &hash, f_block_
     uint64_t amount_out = get_outs_money_amount(tx);
 
     transaction_short.hash = common::podToHex(getObjectHash(tx));
-    transaction_short.fee = m_core.currency().getTransactionFee(tx, block.height);
+    transaction_short.fee = m_core.currency().getTransactionFee(tx, block.height, m_core.depositHeightLookup());
     transaction_short.amount_out = amount_out;
     transaction_short.size = getObjectBinarySize(tx);
     block.transactions.push_back(transaction_short);
@@ -550,7 +550,7 @@ bool RpcServer::on_get_txs_with_output_global_indexes(const COMMAND_RPC_GET_TRAN
           e.timestamp = blk.timestamp;
           e.transaction = *static_cast<const TransactionPrefix*>(&txi.first);
           e.output_indexes = txi.second;
-          e.fee = m_core.currency().getTransactionFee(txi.first, height);
+          e.fee = m_core.currency().getTransactionFee(txi.first, height, m_core.depositHeightLookup());
         }
       }
 
@@ -1316,7 +1316,7 @@ bool RpcServer::f_on_transaction_json(const F_COMMAND_RPC_GET_TRANSACTION_DETAIL
   uint64_t amount_out = get_outs_money_amount(res.tx);
 
   res.txDetails.hash = common::podToHex(getObjectHash(res.tx));
-  res.txDetails.fee = m_core.currency().getTransactionFee(res.tx, res.block.height);
+  res.txDetails.fee = m_core.currency().getTransactionFee(res.tx, res.block.height, m_core.depositHeightLookup());
   res.txDetails.amount_out = amount_out;
   res.txDetails.size = getObjectBinarySize(res.tx);
 
@@ -1359,7 +1359,7 @@ bool RpcServer::f_on_transactions_pool_json(const F_COMMAND_RPC_GET_POOL::reques
         uint64_t amount_out = getOutputAmount(tx);
 
         transaction_short.hash = common::podToHex(getObjectHash(tx));
-        transaction_short.fee = m_core.currency().getTransactionFee(tx, height);
+        transaction_short.fee = m_core.currency().getTransactionFee(tx, height, m_core.depositHeightLookup());
         transaction_short.amount_out = amount_out;
         transaction_short.size = getObjectBinarySize(tx);
         res.transactions.push_back(transaction_short);

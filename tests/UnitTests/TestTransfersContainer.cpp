@@ -13,6 +13,7 @@
 #include "CryptoNoteCore/TransactionApi.h"
 #include "Logging/ConsoleLogger.h"
 #include "Transfers/TransfersContainer.h"
+#include "Wallet/WalletUtils.h"
 
 #include "TransactionApiHelpers.h"
 
@@ -1552,4 +1553,42 @@ TEST_F(TransfersContainer_depositBalance, transactionUnlockTimeGreaterThenDeposi
 
   EXPECT_EQ(0, container.balance(ITransfersContainer::IncludeAllUnlocked));
   EXPECT_EQ(TEST_OUTPUT_AMOUNT, container.balance(ITransfersContainer::IncludeTypeAll | ITransfersContainer::IncludeStateLocked));
+}
+
+//---------------------------------------------------------------------------
+// calculateDepositsAmount
+//---------------------------------------------------------------------------
+class TransfersContainer_depositsAmount : public TransfersContainerTest {
+protected:
+  void addDeposit(uint32_t height, uint64_t amount, uint32_t term) {
+    auto tx = createTransaction();
+    std::vector<TransactionOutputInformationIn> outputs = { addDepositOutput(*tx, amount, term, height) };
+    EXPECT_TRUE(container.addTransaction(blockInfo(height), *tx, outputs, {}, nullptr));
+  }
+};
+
+TEST_F(TransfersContainer_depositsAmount, unconfirmedDepositPricedAtGivenHeightAndUnknownTransactionSkipped) {
+  const uint64_t amount = 1000000000;
+  const uint32_t term = currency.depositMinTermV3();
+  const uint32_t confirmedHeight = currency.depositHeightV3() + 1;
+  const uint32_t unconfirmedLockHeight = confirmedHeight + 10;
+  addDeposit(confirmedHeight, amount, term);
+  addDeposit(WALLET_LEGACY_UNCONFIRMED_TRANSACTION_HEIGHT, amount, term);
+
+  std::vector<TransactionOutputInformation> transfers;
+  container.getOutputs(transfers, ITransfersContainer::IncludeTypeDeposit | ITransfersContainer::IncludeStateAll);
+  ASSERT_EQ(2u, transfers.size());
+
+  const uint64_t unconfirmedInterest = currency.calculateInterest(amount, term, unconfirmedLockHeight);
+  ASSERT_GT(unconfirmedInterest, 0u);
+  ASSERT_EQ(0u, currency.calculateInterest(amount, term, WALLET_UNCONFIRMED_TRANSACTION_HEIGHT));
+  const uint64_t expected = 2 * amount + currency.calculateInterest(amount, term, confirmedHeight) + unconfirmedInterest;
+  EXPECT_EQ(expected, calculateDepositsAmount(transfers, currency, container, unconfirmedLockHeight));
+
+  // An output whose transaction the container does not know is left out, and the others keep their own heights.
+  TransactionOutputInformation unknown = transfers.front();
+  unknown.transactionHash = crypto::Hash();
+  unknown.transactionHash.data[0] = 0xab;
+  transfers.insert(transfers.begin(), unknown);
+  EXPECT_EQ(expected, calculateDepositsAmount(transfers, currency, container, unconfirmedLockHeight));
 }

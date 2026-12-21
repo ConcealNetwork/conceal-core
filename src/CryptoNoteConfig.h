@@ -76,6 +76,7 @@ namespace cn
 		const uint64_t DEPOSIT_MIN_TOTAL_RATE_FACTOR = 0;	 /* constant rate */
 		const uint64_t DEPOSIT_MAX_TOTAL_RATE = 4;			 /* legacy deposits */
 		const uint32_t DEPOSIT_HEIGHT_V4 = 1162162;			 /* enforce deposit terms */
+		const uint64_t DEPOSIT_HEIGHT_V5 = 7883456;			 /* deposits locked at or above this height earn no interest */
 		const uint32_t BLOCK_WITH_MISSING_INTEREST = 425799; /*  */
 
 		static_assert(DEPOSIT_MIN_TERM > 0, "Bad DEPOSIT_MIN_TERM");
@@ -113,6 +114,7 @@ namespace cn
 		const uint64_t UPGRADE_HEIGHT_V6 = 104200;	  /* LWMA3 */
 		const uint64_t UPGRADE_HEIGHT_V7 = 195765;	  /* Cryptoight Conceal */
 		const uint64_t UPGRADE_HEIGHT_V8 = 661300;	  /* LWMA1, CN-GPU, Halving */
+		const uint64_t UPGRADE_HEIGHT_V9 = 2250000;	  /* V9 tx/multisig/interest rules (height-only, block major v8) */
 		const unsigned UPGRADE_VOTING_THRESHOLD = 90; // percent
 		const size_t UPGRADE_VOTING_WINDOW = EXPECTED_NUMBER_OF_BLOCKS_PER_DAY;
 		const size_t UPGRADE_WINDOW = EXPECTED_NUMBER_OF_BLOCKS_PER_DAY;
@@ -126,11 +128,13 @@ namespace cn
 		const uint64_t TESTNET_UPGRADE_HEIGHT_V6 = 48;	  /* LWMA3 */
 		const uint64_t TESTNET_UPGRADE_HEIGHT_V7 = 60;	  /* Cryptoight Conceal */
 		const uint64_t TESTNET_UPGRADE_HEIGHT_V8 = 72;	  /* LWMA1, CN-GPU, Halving */
+		const uint64_t TESTNET_UPGRADE_HEIGHT_V9 = 1200000; /* V9 tx/multisig/interest rules (height-only, block major v8) */
 
 		const uint32_t TESTNET_DEPOSIT_MIN_TERM_V3 = 30;		/* testnet deposits 1 month -> 1 hour */
 		const uint32_t TESTNET_DEPOSIT_MAX_TERM_V3 = 12 * 30;	/* testnet deposits 1 year -> 12 hour */
 		const uint32_t TESTNET_DEPOSIT_HEIGHT_V3 = 60;		
 		const uint32_t TESTNET_DEPOSIT_HEIGHT_V4 = 300000;
+		const uint64_t TESTNET_DEPOSIT_HEIGHT_V5 = 7883456;
 		const uint32_t TESTNET_BLOCK_WITH_MISSING_INTEREST = 0; /* testnet is not impacted */
 
 		static_assert(0 < UPGRADE_VOTING_THRESHOLD && UPGRADE_VOTING_THRESHOLD <= 100, "Bad UPGRADE_VOTING_THRESHOLD");
@@ -150,6 +154,10 @@ namespace cn
 	const uint64_t FOUNDATION_TRUST = (UINT64_C(12000000) * parameters::COIN); // locked funds to secure network  (Consensus II)
 	const uint64_t MAX_BLOCK_REWARD = (UINT64_C(15) * parameters::COIN);	   // max reward (Consensus I)
 	const uint64_t MAX_BLOCK_REWARD_V1 = (UINT64_C(6) * parameters::COIN);
+	const size_t MAX_COINBASE_OUTPUTS = 11;
+	/* A reward below 10^11 has at most 11 decimal digits, so the size penalty cannot spread
+	   it over more than MAX_COINBASE_OUTPUTS outputs. */
+	const uint64_t MAX_PRETTY_COINBASE_REWARD = UINT64_C(100000000000);
 	const uint64_t REWARD_INCREASE_INTERVAL = (UINT64_C(21900));			   // aprox. 1 month (+ 0.25 CCX increment per month)
 
 	const char BLOCKCHAIN_DIR[] = "conceal";

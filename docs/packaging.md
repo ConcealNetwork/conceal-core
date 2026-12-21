@@ -1,7 +1,9 @@
 # Linux packages: Arch `.pkg.tar.zst` and Debian `.deb`
 
 Status: Active. Manual test builds, plus release upload on tag push (added
-2026-11-04, not yet run).
+2026-11-04, not yet run). Launchpad PPA `ppa:concealnetwork/conceal-core`
+in use since 2026-12-10 (manual signed source upload, see
+[Launchpad PPA](#launchpad-ppa)).
 Scope: native Linux packages of the Conceal Core command-line binaries.
 
 Last updated because: first version, added with the `Arch Linux package` and
@@ -27,7 +29,8 @@ attach to the GitHub Release. The earlier "manual only", "current names", and
 "proposed rename" statements are superseded below. Same day: Debian versions
 changed from `+ubuntu<release>` to `-<revision>~<codename>1` so a planned
 Launchpad PPA upload sorts below an Ubuntu archive package of the same
-upstream version. No PPA upload job exists yet. Same day: Arch test builds
+upstream version. No PPA upload job exists yet *(superseded 2026-12-10,
+see below)*. Same day: Arch test builds
 use `pkgrel=0` instead of `0.<date>`. AUR and Omarchy keep `pkgrel=1`.
 
 Last updated because: 2026-11-05 — Ubuntu 26.04 `.deb` configure failed because
@@ -66,12 +69,28 @@ into `fail-fast: false` matrix jobs in `.github/workflows/check.yml`
 targets (`10.12` Intel / `11.0` arm64), and post-`strip` ad-hoc `codesign` for
 arm64 are unchanged.
 
+Last updated because: 2026-12-10 — first Launchpad PPA release. `6.7.7-1`
+source packages for `jammy`, `noble`, and `resolute` from
+[`.github/workflows/ppa-source.yml`](../.github/workflows/ppa-source.yml)
+were signed locally and uploaded with `dput`. The "PPA planned, not
+implemented" and "source format stays `3.0 (native)`" statements are
+superseded: the workflow (added 2026-11-05) builds `3.0 (quilt)` with an
+`.orig.tar.gz`. The release procedure is under [Launchpad PPA](#launchpad-ppa).
+
+Last updated because: 2026-12-12 — `check.yml` `push` and `pull_request`
+triggers limited to `master` and `development` (push was `**`; pull_request
+had no branch filter).
+
+Last updated because: 2026-12-20 — package version examples and recipe targets
+moved from `6.7.7` to `6.8.0` for the V9 upgrade release. Historical `6.7.6`
+binary-rename and `6.7.7-1` first Launchpad PPA release notes are unchanged.
+
 ## Channels
 
 | Package | Built by | Who installs it | Distribution |
 | --- | --- | --- | --- |
 | `conceal-core-<ver>-<rel>-x86_64.pkg.tar.zst` | [`.github/workflows/archlinux.yml`](../.github/workflows/archlinux.yml) | Arch Linux and Omarchy, with `pacman -U` | Workflow artifact for testing. Later submitted to the Omarchy package repository. |
-| `conceal-core_<ver>-<rev>~jammy1_amd64.deb` | [`.github/workflows/debian.yml`](../.github/workflows/debian.yml) | Ubuntu 22.04 only | GitHub Release binary. PPA source upload planned |
+| `conceal-core_<ver>-<rev>~jammy1_amd64.deb` | [`.github/workflows/debian.yml`](../.github/workflows/debian.yml) | Ubuntu 22.04 only | GitHub Release binary. Launchpad builds the same version from the PPA source upload |
 | `conceal-core_<ver>-<rev>~noble1_amd64.deb` | same workflow | Ubuntu 24.04 only | same |
 | `conceal-core_<ver>-<rev>~resolute1_amd64.deb` | same workflow | Ubuntu 26.04 only | same |
 
@@ -88,8 +107,9 @@ arm64 are unchanged.
 - Workflow artifacts expire on GitHub's retention schedule. Manual runs are
   test builds, not a pacman or apt repository and not a published release.
 - The `.deb` files are not submitted to the Debian or Ubuntu archives, and
-  are not part of Omarchy. A Launchpad PPA is planned; it takes a source
-  upload, not these binaries (see Versions below).
+  are not part of Omarchy. The Launchpad PPA takes a signed source upload,
+  not these binaries, and builds its own `.deb` files
+  (see [Launchpad PPA](#launchpad-ppa)).
 - The tag-triggered Ubuntu (22.04, 24.04, and since 2026-11-04 26.04 as
   `ccx-cli-ubuntu-2604`), Windows, and macOS release workflows ship the same
   four binaries in their archives. `macOS.yml` builds two archives from a
@@ -247,6 +267,23 @@ linked `libboost_filesystem` and `libboost_program_options` from Boost 1.92.
 The `unbound` dependency was added on 2026-12-08 with slice 2.94. `pacman -U`
 installs missing dependencies from the configured repositories.
 
+As of 2026-12-01, official Arch `core/openssl` is 4.x (`libcrypto.so=4-64`,
+`libssl.so=4-64`). The compat package `openssl-3` provides the SONAME 3
+libraries for packages not yet rebuilt. Current `extra/unbound` depends on
+OpenSSL 4. Keep the Arch package on shared `unbound` (do not static-link for
+this packaging path): the daemon only `DT_NEEDED`s `libunbound`, so at
+install time the user's repo supplies an `unbound` built for that machine's
+OpenSSL. Omarchy channels can lag or partially sync during that move; a 404
+for `unbound` or a transaction that upgrades `openssl` to 4.x while leaving
+`curl`/`pacman`/etc. on SONAME 3 is a mirror or channel problem, not a
+PKGBUILD bug. Fix with a full consistent `pacman -Syu` that also installs
+`openssl-3` when needed, or switch to a channel whose mirror has OpenSSL 4
+and the rebuilt dependents together. See [package/arch/README.md](../package/arch/README.md).
+
+Last updated 2026-12-12 because Arch OpenSSL 4 / Omarchy mirror sync broke
+local `unbound` installs; the Arch workflow digests and pacman provision
+steps were refreshed the same day.
+
 ### Debian and Ubuntu
 
 The build installs the prerequisite set from [README.md](../README.md) and
@@ -295,46 +332,30 @@ version, so versions stay ordered.
 
 | Build | Arch | Debian |
 | --- | --- | --- |
-| Manual test build | `6.7.7-0` | `6.7.7-0~<codename>1` |
-| Tag release package | `6.7.7-1` | `6.7.7-1~<codename>1` |
+| Manual test build | `6.8.0-0` | `6.8.0-0~<codename>1` |
+| Tag release package | `6.8.0-1` | `6.8.0-1~<codename>1` |
 
 `<codename>` comes from `/etc/os-release`: `jammy` (22.04), `noble` (24.04),
 `resolute` (26.04). A 22.04 release file is
-`conceal-core_6.7.7-1~jammy1_amd64.deb`.
+`conceal-core_6.8.0-1~jammy1_amd64.deb`.
 
 - Arch test builds use `pkgrel=0`, so the file is
-  `conceal-core-6.7.7-0-x86_64.pkg.tar.zst`. The date stamp is gone
+  `conceal-core-6.8.0-0-x86_64.pkg.tar.zst`. The date stamp is gone
   (2026-11-04): AUR and Omarchy do not use one, and their recipes stay at
-  `pkgrel=1` (`package/arch/README.md`). Two test builds share `6.7.7-0`;
+  `pkgrel=1` (`package/arch/README.md`). Two test builds share `6.8.0-0`;
   `pacman -U` reinstalls that version. `pkgrel=1` upgrades `pkgrel=0`.
 - Debian test builds carry no date. Two test builds of the same upstream
-  version share `6.7.7-0~<codename>1`: install the second with
+  version share `6.8.0-0~<codename>1`: install the second with
   `sudo apt install --reinstall ./conceal-core_*_amd64.deb`.
-- Revision `1` sorts above revision `0`, so `6.7.7-1~jammy1` upgrades
-  `6.7.7-0~jammy1`. Checked with `dpkg --compare-versions` on 2026-11-04
+- Revision `1` sorts above revision `0`, so `6.8.0-1~jammy1` upgrades
+  `6.8.0-0~jammy1`. Checked with `dpkg --compare-versions` on 2026-11-04
   (same ordering for any `X.Y.Z`):
   `6.7.6-0~jammy1` < `6.7.6-1~jammy1` < `6.7.6-1~jammy2`, and
   `6.7.6-1~jammy1` < `6.7.6-1~noble1` < `6.7.6-1~resolute1`.
 - `+ubuntu22.04` (used earlier the same day) is superseded. `+` sorts after a
   plain revision, so that package would look newer than an Ubuntu archive
-  package `6.7.7-1` and block it. `~` sorts before, which is what a PPA
+  package `6.8.0-1` and block it. `~` sorts before, which is what a PPA
   wants. Launchpad does not require a date in the version.
-
-### Launchpad PPA (planned, not implemented)
-
-The version above is the PPA form. The upload is not built yet.
-
-- A PPA accepts a source package (`.dsc` via `dput`), then Launchpad compiles
-  the binary. The `.deb` attached to the GitHub Release cannot be uploaded.
-- One version per Ubuntu series: `6.7.7-1~jammy1`, `6.7.7-1~noble1`,
-  `6.7.7-1~resolute1`. The changelog distribution is that codename, which the
-  workflow already writes.
-- The final digit is the upload count. Launchpad rejects a repeated version,
-  so a rebuild of the same upstream version must become `~jammy2`. The
-  workflow always writes `1`.
-- Source format stays `3.0 (native)`. `dpkg-source` 1.21.1 builds
-  `6.7.7-1~jammy1` in that format (checked 2026-11-04 for the same shape).
-  `3.0 (quilt)` needs an upstream tarball that this workflow does not produce.
 - Upgrade replaces the files in `/usr/bin` only.
 - Uninstall removes the packaged files only. Wallets and blockchain data under
   the default data directory, `~/.conceal`, are never touched by installation,
@@ -350,6 +371,146 @@ sudo pacman -R conceal-core                   # uninstall
 sudo apt install ./conceal-core_*_amd64.deb   # install or upgrade
 sudo apt remove conceal-core                  # uninstall
 ```
+
+### Launchpad PPA
+
+Status: in use. First release `6.7.7-1` for `jammy`, `noble`, and
+`resolute`, uploaded 2026-12-10. Launchpad build results for that upload:
+TODO, record from the PPA build page.
+
+Users install from it with:
+
+```bash
+sudo add-apt-repository ppa:concealnetwork/conceal-core
+sudo apt update
+sudo apt install conceal-core
+```
+
+How it fits together:
+
+- A PPA accepts a signed source package (`.dsc` and `_source.changes` via
+  `dput`), then Launchpad compiles the binary on its own builders. The
+  `.deb` attached to the GitHub Release cannot be uploaded.
+- [`.github/workflows/ppa-source.yml`](../.github/workflows/ppa-source.yml)
+  (`workflow_dispatch` only) prepares one **unsigned** source package per
+  series. It never signs and never contacts Launchpad. Signing and upload
+  stay on the operator's machine, so no Launchpad or GPG secret is stored
+  in GitHub.
+- Source format is `3.0 (quilt)` (`package/deb/source/format`). The workflow
+  exports the commit with `git archive`, stamps the exported
+  `CMakeLists.txt` with the short commit (the checkout is not modified), and
+  writes `conceal-core_<ver>.orig.tar.gz` with fixed mtime, owner, and gzip
+  header. The tarball is byte-identical for all three series of one commit,
+  which Launchpad requires when the same `.orig.tar.gz` is uploaded again.
+  *(Supersedes the 2026-11-04 note that the source format stays
+  `3.0 (native)`.)*
+- The revision comes from the git ref the run starts from, not from an
+  input. A branch gives `0` (`6.8.0-0~jammy1`, test). A tag equal to CMake
+  `VERSION` (`6.8.0` or `v6.8.0`) gives `1` (`6.8.0-1~jammy1`, release). A
+  tag that does not match fails the run.
+- One version per Ubuntu series: `6.8.0-1~jammy1`, `6.8.0-1~noble1`,
+  `6.8.0-1~resolute1`. The changelog distribution is that codename.
+- The final digit is the upload count. Launchpad rejects a repeated version,
+  so a rebuild of the same upstream version must become `~jammy2`. The
+  workflow always writes `1`, so that rebuild is a local edit of
+  `debian/changelog` followed by `dpkg-buildpackage -S`.
+- Launchpad keeps the first `conceal-core_<ver>.orig.tar.gz` uploaded to a
+  PPA. A later upload of the same upstream version with a different tarball
+  (for example a revision `0` test from another commit, then a release from
+  the tag) is rejected. Send test uploads to a separate test PPA, or do not
+  upload them.
+- Artifacts: `conceal-core-ppa-source-<series>`, each holding the
+  `.orig.tar.gz`, `.debian.tar.xz`, `.dsc`, `_source.changes`,
+  `_source.buildinfo`, `SHA256SUMS`, and `README.txt` (version, series,
+  commit).
+
+#### Release procedure
+
+Checked end to end on 2026-12-10 for `6.7.7-1`.
+
+One-time prerequisites: upload rights to the `concealnetwork` Launchpad
+team; a GPG signing key published to `keyserver.ubuntu.com` and confirmed
+on the uploader's Launchpad account; `sudo apt install devscripts dput`.
+
+1. Confirm the release tag exists upstream and matches CMake `VERSION`:
+
+   ```bash
+   git ls-remote upstream refs/tags/<ver>
+   ```
+
+2. Run the workflow from the tag. In the web UI this is **Run workflow** >
+   **Use workflow from** > **Tags** > `<ver>`.
+
+   ```bash
+   gh workflow run ppa-source.yml -R ConcealNetwork/conceal-core --ref <ver>
+   gh run watch <run-id> -R ConcealNetwork/conceal-core --exit-status
+   ```
+
+   `-R` is needed when the checkout has more than one GitHub remote.
+
+3. Download the three artifacts into an empty directory:
+
+   ```bash
+   rm -rf ppa-upload
+   gh run download <run-id> -R ConcealNetwork/conceal-core -D ppa-upload
+   cd ppa-upload
+   ```
+
+4. Verify every series before signing. Each must show matching checksums,
+   `Version: <ver>-1~<series>1` in `README.txt` and `.changes`,
+   `Distribution: <series>`, the tag's commit, a clean extract, and the same
+   SHA256 for all three `.orig.tar.gz` files:
+
+   ```bash
+   for s in jammy noble resolute; do
+     echo "=== $s ==="
+     ( cd conceal-core-ppa-source-$s &&
+       sha256sum -c --quiet SHA256SUMS && echo "checksums OK" &&
+       grep -E '^(Version|Ubuntu series|Source commit):' README.txt &&
+       grep -E '^(Version|Distribution):' conceal-core_*_source.changes &&
+       rm -rf /tmp/ccx-x-$s &&
+       dpkg-source --no-check -x conceal-core_*.dsc /tmp/ccx-x-$s >/dev/null &&
+       echo "extract OK" &&
+       head -1 /tmp/ccx-x-$s/debian/changelog )
+   done
+   sha256sum conceal-core-ppa-source-*/conceal-core_*.orig.tar.gz
+   ```
+
+5. Sign each `.changes` (this also signs the `.dsc` and `.buildinfo`), then
+   check for two `Good signature` lines per series:
+
+   ```bash
+   for s in jammy noble resolute; do
+     debsign -k <key-fingerprint> \
+       conceal-core-ppa-source-$s/conceal-core_<ver>-1~${s}1_source.changes
+   done
+   for s in jammy noble resolute; do
+     echo "=== $s ==="
+     gpg --verify conceal-core-ppa-source-$s/conceal-core_<ver>-1~${s}1_source.changes 2>&1 | grep -E 'Good signature|BAD'
+     gpg --verify conceal-core-ppa-source-$s/conceal-core_<ver>-1~${s}1.dsc 2>&1 | grep -E 'Good signature|BAD'
+   done
+   ```
+
+6. Simulate, then upload:
+
+   ```bash
+   dput -s ppa:concealnetwork/conceal-core \
+     conceal-core-ppa-source-jammy/conceal-core_<ver>-1~jammy1_source.changes
+   for s in jammy noble resolute; do
+     dput ppa:concealnetwork/conceal-core \
+       conceal-core-ppa-source-$s/conceal-core_<ver>-1~${s}1_source.changes
+   done
+   ```
+
+   `dput` warns that the `.orig.tar.gz` is included although the revision
+   suggests it may not be needed. That is expected for the first upload of an
+   upstream version; the identical tarball in the other two series is
+   accepted. `dput` writes a `.upload` log next to each `.changes`; delete
+   it before retrying a failed upload.
+
+7. Launchpad emails an acceptance or rejection per series, then a build
+   result. An upload signed by a key Launchpad does not know is dropped
+   without any email.
 
 ## Checksums
 
@@ -371,8 +532,10 @@ Every container job runs on an `ubuntu-24.04` host. It is pinned because
 
 ### Arch Linux package
 
-1. `build`, in `archlinux/archlinux:base-devel` pinned by digest, after
-   `pacman -Syu`. This is an isolated Arch container, not a `devtools` clean
+1. `build`, in `archlinux/archlinux:base-devel` pinned by digest (refreshed
+   2026-12-12), after `archlinux-keyring`, `pacman -Syu`, and the build
+   deps, with a short retry on transient mirror failures. This is an
+   isolated Arch container, not a `devtools` clean
    chroot; nested `systemd-nspawn` is not a reliable fit for GitHub-hosted
    container jobs.
    - Root installs build dependencies, writes the `git bundle` of the
@@ -484,8 +647,8 @@ Record the OS, CPU, and the commit from `README.txt`, then:
    must show the commit from `README.txt`. Do not create a wallet, start a
    sync, or mine.
 5. Upgrade: install a tag release package over the test build (Arch
-   `6.7.7-1` over `6.7.7-0`, Ubuntu `6.7.7-1~<codename>1` over
-   `6.7.7-0~<codename>1`). Confirm `pacman -Q conceal-core` or
+   `6.8.0-1` over `6.8.0-0`, Ubuntu `6.8.0-1~<codename>1` over
+   `6.8.0-0~<codename>1`). Confirm `pacman -Q conceal-core` or
    `dpkg -s conceal-core` shows the release version. The binaries must still
    run.
 6. Remove with `sudo pacman -R conceal-core` or `sudo apt remove conceal-core`.
@@ -506,7 +669,7 @@ list the package.
    [omacom/omarchy-pkgs](https://github.com/omacom/omarchy-pkgs), as
    described in [`package/arch/README.md`](../package/arch/README.md).
    Omarchy builds from a pinned upstream tag, so this does not wait for tag
-   automation or release artifacts. The recipe targets `6.7.7` (6.7.6 was the
+   automation or release artifacts. The recipe targets `6.8.0` (6.7.6 was the
    first tag with the `conceal-*` names). Omarchy's upstream watch proposes
    later versions. Users then
    install it with `omarchy pkg add conceal-core` or Install > Package in the

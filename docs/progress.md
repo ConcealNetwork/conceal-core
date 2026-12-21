@@ -1,6 +1,6 @@
 # Progress
 
-Dated status notes for work tracked in [roadmap.md](roadmap.md). Append; do not rewrite history. Protocol or API detail stays in topic docs, not here.
+Dated status notes for work tracked in [roadmap.md](roadmap.md). This file is closed: entries through 2026-12-10 stay here. Append the next entry to [progress-v9.md](progress-v9.md). Do not rewrite history. Protocol or API detail stays in topic docs, not here.
 
 When a slice finishes, tick it in the roadmap Status table and add an entry below. Mid-slice checkpoints are fine when something useful was verified.
 
@@ -943,6 +943,89 @@ Status: verified on `macos-15` CI (`b93a3854`); matrix consolidation and Apple C
 
 Re-verify consolidated `build-macos` matrix (`macOS` and `macOS (Apple Silicon)`) on GitHub Actions after pushing `development`.
 
+## 2026-12-09 — Slice 2.95 (multisig output scan)
+
+Status: done. Mainnet has no stored multisig output with `requiredSignatureCount == 0`, duplicate keys, or an empty `keys[]` through height 2213685. Unspent value of those shapes is 0. No validation code changed. A pre-fork pool reject was not adopted. Scan ran 2026-12-05 on a separate mainnet node; results logged here when the slice was closed.
+
+### What changed
+
+- Read-only walk with `tmp/slice295-multisig-scan/scan_multisig_outputs.py` against local mainnet RPC. `getrawtransactionsbyheights` ranges are half-open, 1000 heights at a time, miner transactions included. Spends are applied before new outputs, in block order. Each new multisig output's global index matched the node's `output_indexes`. Unresolved spends: 0.
+- No `src/` change. No DECISIONS.md entry. `tmp/` is in `.gitignore`, so the script and its output stay on disk and are not committed.
+
+### Live result
+
+Daemon 6.7.6. Genesis `b9dc432e56e37b52771970ce014dd23fda517cfd4fc5a9b296f1954b7d4505de`. Tip height 2213685, tip hash `bc422099e01c6f42cab6dd446ff51e0412d2ebc3b91150d1a893997f2d5779d5`. Scan end is exclusive height 2213686. This is a snapshot. A later block can still create one of these outputs.
+
+| Shape | Count | Total value | Unspent count | Unspent value |
+| --- | --- | --- | --- | --- |
+| `requiredSignatureCount == 0` | 0 | 0 | 0 | 0 |
+| duplicate keys in `keys[]` | 0 | 0 | 0 | 0 |
+| empty `keys[]` | 0 | 0 | 0 | 0 |
+
+Overlaps of those three shapes: none. Flagged list: empty.
+
+Context, not flagged: 16230 multisig outputs. `term == 0`: 14. `term > 0`: 16216. Spends: 14136. Outputs not marked spent: 2094. Unspent here means the multisig index is not used. It does not mean the output is spendable.
+
+Spot check, heights 2207842–2207894: five `term == 0` outputs, each with `required_signatures` 1, 2, or 3 and distinct keys. Example: height 2207842, `dfc3481d186c43921c3f066603fcaef69970e1e2f85349809a7a50fdfbbd8392`, output 0, amount 100000, 2-of-2.
+
+Pretty-amount appendix for slice 3, same pass, same tip. An amount is pretty when it is in the decomposed-amount set. Key outputs (type `0x02`): 24993992 total, 24991394 pretty, 2598 not pretty. Multisig outputs were counted in the same pass (7354 pretty, 8876 not pretty) and are not part of the rule. Corrected the same day: `is_valid_decomposed_amount` is for new key outputs only. The 2598 historical key outputs that are not pretty stay valid. Multisig amounts do not block the check.
+
+### Checks
+
+The script's self-test passed. The full walk exited 0. Summary: `tmp/slice295-multisig-scan/out/summary.json`.
+
+### Next
+
+Slice 3 height choice recorded below. Slices 3.5 and 3.6 remain planned with the scan link.
+
+## 2026-12-09 — Slice 3 (V9 height choice)
+
+Status: height chosen; rules and config wiring not started. Shared with slices 3.5, 3.6, and 4. [DEC-0014](DECISIONS.md).
+
+### What changed
+
+- Calendar target: mainnet about 2027-01-15; testnet about 2027-01-12 (three days earlier).
+- Provisional heights at 720 blocks/day, rounded up from tips taken the same day:
+  - mainnet `UPGRADE_HEIGHT_V9` = 2245000
+  - testnet `TESTNET_UPGRADE_HEIGHT_V9` = 1194000
+- No `src/` change. Constants must not ship until slices 3, 3.5, 3.6, and 4 are all included. Recompute from a fresh tip if the ship slips.
+
+### Live result
+
+Mainnet height 2217420. Testnet height 1168708. Tip-plus-days before rounding: about 2244060 (37 days) and 1193188 (34 days).
+
+### Next
+
+Implement the three slice 3 rules behind V9, then 3.5 / 3.6 / 4 on the same heights, then wire the constants into config for one release. Living impact map: [v9-impact.md](v9-impact.md).
+
+## 2026-12-09 — V9 impact map
+
+Status: docs only. Added [v9-impact.md](v9-impact.md) so V8 keeps reward/LWMA/PoW scope and V9 tracks wiring plus slices 3 / 3.5 / 3.6 / 4. Update that file as sites land or decisions close (inclusive height, pool fee gate).
+
+### Next
+
+Start slice 3 wiring using section A of [v9-impact.md](v9-impact.md); resolve activation semantics before coding rules.
+
+## 2026-12-09 — Slice 3 section A (V9 height-only wiring)
+
+Status: done (plumbing only; slice 3 rules still open).
+
+### What changed
+
+- Confirmed height-only V9 (keep `BLOCK_MAJOR_VERSION_8`; no `BasicUpgradeDetector` or `serializeBlockHeader` bump) with inclusive activation (`height >= upgradeHeightV9()`). Recorded in [DEC-0014](DECISIONS.md) and [v9-impact.md](v9-impact.md).
+- Added `UPGRADE_HEIGHT_V9 = 2245000` and `TESTNET_UPGRADE_HEIGHT_V9 = 1194000` in `src/CryptoNoteConfig.h`.
+- Added `m_upgradeHeightV9`, `upgradeHeightV9()`, `isUpgradeV9Active(uint64_t)`, builder setter, and testnet override in `src/CryptoNoteCore/Currency.h` and `src/CryptoNoteCore/Currency.cpp`.
+- Added `CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate` in `tests/UnitTests/TestCurrency.cpp`.
+
+### Checks
+
+- `cmake --build build --target UnitTests -j$(nproc --ignore=2)` built cleanly.
+- `./build/tests/unit_tests --gtest_filter="CurrencyTest.upgradeHeightV9DefaultsAndInclusiveGate"`: 1/1 passed.
+
+### Next
+
+Implement the three slice 3 rules behind `isUpgradeV9Active(height)` (section B of [v9-impact.md](v9-impact.md)): zero outputs, term-0 fee floor, pretty key amounts.
+
 ## 2026-12-10 — Security check workflow fix
 
 Status: CI only; not a roadmap slice.
@@ -969,4 +1052,14 @@ Status: CI only; not a roadmap slice.
 ### Next
 
 Re-run the failed Ubuntu 22.04 job. If `depositsBalancesAfterWithdrawDeposit` fails again, investigate the deposit-unlock height timing in `tests/UnitTests/TestWalletLegacy.cpp` (`makeDepositAndUnlock` / `unlockDeposit`). New gitleaks false positives go into `.gitleaks.toml` as exact values, not whole files.
+
+Continued in [progress-v9.md](progress-v9.md).
+
+## 2026-12-17 — Isolated mesh interest check
+
+Full note: [progress-v9.md](progress-v9.md) 2026-12-17.
+
+### Live result
+
+Isolated testnet mesh. Two deposit amounts. Pre-mock-V9 and post-mock-V9 lock heights. 10 CCX paid the same interest on both sides of the mock height. Amount `1701931` paid `4113` before the mock height and `4112` after it. All four deposits were withdrawn. Test concluded satisfactory.
 

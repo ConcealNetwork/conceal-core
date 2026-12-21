@@ -78,6 +78,7 @@ public:
   bool getBlockTimestamp(uint32_t height, uint64_t &timestamp) override { return false; }
   virtual bool getBlockContainingTx(const crypto::Hash& txId, crypto::Hash& blockId, uint32_t& blockHeight) override;
   virtual bool getMultisigOutputReference(const cn::MultisignatureInput& txInMultisig, std::pair<crypto::Hash, size_t>& outputReference) override;
+  virtual bool getDepositCreationHeight(const cn::MultisignatureInput& input, uint32_t& height) override { return false; }
 
   virtual bool getGeneratedTransactionsNumber(uint32_t height, uint64_t& generatedTransactions) override;
   virtual bool getOrphanBlocksByHeight(uint32_t height, std::vector<cn::Block>& blocks) override;

@@ -294,13 +294,15 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
     return false;
   }
 
-  uint64_t amount_in = m_currency.getTransactionAllInputsAmount(tx, height);
+  const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
+  uint64_t amount_in = m_currency.getTransactionAllInputsAmount(tx, height, depositHeight);
   uint64_t amount_out = get_outs_money_amount(tx);
 
   if (amount_in < amount_out){
 	  //correct check for unknown deposit creation height
 	  uint32_t testHeight = height > parameters::END_MULTIPLIER_BLOCK ? 0 : (uint32_t)(-1); //try other mode
-	  amount_in = m_currency.getTransactionAllInputsAmount(tx, testHeight);
+	  /* No lookup: the sentinel height must keep the pre-V9 height - term frame. */
+	  amount_in = m_currency.getTransactionAllInputsAmount(tx, testHeight, Currency::DepositHeightLookup());
     if (height > m_currency.depositHeightV4() || amount_in < amount_out)
     {
       logger(ERROR) << "tx with wrong amounts: ins " << amount_in << ", outs " << amount_out << ", rejected for tx id= " << getObjectHash(tx);
@@ -310,6 +312,11 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
     {
       height = testHeight;
     }
+  }
+
+  if (!m_currency.isTransactionFeeValid(tx, height, nullptr, depositHeight)) {
+    logger(ERROR) << "tx with insufficient fee, rejected for tx id= " << getObjectHash(tx);
+    return false;
   }
 
   //check if tx use different key images
@@ -420,7 +427,7 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
      block size, so first miner transaction generated with fake amount of money, and with phase we know think we know expected block size
      */
   //make blocks coin-base tx looks close to real coinbase tx to get truthful blob size
-  bool r = m_currency.constructMinerTx(height, median_size, already_generated_coins, txs_size, fee, adr, b.baseTransaction, ex_nonce, 11);
+  bool r = m_currency.constructMinerTx(height, median_size, already_generated_coins, txs_size, fee, adr, b.baseTransaction, ex_nonce, MAX_COINBASE_OUTPUTS);
   if (!r) {
     logger(ERROR, BRIGHT_RED) << "Failed to construct miner tx, first chance";
     return false;
@@ -428,7 +435,7 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
 
   size_t cumulative_size = txs_size + getObjectBinarySize(b.baseTransaction);
   for (size_t try_count = 0; try_count != 10; ++try_count) {
-    r = m_currency.constructMinerTx(height, median_size, already_generated_coins, cumulative_size, fee, adr, b.baseTransaction, ex_nonce, 11);
+    r = m_currency.constructMinerTx(height, median_size, already_generated_coins, cumulative_size, fee, adr, b.baseTransaction, ex_nonce, MAX_COINBASE_OUTPUTS);
 
     if (!(r)) { logger(ERROR, BRIGHT_RED) << "Failed to construct miner tx, second chance"; return false; }
     size_t coinbase_blob_size = getObjectBinarySize(b.baseTransaction);
@@ -970,6 +977,14 @@ bool core::getBlockContainingTx(const crypto::Hash& txId, crypto::Hash& blockId,
 
 bool core::getMultisigOutputReference(const MultisignatureInput& txInMultisig, std::pair<crypto::Hash, size_t>& outputReference) {
   return m_blockchain.getMultisigOutputReference(txInMultisig, outputReference);
+}
+
+bool core::getDepositCreationHeight(const MultisignatureInput& input, uint32_t& height) {
+  return m_blockchain.getDepositCreationHeight(input, height);
+}
+
+Currency::DepositHeightLookup core::depositHeightLookup() {
+  return m_blockchain.depositHeightLookup();
 }
 
 bool core::getGeneratedTransactionsNumber(uint32_t height, uint64_t& generatedTransactions) {
