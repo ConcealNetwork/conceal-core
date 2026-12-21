@@ -1758,6 +1758,8 @@ TEST(UpgradeV9TermZeroUnlock, BlockchainCoreWalkAndLastFailedNotPoisoned) {
   ASSERT_NO_THROW(dataDir = unit_test::createSecureTempDirectory("ccx-v9-msig-unlock-"));
   struct DirCleanup {
     boost::filesystem::path path;
+    DirCleanup(const DirCleanup&) = delete;
+    DirCleanup& operator=(const DirCleanup&) = delete;
     ~DirCleanup() {
       boost::system::error_code ec;
       boost::filesystem::remove_all(path, ec);
@@ -2293,6 +2295,8 @@ TEST(UpgradeV9MultisigOutputs, ConsensusPushBlockAndPreForkOutputsRemainSpendabl
   ASSERT_NO_THROW(dataDir = unit_test::createSecureTempDirectory("ccx-v9-msig-outs-"));
   struct DirCleanup {
     boost::filesystem::path path;
+    DirCleanup(const DirCleanup&) = delete;
+    DirCleanup& operator=(const DirCleanup&) = delete;
     ~DirCleanup() {
       boost::system::error_code ec;
       boost::filesystem::remove_all(path, ec);

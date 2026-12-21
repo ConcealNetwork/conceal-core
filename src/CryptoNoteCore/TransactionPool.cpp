@@ -494,18 +494,7 @@ namespace cn
         }
       }
 
-      for (const crypto::Hash &id : spentIds)
-      {
-        auto it = m_transactions.find(id);
-        if (it == m_transactions.end())
-        {
-          continue;
-        }
-
-        logger(INFO) << "Tx " << id << " removed from tx pool: key image already spent";
-        removeTransaction(it);
-        somethingRemoved = true;
-      }
+      somethingRemoved = removeTransactions(spentIds, "key image already spent");
     }
 
     if (somethingRemoved)
@@ -576,6 +565,54 @@ namespace cn
     return [this](const MultisignatureInput &input, uint32_t &height) { return m_validator.getDepositCreationHeight(input, height); };
   }
   //---------------------------------------------------------------------------------
+  bool tx_memory_pool::isTemplateCandidate(const TransactionDetails &txd, uint32_t height, const Currency::DepositHeightLookup &depositHeight) const
+  {
+    if (m_currency.isUpgradeV9Active(height) && !is_coinbase(txd.tx) && txd.tx.outputs.empty())
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has no outputs and will not be included in the block template";
+      return false;
+    }
+
+    if (!m_currency.isTransactionFeeValid(txd.tx, height, nullptr, depositHeight))
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has insufficient fee and will not be included in the block template";
+      return false;
+    }
+
+    if (m_currency.isUpgradeV9Active(height) && hasNonDecomposedKeyOutput(txd.tx))
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has non-decomposed key output amount and will not be included in the block template";
+      return false;
+    }
+
+    std::string msigOutputError;
+    if (!m_currency.checkMultisignatureOutputs(txd.tx, height, &msigOutputError))
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " " << msigOutputError
+                                     << " and will not be included in the block template";
+      return false;
+    }
+
+    if (m_currency.checkTermZeroMultisigUnlock(txd.tx, height) != Currency::TermZeroMultisigUnlockStatus::Valid)
+    {
+      logger(DEBUGGING) << "Transaction " << txd.id << " with term-0 multisignature input is not unlocked for height " << height
+                        << " and will not be included in the block template";
+      return false;
+    }
+
+    uint64_t inputs_amount = m_currency.getTransactionAllInputsAmount(txd.tx, height, depositHeight);
+    uint64_t outputs_amount = get_outs_money_amount(txd.tx);
+
+    if (outputs_amount > inputs_amount)
+    {
+      logger(WARNING, BRIGHT_YELLOW) << "Transaction, with id " << txd.id << " uses more money than it has: uses " << m_currency.formatAmount(outputs_amount) << ", has " << m_currency.formatAmount(inputs_amount)
+                                     << " and will not be included in the block template";
+      return false;
+    }
+
+    return true;
+  }
+  //---------------------------------------------------------------------------------
   std::string tx_memory_pool::print_pool(bool short_format) const
   {
     std::stringstream ss;
@@ -618,6 +655,8 @@ namespace cn
     fee = 0;
     size_t max_total_size = (125 * median_size) / 100 - m_currency.minerTxBlobReservedSize();
     max_total_size = std::min(max_total_size, maxCumulativeSize);
+    const size_t reserved = m_currency.minerTxBlobReservedSize();
+    const size_t penaltyFreeSize = median_size > reserved ? median_size - reserved : 0;
 
     BlockTemplate blockTemplate;
     const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
@@ -641,54 +680,15 @@ namespace cn
         continue;
       }
 
-      if (m_currency.isUpgradeV9Active(height) && !is_coinbase(txd.tx) && txd.tx.outputs.empty())
+      if (!isTemplateCandidate(txd, height, depositHeight))
       {
-        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has no outputs and will not be included in the block template";
-        continue;
-      }
-
-      if (!m_currency.isTransactionFeeValid(txd.tx, height, nullptr, depositHeight))
-      {
-        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has insufficient fee and will not be included in the block template";
-        continue;
-      }
-
-      if (m_currency.isUpgradeV9Active(height) && hasNonDecomposedKeyOutput(txd.tx))
-      {
-        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " has non-decomposed key output amount and will not be included in the block template";
-        continue;
-      }
-
-      std::string msigOutputError;
-      if (!m_currency.checkMultisignatureOutputs(txd.tx, height, &msigOutputError))
-      {
-        logger(WARNING, BRIGHT_YELLOW) << "Transaction " << txd.id << " " << msigOutputError
-                                       << " and will not be included in the block template";
-        continue;
-      }
-
-      if (m_currency.checkTermZeroMultisigUnlock(txd.tx, height) != Currency::TermZeroMultisigUnlockStatus::Valid)
-      {
-        logger(DEBUGGING) << "Transaction " << txd.id << " with term-0 multisignature input is not unlocked for height " << height
-                          << " and will not be included in the block template";
-        continue;
-      }
-
-      uint64_t inputs_amount = m_currency.getTransactionAllInputsAmount(txd.tx, height, depositHeight);
-      uint64_t outputs_amount = get_outs_money_amount(txd.tx);
-
-      if (outputs_amount > inputs_amount)
-      {
-        logger(WARNING, BRIGHT_YELLOW) << "Transaction, with id " << txd.id << " uses more money than it has: uses " << m_currency.formatAmount(outputs_amount) << ", has " << m_currency.formatAmount(inputs_amount)
-                                       << " and will not be included in the block template";
         continue;
       }
 
       size_t blockSizeLimit = (txd.fee == 0) ? median_size : max_total_size;
       if (m_currency.isUpgradeV9Active(height) && Currency::penaltyCanSpreadFeeSum(fee + txd.fee))
       {
-        const size_t reserved = m_currency.minerTxBlobReservedSize();
-        blockSizeLimit = std::min(blockSizeLimit, median_size > reserved ? median_size - reserved : 0);
+        blockSizeLimit = std::min(blockSizeLimit, penaltyFreeSize);
       }
       if (blockSizeLimit < total_size + txd.blobSize)
       {
@@ -710,16 +710,7 @@ namespace cn
       }
     }
 
-    for (const crypto::Hash &id : ejectedIds)
-    {
-      auto it = m_transactions.find(id);
-      if (it != m_transactions.end())
-      {
-        logger(INFO) << "Tx " << id << " removed from tx pool: its fee cannot be paid in pretty coinbase outputs";
-        removeTransaction(it);
-      }
-    }
-    if (!ejectedIds.empty())
+    if (removeTransactions(ejectedIds, "its fee cannot be paid in pretty coinbase outputs"))
     {
       m_observerManager.notify(&ITxPoolObserver::txDeletedFromPool);
     }
@@ -917,6 +908,25 @@ namespace cn
     m_timestampIndex.remove(i->receiveTime, i->id);
     m_ttlIndex.erase(i->id);
     return m_transactions.erase(i);
+  }
+
+  bool tx_memory_pool::removeTransactions(const std::vector<crypto::Hash> &ids, const char *reason)
+  {
+    std::lock_guard<std::recursive_mutex> lock(m_transactions_lock);
+    bool somethingRemoved = false;
+    for (const crypto::Hash &id : ids)
+    {
+      auto it = m_transactions.find(id);
+      if (it == m_transactions.end())
+      {
+        continue;
+      }
+
+      logger(INFO) << "Tx " << id << " removed from tx pool: " << reason;
+      removeTransaction(it);
+      somethingRemoved = true;
+    }
+    return somethingRemoved;
   }
 
   bool tx_memory_pool::removeTransactionInputs(const crypto::Hash &tx_id, const Transaction &tx, bool keptByBlock)

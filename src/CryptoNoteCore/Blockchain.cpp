@@ -392,7 +392,6 @@ namespace cn
   {
     std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);
 
-    BlockInfo tail;
     //not the best implementation at this time, sorry :(
     //check is ring_signature already checked ?
     if (maxUsedBlock.empty())
@@ -402,16 +401,6 @@ namespace cn
       {
         return false; //we already sure that this tx is broken for this height
       }
-
-      bool notYetUnlocked = false;
-      if (!checkTransactionInputs(tx, maxUsedBlock.height, maxUsedBlock.id, &tail, &notYetUnlocked))
-      {
-        if (!notYetUnlocked)
-        {
-          lastFailed = tail;
-        }
-        return false;
-      }
     }
     else
     {
@@ -420,33 +409,31 @@ namespace cn
         return false;
       }
 
-      if (getBlockIdByHeight(maxUsedBlock.height) != maxUsedBlock.id)
+      if (getBlockIdByHeight(maxUsedBlock.height) == maxUsedBlock.id)
       {
-        //if we already failed on this height and id, skip actual ring signature check
-        if (!lastFailed.empty() && lastFailed.id == getBlockIdByHeight(lastFailed.height))
-        {
-          return false;
-        }
-
-        //check ring signature again, it is possible (with very small chance) that this transaction become again valid
-        bool notYetUnlocked = false;
-        if (!checkTransactionInputs(tx, maxUsedBlock.height, maxUsedBlock.id, &tail, &notYetUnlocked))
-        {
-          if (!notYetUnlocked)
-          {
-            lastFailed = tail;
-          }
-          return false;
-        }
+        return m_currency.checkTermZeroMultisigUnlock(tx, getCurrentBlockchainHeight()) ==
+               Currency::TermZeroMultisigUnlockStatus::Valid;
       }
-      else if (m_currency.checkTermZeroMultisigUnlock(tx, getCurrentBlockchainHeight()) !=
-               Currency::TermZeroMultisigUnlockStatus::Valid)
+
+      //if we already failed on this height and id, skip actual ring signature check
+      if (!lastFailed.empty() && lastFailed.id == getBlockIdByHeight(lastFailed.height))
       {
         return false;
       }
+      //check ring signature again, it is possible (with very small chance) that this transaction become again valid
     }
 
-    return true;
+    BlockInfo tail;
+    bool notYetUnlocked = false;
+    if (checkTransactionInputs(tx, maxUsedBlock.height, maxUsedBlock.id, &tail, &notYetUnlocked))
+    {
+      return true;
+    }
+    if (!notYetUnlocked)
+    {
+      lastFailed = tail;
+    }
+    return false;
   }
 
   bool Blockchain::haveSpentKeyImages(const cn::Transaction &tx)
@@ -1278,21 +1265,26 @@ namespace cn
       if (!discard_disconnected_chain)
       {
         //pushing old chain as alternative chain
-        for (const auto &old_ch_ent : disconnected_chain)
+        auto oldIt = disconnected_chain.begin();
+        for (; oldIt != disconnected_chain.end(); ++oldIt)
         {
           block_verification_context bvc = boost::value_initialized<block_verification_context>();
-          bool r = handle_alternative_block(old_ch_ent, get_block_hash(old_ch_ent), bvc, false);
-          if (!r)
+          if (!handle_alternative_block(*oldIt, get_block_hash(*oldIt), bvc, false))
           {
-            logger(ERROR, BRIGHT_RED) << "Failed to push ex-main chain blocks to alternative chain ";
-            rollback_blockchain_switching(disconnected_chain, split_height);
-            removeAltOnlyTxsFromPool();
-            for (const auto &restored : disconnected_chain)
-            {
-              eraseAlternativeBlock(get_block_hash(restored));
-            }
-            return false;
+            break;
           }
+        }
+
+        if (oldIt != disconnected_chain.end())
+        {
+          logger(ERROR, BRIGHT_RED) << "Failed to push ex-main chain blocks to alternative chain ";
+          rollback_blockchain_switching(disconnected_chain, split_height);
+          removeAltOnlyTxsFromPool();
+          for (const auto &restored : disconnected_chain)
+          {
+            eraseAlternativeBlock(get_block_hash(restored));
+          }
+          return false;
         }
       }
 
@@ -1388,7 +1380,12 @@ namespace cn
       for (const crypto::Hash &txHash : cachedIt->second)
       {
         auto cacheIt = m_altTxCache.find(txHash);
-        if (cacheIt != m_altTxCache.end() && --cacheIt->second.refCount == 0)
+        if (cacheIt == m_altTxCache.end())
+        {
+          continue;
+        }
+        --cacheIt->second.refCount;
+        if (cacheIt->second.refCount == 0)
         {
           m_altTxCacheBytes -= cacheIt->second.blobSize;
           m_altTxCache.erase(cacheIt);
@@ -2404,24 +2401,22 @@ namespace cn
 
     const uint32_t containingBlockHeight = getCurrentBlockchainHeight();
     const auto unlockStatus = m_currency.checkTermZeroMultisigUnlock(tx, containingBlockHeight);
+    if (unlockStatus == Currency::TermZeroMultisigUnlockStatus::NotYetUnlocked)
+    {
+      if (isNotYetUnlocked != nullptr)
+      {
+        *isNotYetUnlocked = true;
+      }
+      logger(DEBUGGING) << "Transaction " << transactionHash
+                        << " with term-0 multisignature input is not yet unlocked: unlockTime "
+                        << tx.unlockTime << ", block height " << containingBlockHeight;
+      return false;
+    }
     if (unlockStatus != Currency::TermZeroMultisigUnlockStatus::Valid)
     {
-      if (unlockStatus == Currency::TermZeroMultisigUnlockStatus::NotYetUnlocked)
-      {
-        if (isNotYetUnlocked != nullptr)
-        {
-          *isNotYetUnlocked = true;
-        }
-        logger(DEBUGGING) << "Transaction " << transactionHash
-                          << " with term-0 multisignature input is not yet unlocked: unlockTime "
-                          << tx.unlockTime << ", block height " << containingBlockHeight;
-      }
-      else
-      {
-        logger(INFO, BRIGHT_WHITE) << "Transaction " << transactionHash
-                                   << " with term-0 multisignature input has invalid timestamp-style unlockTime "
-                                   << tx.unlockTime;
-      }
+      logger(INFO, BRIGHT_WHITE) << "Transaction " << transactionHash
+                                 << " with term-0 multisignature input has invalid timestamp-style unlockTime "
+                                 << tx.unlockTime;
       return false;
     }
     for (const auto &txin : tx.inputs)

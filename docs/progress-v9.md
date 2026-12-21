@@ -288,3 +288,32 @@ Status: version bump complete on `development` (slices 3, 3.5, 3.6, 4, and 4.5 m
 
 - Commit the `6.8.0` version bump, run CI / release build checks, and tag `6.8.0` once ready.
 - Public testnet activation at height `1200000` and mainnet activation at height `2250000` remain the next milestones; slice 5 (MDBX) follows after mainnet V9 activation.
+
+## 2026-12-21 — SonarQube follow-up on the upstream contribution
+
+Status: refactor only, no behavior change. SonarQube Cloud flagged maintainability issues on the upstream PR. Each was reviewed; fixes were kept to code this PR introduced.
+
+### What changed
+
+- `Blockchain::eraseAlternativeBlock`: the reference-count decrement moved out of the `&&` condition (blocker rule on side effects in a right-hand operand).
+- `Blockchain::checkTransactionInputs(tx, maxUsedBlock, lastFailed)`: flattened with early returns; the duplicated re-check and `lastFailed` update now run once at the end. Same decisions as before.
+- `Blockchain::checkTransactionInputs(tx, prefixHash, ...)`: term-0 unlock statuses handled as two flat branches.
+- `Blockchain::switch_to_alternative_blockchain`: the ex-main-chain push loop breaks on failure and the rollback runs after the loop (nesting limit).
+- `tx_memory_pool::fill_block_template`: per-transaction filters moved to private `isTemplateCandidate`; the penalty-free size is computed once before the loop. New private `removeTransactions(ids, reason)` replaces the duplicated find/log/remove loops in `fill_block_template` ejection and `removeChainSpentTransactions`.
+- `WalletUserTransactionsCache::onTransactionUpdated`: deposit confirm-and-reprice loop moved to private `confirmCreatedDeposits`.
+- `tests/UnitTests/TransactionPool.cpp`: the two `DirCleanup` scope guards delete copy construction and copy assignment, so a copy cannot remove the directory twice.
+
+### Not changed, with reason
+
+- `try_emplace` (C++17), `std::format` (C++20), `std::make_unique` (C++14), and the `std::chrono` replacement for `time` (tagged C++20): the project builds as C++11.
+- Protected members in the `AltChainReorg` fixture: required by the gtest `TEST_F` pattern.
+- Test-only style suggestions (`emplace_back`, redundant type to `auto`, `const` helpers, in-class initializer, nested ternary in a reference formula): no correctness or readability gain for test code.
+
+### Checks
+
+- `ConcealDaemon`, `ConcealWallet`, and `UnitTests` build cleanly.
+- `unit_tests`: 1349 tests ran, 1144 passed. All failures are in the CI exclusion filter in `tests/CMakeLists.txt` (`WalletApi.*`, `WalletLegacyApi.sendSeveralTransactions`, and others), which is the same list `ctest -R UnitTests` skips.
+
+### Next
+
+- Push the follow-up commit to the upstream PR and re-check the SonarQube Cloud report.

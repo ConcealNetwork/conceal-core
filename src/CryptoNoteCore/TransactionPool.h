@@ -185,9 +185,11 @@ namespace cn {
     bool removeTransactionInputs(const crypto::Hash& id, const Transaction& tx, bool keptByBlock);
 
     tx_container_t::iterator removeTransaction(tx_container_t::iterator i);
+    bool removeTransactions(const std::vector<crypto::Hash>& ids, const char* reason);
     bool removeExpiredTransactions();
     bool removeChainSpentTransactions();
     bool is_transaction_ready_to_go(const Transaction& tx, TransactionCheckInfo& txd) const;
+    bool isTemplateCandidate(const TransactionDetails& txd, uint32_t height, const Currency::DepositHeightLookup& depositHeight) const;
     Currency::DepositHeightLookup depositHeightLookup() const;
     void buildIndices();
     void recountPoolBlobBytes();
