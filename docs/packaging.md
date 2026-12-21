@@ -81,6 +81,10 @@ Last updated because: 2026-12-12 — `check.yml` `push` and `pull_request`
 triggers limited to `master` and `development` (push was `**`; pull_request
 had no branch filter).
 
+Last updated because: 2026-12-20 — package version examples and recipe targets
+moved from `6.7.7` to `6.8.0` for the V9 upgrade release. Historical `6.7.6`
+binary-rename and `6.7.7-1` first Launchpad PPA release notes are unchanged.
+
 ## Channels
 
 | Package | Built by | Who installs it | Distribution |
@@ -328,29 +332,29 @@ version, so versions stay ordered.
 
 | Build | Arch | Debian |
 | --- | --- | --- |
-| Manual test build | `6.7.7-0` | `6.7.7-0~<codename>1` |
-| Tag release package | `6.7.7-1` | `6.7.7-1~<codename>1` |
+| Manual test build | `6.8.0-0` | `6.8.0-0~<codename>1` |
+| Tag release package | `6.8.0-1` | `6.8.0-1~<codename>1` |
 
 `<codename>` comes from `/etc/os-release`: `jammy` (22.04), `noble` (24.04),
 `resolute` (26.04). A 22.04 release file is
-`conceal-core_6.7.7-1~jammy1_amd64.deb`.
+`conceal-core_6.8.0-1~jammy1_amd64.deb`.
 
 - Arch test builds use `pkgrel=0`, so the file is
-  `conceal-core-6.7.7-0-x86_64.pkg.tar.zst`. The date stamp is gone
+  `conceal-core-6.8.0-0-x86_64.pkg.tar.zst`. The date stamp is gone
   (2026-11-04): AUR and Omarchy do not use one, and their recipes stay at
-  `pkgrel=1` (`package/arch/README.md`). Two test builds share `6.7.7-0`;
+  `pkgrel=1` (`package/arch/README.md`). Two test builds share `6.8.0-0`;
   `pacman -U` reinstalls that version. `pkgrel=1` upgrades `pkgrel=0`.
 - Debian test builds carry no date. Two test builds of the same upstream
-  version share `6.7.7-0~<codename>1`: install the second with
+  version share `6.8.0-0~<codename>1`: install the second with
   `sudo apt install --reinstall ./conceal-core_*_amd64.deb`.
-- Revision `1` sorts above revision `0`, so `6.7.7-1~jammy1` upgrades
-  `6.7.7-0~jammy1`. Checked with `dpkg --compare-versions` on 2026-11-04
+- Revision `1` sorts above revision `0`, so `6.8.0-1~jammy1` upgrades
+  `6.8.0-0~jammy1`. Checked with `dpkg --compare-versions` on 2026-11-04
   (same ordering for any `X.Y.Z`):
   `6.7.6-0~jammy1` < `6.7.6-1~jammy1` < `6.7.6-1~jammy2`, and
   `6.7.6-1~jammy1` < `6.7.6-1~noble1` < `6.7.6-1~resolute1`.
 - `+ubuntu22.04` (used earlier the same day) is superseded. `+` sorts after a
   plain revision, so that package would look newer than an Ubuntu archive
-  package `6.7.7-1` and block it. `~` sorts before, which is what a PPA
+  package `6.8.0-1` and block it. `~` sorts before, which is what a PPA
   wants. Launchpad does not require a date in the version.
 - Upgrade replaces the files in `/usr/bin` only.
 - Uninstall removes the packaged files only. Wallets and blockchain data under
@@ -401,11 +405,11 @@ How it fits together:
   *(Supersedes the 2026-11-04 note that the source format stays
   `3.0 (native)`.)*
 - The revision comes from the git ref the run starts from, not from an
-  input. A branch gives `0` (`6.7.7-0~jammy1`, test). A tag equal to CMake
-  `VERSION` (`6.7.7` or `v6.7.7`) gives `1` (`6.7.7-1~jammy1`, release). A
+  input. A branch gives `0` (`6.8.0-0~jammy1`, test). A tag equal to CMake
+  `VERSION` (`6.8.0` or `v6.8.0`) gives `1` (`6.8.0-1~jammy1`, release). A
   tag that does not match fails the run.
-- One version per Ubuntu series: `6.7.7-1~jammy1`, `6.7.7-1~noble1`,
-  `6.7.7-1~resolute1`. The changelog distribution is that codename.
+- One version per Ubuntu series: `6.8.0-1~jammy1`, `6.8.0-1~noble1`,
+  `6.8.0-1~resolute1`. The changelog distribution is that codename.
 - The final digit is the upload count. Launchpad rejects a repeated version,
   so a rebuild of the same upstream version must become `~jammy2`. The
   workflow always writes `1`, so that rebuild is a local edit of
@@ -643,8 +647,8 @@ Record the OS, CPU, and the commit from `README.txt`, then:
    must show the commit from `README.txt`. Do not create a wallet, start a
    sync, or mine.
 5. Upgrade: install a tag release package over the test build (Arch
-   `6.7.7-1` over `6.7.7-0`, Ubuntu `6.7.7-1~<codename>1` over
-   `6.7.7-0~<codename>1`). Confirm `pacman -Q conceal-core` or
+   `6.8.0-1` over `6.8.0-0`, Ubuntu `6.8.0-1~<codename>1` over
+   `6.8.0-0~<codename>1`). Confirm `pacman -Q conceal-core` or
    `dpkg -s conceal-core` shows the release version. The binaries must still
    run.
 6. Remove with `sudo pacman -R conceal-core` or `sudo apt remove conceal-core`.
@@ -665,7 +669,7 @@ list the package.
    [omacom/omarchy-pkgs](https://github.com/omacom/omarchy-pkgs), as
    described in [`package/arch/README.md`](../package/arch/README.md).
    Omarchy builds from a pinned upstream tag, so this does not wait for tag
-   automation or release artifacts. The recipe targets `6.7.7` (6.7.6 was the
+   automation or release artifacts. The recipe targets `6.8.0` (6.7.6 was the
    first tag with the `conceal-*` names). Omarchy's upstream watch proposes
    later versions. Users then
    install it with `omarchy pkg add conceal-core` or Install > Package in the

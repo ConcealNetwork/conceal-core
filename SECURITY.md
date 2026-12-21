@@ -4,6 +4,7 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
+| 6.8.0   | :white_check_mark: |
 | 6.7.7   | :white_check_mark: |
 | 6.7.6   | :white_check_mark: |
 | 6.7.5   | :white_check_mark: |

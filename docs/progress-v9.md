@@ -268,3 +268,23 @@ Status: satisfactory. Isolated testnet mesh, temporary mock V9 heights, two depo
 
 - Public testnet activation at height `1200000` remains the operator check.
 - Keep new slices paused until V9 activates on mainnet (`2250000`).
+
+## 2026-12-20 — Prepare 6.8.0 (V9 upgrade release)
+
+Status: version bump complete on `development` (slices 3, 3.5, 3.6, 4, and 4.5 merged; V9 heights mainnet `2250000` / testnet `1200000`).
+
+### What changed
+
+- CMake `VERSION` bumped from `6.7.7` to `6.8.0`; `VERSION_BUILD_NO` updated from `Trebopala` to `Bandua`.
+- `SECURITY.md` adds `6.8.0` to the Supported Versions table (existing rows kept checked).
+- Packaging recipes, changelog, and examples updated to `6.8.0` in `package/arch/PKGBUILD`, `package/arch/README.md`, `package/deb/changelog` (`6.8.0-1`), and `docs/packaging.md` (preserving `6.7.6` rename and `6.7.7-1` Launchpad PPA history).
+- `docs/rpc/openapi/*.yaml` (20 files) and `docs/rpc/*.html` (20 files) version strings updated from `6.7.7` to `6.8.0`; `docs/README.md` updated to match.
+
+### Checks
+
+- Verified exact string replacements across all 40 `docs/rpc/` files and checked remaining `6.7.7` references are historical only.
+
+### Next
+
+- Commit the `6.8.0` version bump, run CI / release build checks, and tag `6.8.0` once ready.
+- Public testnet activation at height `1200000` and mainnet activation at height `2250000` remain the next milestones; slice 5 (MDBX) follows after mainnet V9 activation.
