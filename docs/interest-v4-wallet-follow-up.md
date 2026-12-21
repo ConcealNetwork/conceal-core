@@ -1,6 +1,6 @@
 # Interest v4 — wallet follow-up (slice 4)
 
-Status: open follow-up for wallets outside this repository. Last updated 2026-12-16, because the WalletGreen balance (walletd) now prices unconfirmed deposits at node top + 1 instead of the unconfirmed sentinel. Earlier update 2026-12-15, because slice 4 closed: the integer v4 interest formula at the shared V9 lock height, the end of interest at lock height `7883456`, and withdrawals priced at the deposit's creation block from V9 ([DEC-0015](DECISIONS.md)). The CLI and the legacy wallet in this repository are done. Slice 4 does not edit the other repositories.
+Status: open follow-up for wallets outside this repository; only conceal-desktop remains. Last updated 2026-12-19, because conceal-wallet-sdk `v0.4.0` and conceal-next-wallet carry the v4 port, and a check of conceal-desktop found its bundled core copy predates V9. Earlier update 2026-12-16, because the WalletGreen balance (walletd) now prices unconfirmed deposits at node top + 1 instead of the unconfirmed sentinel. Earlier update 2026-12-15, because slice 4 closed: the integer v4 interest formula at the shared V9 lock height, the end of interest at lock height `7883456`, and withdrawals priced at the deposit's creation block from V9 ([DEC-0015](DECISIONS.md)). The CLI and the legacy wallet in this repository are done. Slice 4 does not edit the other repositories.
 
 Roadmap: [roadmap.md](roadmap.md) slice 4. Impact map: [v9-impact.md](v9-impact.md) section E. Heights: [DEC-0014](DECISIONS.md) (V9), [DEC-0015](DECISIONS.md) (end of interest).
 
@@ -44,15 +44,20 @@ Same `WalletGreen` path as above. No separate formula. Rebuild against this core
 - `OverviewFrame::depositParamsChanged` and the pending rows of `DepositModel` pass the chain tip. For a new deposit the lock height is the tip, so `tip - term` can still be pre-V9 and the quote stays v3 while the chain will pay v4. After `7883456` the same subtraction can show interest that the chain will not pay.
 - Confirmed rows of `DepositModel` (`ROLE_DEPOSIT_INTEREST`) also pass the tip, so `tip - term` equals the creation height only at the exact unlock block. Use `deposit.interest` or the creating height.
 - Follow-up: pass the prospective lock height (tip) for new and pending deposits, pass the creating height for confirmed ones, and rebuild against this core.
+- Checked 2026-12-19: the desktop builds from its own `cryptonote/` checkout, still on a July 2026 commit with no V9 constants. Its uncommitted `WalletGreen` deposit-unlock changes (`scheduleDepositUnlockJobs`, `insertNewDeposit` with a container) are already in this core, so they can be dropped when the checkout moves to this core.
+- Desktop CI and releases clone `ConcealNetwork/conceal-core`. The branch check (`.github/checkout.sh`, `.bat`) switches `cryptonote/` to the core branch named like the desktop branch, else `development`. Tag releases build the default branch with no switch. A desktop release carries V9 only after the V9 core is on that upstream branch.
+- The desktop `CMakeLists.txt` lists core sources by hand. `NetNode.cpp` in this core needs `src/P2p/AiDiscoveryService.cpp`, `AiProviderRegistry.cpp`, `AiProviderTypes.cpp`, and `AiProviderValidation.cpp` added to that list.
 
 ### conceal-next-wallet
 
+- Done 2026-12-19: `quoteLockHeight` uses the known network or current height (fallback `UPGRADE_HEIGHT_V9`, display only), and a just-relayed deposit is priced at the scanned height. The notes below describe the earlier state.
 - `lib/deposits/interest-calc.ts` calls SDK `calculateDepositInterest` with `lockHeight = 999999999` and computes `ear` / `eir` in JS for the displayed rate.
 - `999999999` is above `7883456`. An SDK that mirrors the core gate returns 0 for that lock. Pass the real prospective lock height (current top) instead of a fixed far height.
 - The atomic payout must come from the integer formula. The displayed APR can stay the nominal rate.
 
 ### conceal-wallet-sdk (`v0.3.7` tarball)
 
+- Done in `v0.4.0` (2026-12-18): v4 integer formula in `BigInt` with one final division, the `7883456` end, and `UPGRADE_HEIGHT_V9 = 2250000` (mainnet only). The notes below describe the earlier state.
 - Port `calculateDepositInterest` to the v4 formula and the lock-height selector above, including the `7883456` end.
 - JS `number` is exact only to `2^53`. The numerator `P * M * (i + M - 1)` passes that near `1.25e13` atomic (about 12.5 million CCX) at 12 months, which is inside the 200M supply. Parse the atomic amount into `BigInt` before any multiply. Converting a `Number` that has already rounded does not recover the low bits. One final `BigInt` division by 12000.
 - Matching v3's binary32 in JS does not match this core for V9 locks.
