@@ -1,12 +1,12 @@
 # Term-0 multisig spend unlock (slice 3.5)
 
-Status: implemented and verified (2026-12-10). Last updated 2026-12-10, because slice 3.5 was implemented in `Currency`, `Blockchain`, and `TransactionPool` and verified with unit tests ([progress-v9.md](progress-v9.md)). Previously updated 2026-12-09 for shared V9 heights ([DEC-0014](DECISIONS.md)) and 2026-12-05.
+Status: implemented and verified (2026-12-10). Last updated 2026-12-10, because slice 3.5 was implemented in `Currency`, `Blockchain`, and `TransactionPool` and verified with unit tests ([progress-v9.md](../../progress-v9.md)). Previously updated 2026-12-09 for shared V9 heights ([DEC-0014](../../DECISIONS.md)) and 2026-12-05.
 
-This slice shares the same future upgrade height as slices 3, 3.6 and 4. Do not release the V9 heights until slices 3.6 and 4 are also included (met 2026-12-15: both are done, [progress-v9.md](progress-v9.md)).
+This slice shares the same future upgrade height as slices 3, 3.6 and 4. Do not release the V9 heights until slices 3.6 and 4 are also included (met 2026-12-15: both are done, [progress-v9.md](../../progress-v9.md)).
 
-Roadmap: [roadmap.md](roadmap.md) slice 3.5. Impact map: [v9-impact.md](v9-impact.md) section C.
+Roadmap: [roadmap.md](../../roadmap.md) slice 3.5. Impact map: [v9-impact.md](../../v9-impact.md) section C.
 
-Slices 3, 3.5, 3.6, and 4 share one upgrade height (zero outputs, term-0 fee floor, pretty amounts, this spend unlock, multisig output validation, interest v4): mainnet **2250000**, testnet **1200000** ([DEC-0014](DECISIONS.md)). Do not ship it until all four slices are included.
+Slices 3, 3.5, 3.6, and 4 share one upgrade height (zero outputs, term-0 fee floor, pretty amounts, this spend unlock, multisig output validation, interest v4): mainnet **2250000**, testnet **1200000** ([DEC-0014](../../DECISIONS.md)). Do not ship it until all four slices are included.
 
 ## What the slice is for
 
@@ -97,4 +97,4 @@ Each item is reported PASS, FAIL, or N/A with the evidence below. None of them i
 - **PASS.** Coinbase, fusion, and other special transactions do not trip the new rule. Coinbase is a `BaseInput` and is pushed before the non-coinbase input walk. Fusion and other key-input transactions have no `MultisignatureInput` with `term == 0`.
 - **PASS.** `unlockTime` is inside the signed prefix hash. `TransactionPrefix` contains `unlockTime`. `checkTransactionInputs` hashes that prefix, and `validateInput` checks signatures against that prefix hash.
 - **N/A.** Counterparty-refusal risk, not a check to change in this slice. Inputs reference outputs by `(amount, outputIndex)`, so a refund cannot be signed before the funding output is mined.
-- **Depends on scan.** A spend of an old output with requiredSignatureCount == 0 and unlockTime == 0 is outside this slice and stays valid. Slice 2.95 records how many such outputs exist and their unspent value; read that entry before judging the risk of this slice. See [multisig-output-validation.md](multisig-output-validation.md).
+- **Depends on scan.** A spend of an old output with requiredSignatureCount == 0 and unlockTime == 0 is outside this slice and stays valid. Slice 2.95 records how many such outputs exist and their unspent value; read that entry before judging the risk of this slice. See [multisig-output-validation.md](../3.6/multisig-output-validation.md).

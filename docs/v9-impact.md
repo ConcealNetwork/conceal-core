@@ -2,7 +2,7 @@
 
 Status: living inventory. Last updated 2026-12-17, because an isolated testnet mesh rehearsal confirmed slice 4 interest frames: 10 CCX paid the same interest before and after a mock V9 height, and amount 1701931 paid 4113 before / 4112 after ([progress-v9.md](progress-v9.md)). Temporary mock heights were local only and restored to testnet 1194000. Earlier update 2026-12-16, because the slice 3-4 review fixes landed: V9 coinbase never merges into a non-pretty output and the block fee sum is limited to 10 lines ([DEC-0016](DECISIONS.md)); semantic-retry sentinel heights keep the pre-V9 interest selector, `pushBlock` checks outputs against inputs at V9, `popBlock` re-adds at the popped height, the deposit lookup is a required argument, and WalletGreen prices unconfirmed deposits at top + 1 ([DEC-0015](DECISIONS.md) amendment, [progress-v9.md](progress-v9.md)). Earlier update 2026-12-15, because slice 4 (interest v4, end of interest, creation-height withdrawals) is implemented and verified ([progress-v9.md](progress-v9.md), [DEC-0015](DECISIONS.md)). Earlier update 2026-12-12: slice 3.6 verified.
 
-Track every site that must change, inherit, or stay untouched for the shared V9 fork. Adjust rows as each slice lands. Heights: [DEC-0014](DECISIONS.md). Roadmap: [roadmap.md](roadmap.md). Detail notes: [multisig-term0-unlock.md](multisig-term0-unlock.md), [multisig-output-validation.md](multisig-output-validation.md).
+Track every site that must change, inherit, or stay untouched for the shared V9 fork. Adjust rows as each slice lands. Heights: [DEC-0014](DECISIONS.md). Roadmap: [roadmap.md](roadmap.md). Detail notes: [multisig-term0-unlock.md](slices/3.5/multisig-term0-unlock.md), [multisig-output-validation.md](slices/3.6/multisig-output-validation.md).
 
 Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until slices 3, 3.5, 3.6, and 4 are all included.
 
@@ -84,7 +84,7 @@ Do not ship `UPGRADE_HEIGHT_V9` / `TESTNET_UPGRADE_HEIGHT_V9` in a release until
 | leave | funding maturity | `validateInput` deposit `term != 0` path | `Blockchain.cpp` | Unchanged for this slice’s unlock rule |
 | leave | wallet builders | deposit create/withdraw | wallet sources | Stay `unlockTime == 0` |
 
-See [multisig-term0-unlock.md](multisig-term0-unlock.md).
+See [multisig-term0-unlock.md](slices/3.5/multisig-term0-unlock.md).
 
 ---
 
@@ -97,7 +97,7 @@ See [multisig-term0-unlock.md](multisig-term0-unlock.md).
 | leave | spends of old outputs | `validateInput` | `Blockchain.cpp` | Untouched; pre-fork outputs stay spendable post-V9 (proved in `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable`) |
 | leave | pre-fork pool reject | pool policy | — | Not adopted (slice 2.95) |
 
-See [multisig-output-validation.md](multisig-output-validation.md). Scan: [progress.md](progress.md) 2026-12-09 slice 2.95.
+See [multisig-output-validation.md](slices/3.6/multisig-output-validation.md). Scan: [progress.md](progress.md) 2026-12-09 slice 2.95.
 
 ---
 

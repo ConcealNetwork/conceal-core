@@ -57,7 +57,7 @@ Status: done (do not release V9 heights until slices 3.5, 3.6, and 4 are all inc
 
 ### Next
 
-Proceed to **slice 3.5** (term-0 multisig spend unlock, [multisig-term0-unlock.md](multisig-term0-unlock.md)) on the same V9 height. Keep V9 unreleased until slices 3.5, 3.6, and 4 are complete.
+Proceed to **slice 3.5** (term-0 multisig spend unlock, [multisig-term0-unlock.md](slices/3.5/multisig-term0-unlock.md)) on the same V9 height. Keep V9 unreleased until slices 3.5, 3.6, and 4 are complete.
 
 ## 2026-12-10 — Slice 3.5 done (term-0 multisig spend unlock)
 
@@ -77,7 +77,7 @@ Status: done (do not release V9 heights until slices 3.6 and 4 are also included
   - `tx_memory_pool::add_tx` (`!keptByBlock`) refuses not-yet-unlocked and timestamp-style term-0 spends cleanly instead of storing them; `keptByBlock` stays allowed for reorg `saveTransactions` safety.
   - `tx_memory_pool::fill_block_template` skips any pooled transaction whose `checkTermZeroMultisigUnlock(txd.tx, height) != Valid`.
 - Added unit tests `UpgradeV9TermZeroUnlock.CurrencyUnlockClassification`, `UpgradeV9TermZeroUnlock.PoolAdmissionTemplateAndReorgSafety`, and `UpgradeV9TermZeroUnlock.BlockchainCoreWalkAndLastFailedNotPoisoned` (end-to-end real `Blockchain` with signed 2-of-2 term-0 multisig escrow, real `pushBlock`, `lastFailed` preservation, `maxUsedBlock` cache guard, exact height boundary, timestamp rejection, and key-input + `term > 0` controls) in `tests/UnitTests/TransactionPool.cpp`.
-- Marked slice 3.5 ✅ in [roadmap.md](roadmap.md) and updated [multisig-term0-unlock.md](multisig-term0-unlock.md) and [v9-impact.md](v9-impact.md).
+- Marked slice 3.5 ✅ in [roadmap.md](roadmap.md) and updated [multisig-term0-unlock.md](slices/3.5/multisig-term0-unlock.md) and [v9-impact.md](v9-impact.md).
 
 ### Checks
 
@@ -87,7 +87,7 @@ Status: done (do not release V9 heights until slices 3.6 and 4 are also included
 
 ### Next
 
-Proceed to **slice 3.6** (multisig output validation, [multisig-output-validation.md](multisig-output-validation.md)) on the same V9 height. Keep V9 unreleased until slices 3.6 and 4 are complete.
+Proceed to **slice 3.6** (multisig output validation, [multisig-output-validation.md](slices/3.6/multisig-output-validation.md)) on the same V9 height. Keep V9 unreleased until slices 3.6 and 4 are complete.
 
 ## 2026-12-12 — Slice 3.6 done (multisig output validation)
 
@@ -103,7 +103,7 @@ Status: done (do not release V9 heights until slice 4 is also included).
   - `tx_memory_pool::add_tx` (`!keptByBlock`, `src/CryptoNoteCore/TransactionPool.cpp`) — rejects new invalid outputs at V9+ while keeping `keptByBlock` safe for reorg `saveTransactions`.
   - `tx_memory_pool::fill_block_template` (`src/CryptoNoteCore/TransactionPool.cpp`) — skips pre-V9 pooled transactions that would violate the V9 rule at `height`.
 - Added unit tests `UpgradeV9MultisigOutputs.BlockchainCheckTxOutputsAtAndAboveV9`, `UpgradeV9MultisigOutputs.PoolAdmissionTemplateAndReorgSafety`, and `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable` in `tests/UnitTests/TransactionPool.cpp` (following red-green TDD; end-to-end real `Blockchain` proves pre-V9 acceptance, post-V9 rejection, post-V9 spendability of pre-V9 zero-signature and duplicate-key outputs through full `validateInput` signature verification, and unchanged `KeyOutput` / `term > 0` deposit / distinct-key multisig behavior).
-- Marked slice 3.6 ✅ in [roadmap.md](roadmap.md) and updated [multisig-output-validation.md](multisig-output-validation.md) and [v9-impact.md](v9-impact.md).
+- Marked slice 3.6 ✅ in [roadmap.md](roadmap.md) and updated [multisig-output-validation.md](slices/3.6/multisig-output-validation.md) and [v9-impact.md](v9-impact.md).
 
 ### Checks
 

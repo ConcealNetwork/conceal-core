@@ -938,7 +938,7 @@ No consensus or wire-format change. Our clients send one decimal `Content-Length
 - Date: 2026-12-09
 - Status: Accepted
 - Owners: Conceal contributors
-- Related work: [roadmap.md](roadmap.md) slice 3; [progress.md](progress.md) (2026-12-09 slice 3 height choice); [multisig-term0-unlock.md](multisig-term0-unlock.md); [multisig-output-validation.md](multisig-output-validation.md)
+- Related work: [roadmap.md](roadmap.md) slice 3; [progress.md](progress.md) (2026-12-09 slice 3 height choice); [multisig-term0-unlock.md](slices/3.5/multisig-term0-unlock.md); [multisig-output-validation.md](slices/3.6/multisig-output-validation.md)
 - Supersedes: none
 - Superseded by: none
 
@@ -977,7 +977,7 @@ Consensus change at and above the heights once shipped. Because `BLOCK_MAJOR_VER
 
 - [roadmap.md](roadmap.md) — slice 3 height note.
 - [progress.md](progress.md) — 2026-12-09 slice 3 height-choice entry.
-- [multisig-term0-unlock.md](multisig-term0-unlock.md), [multisig-output-validation.md](multisig-output-validation.md) — shared height link.
+- [multisig-term0-unlock.md](slices/3.5/multisig-term0-unlock.md), [multisig-output-validation.md](slices/3.6/multisig-output-validation.md) — shared height link.
 - [v9-impact.md](v9-impact.md) — living V9 vs V8 scope and function inventory for slices 3 / 3.5 / 3.6 / 4.
 - This entry.
 
