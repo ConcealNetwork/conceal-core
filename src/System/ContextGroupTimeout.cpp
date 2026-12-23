@@ -21,3 +21,11 @@ ContextGroupTimeout::ContextGroupTimeout(Dispatcher& dispatcher, ContextGroup& c
     }
   });
 }
+
+void platform_system::runWithTimeout(Dispatcher& dispatcher, std::chrono::nanoseconds timeout,
+                                     std::function<void()>&& procedure) {
+  ContextGroup group(dispatcher);
+  ContextGroupTimeout groupTimeout(dispatcher, group, timeout);
+  group.spawn(std::move(procedure));
+  group.wait();
+}

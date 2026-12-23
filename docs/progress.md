@@ -4,6 +4,14 @@ Dated status notes for work tracked in [roadmap.md](roadmap.md). This file is cl
 
 When a slice finishes, tick it in the roadmap Status table and add an entry below. Mid-slice checkpoints are fine when something useful was verified.
 
+## Per-slice progress
+
+New slices keep their own log under `slices/<N>/progress.md`.
+
+| Slice | Progress |
+| --- | --- |
+| 4.9 | [slices/4.9/progress.md](slices/4.9/progress.md) |
+
 ## Entry shape
 
 ```markdown

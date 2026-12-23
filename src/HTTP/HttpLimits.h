@@ -20,7 +20,9 @@ const size_t HTTP_MAX_START_LINE_BYTES = 8 * 1024;
 const size_t HTTP_MAX_HEADER_FIELD_BYTES = 8 * 1024;
 const size_t HTTP_MAX_HEADER_LINES = 100;
 const size_t HTTP_MAX_SERVER_CONNECTIONS = 32;
-// No new socket bytes for this long closes an HttpServer connection. HttpClient reads are not timed.
+// No new socket bytes for this long closes an HttpServer connection.
 const std::chrono::seconds HTTP_SERVER_READ_SILENCE(60);
-
+// Whole-request limit for wallet requests to a remote node, including the wait for the shared
+// connection. It covers the full reply, so it must fit a large block batch on a slow link.
+const std::chrono::seconds HTTP_CLIENT_REQUEST_TIMEOUT(30);
 }

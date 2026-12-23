@@ -883,7 +883,7 @@ No consensus change. Nodes that previously accepted unsigned TXT answers no long
 - Owners: Conceal contributors
 - Related work: finding F-03 in the findings catalog; [progress.md](progress.md) (2026-12-08 HTTP RPC receive bounds)
 - Supersedes: none
-- Superseded by: none
+- Superseded by: in part [DEC-0017](#dec-0017-wallet-requests-to-a-remote-node-end-after-30-seconds) (2026-12-22): wallet requests to a remote node now end after 30 seconds.
 
 #### Context
 
@@ -899,7 +899,7 @@ No consensus change. Nodes that previously accepted unsigned TXT answers no long
 - The 16 KiB AI-discovery cap stays and now answers 413.
 - `HttpServer` holds at most 32 connections. An accepted connection past that is closed at once and no handler is spawned.
 - An `HttpServer` connection is closed after 60 seconds with no new socket bytes. The deadline is a constructor argument on `TcpStreambuf`; only `HttpServer` passes it.
-- `receiveResponse`, used by `HttpClient`, caps one reply at 512 MiB and has no read deadline.
+- `receiveResponse`, used by `HttpClient`, caps one reply at 512 MiB and has no read deadline. *Superseded in part by [DEC-0017](#dec-0017-wallet-requests-to-a-remote-node-end-after-30-seconds): `NodeRpcProxy` requests and `conceal_wallet::getFeeAddress()` now end after 30 seconds. `receiveResponse` itself is unchanged.*
 - `conceal-walletd --bind-address` defaults to `127.0.0.1`. The help text says to bind a LAN address only if other machines must reach it.
 - Daemon and simple-wallet `--rpc-bind-ip` stay at `127.0.0.1`. P2P stays on `0.0.0.0`.
 
@@ -1091,6 +1091,53 @@ Pool and miner policy at V9; no new consensus rule beyond the existing V9 pretty
 
 - [v9-impact.md](v9-impact.md) — section B rows and section F tests.
 - [progress-v9.md](progress-v9.md) — 2026-12-16 entry.
+- This entry.
+
+---
+
+### DEC-0017: Wallet requests to a remote node end after 30 seconds
+
+- Date: 2026-12-22
+- Status: Accepted. Slice 4.9 is still open: the after-fix conceal-desktop run and the reviews are pending.
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 4.9; [slices/4.9/slice.md](slices/4.9/slice.md); [slices/4.9/progress.md](slices/4.9/progress.md); [issue #44](https://github.com/Acktarius/conceal-core/issues/44). `docs/af.md` and `docs/av.md` are absent, so the AF/AV gate had nothing to check.
+- Supersedes: in part [DEC-0013](#dec-0013-http-rpc-receive-bounds-and-walletd-loopback-bind), the bullet that `receiveResponse` used by `HttpClient` has no read deadline, for wallet requests only.
+- Superseded by: none
+
+#### Context
+
+A remote node that accepts the TCP connection and never answers hung conceal-desktop on quit. `WalletGreen::save` joins the sync thread, which waits with no limit on a `NodeRpcProxy` request. A gdb run showed that request queued on the proxy's connection lock (`EventLock`) behind the status poll, whose read never returns. `NodeRpcProxy::m_rpcTimeout` (10000) existed but was never used. conceal-wallet hung the same way at startup in `getFeeAddress()`, which calls `HttpClient` directly. DEC-0013 had left the client untimed because a daemon may pause before it streams a reply.
+
+#### Decision
+
+- `platform_system::runWithTimeout(dispatcher, timeout, procedure)` in `src/System/ContextGroupTimeout.h` runs a procedure in its own context group and interrupts it at the timeout.
+- `NodeRpcProxy::withTimeout` wraps `binaryCommand`, `jsonCommand`, and `jsonRpcCommand`. The limit covers the wait for `EventLock` and the whole exchange. On timeout the request returns `NETWORK_ERROR`, and `HttpClient` drops the connection; the next request reconnects. Once `m_stop` is set, the request returns `operation_canceled` without sending.
+- `HTTP_CLIENT_REQUEST_TIMEOUT` = 30 s in `src/HTTP/HttpLimits.h`. It is the default for `m_rpcTimeout` (was 10000 ms, unused) and the limit for `conceal_wallet::getFeeAddress()`. `NodeRpcProxy::rpcTimeout(unsigned int)` still overrides it.
+- `HttpClient`, `TcpConnection::read`, and the server side are unchanged.
+
+#### Rationale
+
+A timeout inside `HttpClient::request` would not cover the lock wait. The poll would time out, then the sync request would send and stall again, so quit would take about two timeouts. Putting the lock inside the same deadline bounds quit to about one. 30 s is a whole-reply limit: it must fit a large `/queryblockslite.bin` or `/getblocks.bin` reply on a slow link, so 10 s was too short. A whole-reply limit also stops a node that trickles bytes forever, which an inactivity limit alone would not. A busy daemon answers `CORE_RPC_STATUS_BUSY` at once rather than pausing, so the DEC-0013 concern is limited to a daemon slower than 30 s, which the wallet now treats like a dropped connection.
+
+#### Consequences
+
+- A remote-node reply that takes longer than 30 s fails with `NETWORK_ERROR`. The status poll and the sync retry on their next cycle.
+- A timed-out `relayTransaction` may still have been relayed by the node. That is the same outcome as a dropped connection before this change. No retry was added.
+- `WalletGreen::save` runs before `NodeRpcProxy::shutdown()`, so on desktop quit the bound comes from the sync request's own deadline, not from `m_stop`.
+
+#### Compatibility impact
+
+Wallet-side only. No consensus, P2P, or daemon RPC change. Callers that set `rpcTimeout` explicitly keep their value.
+
+#### Evidence
+
+- `ContextGroupTimeoutTest.runWithTimeout*` (5 tests, including a silent TCP peer and an interrupted `Event` wait) in `tests/System/ContextGroupTimeoutTests.cpp`. `ctest -R "UnitTests|SystemTests"` passed 2026-12-22 ([slices/4.9/progress.md](slices/4.9/progress.md)).
+
+#### Documentation impact
+
+- [README.md](README.md) — HTTP RPC receive bounds note.
+- [slices/4.9/slice.md](slices/4.9/slice.md), [slices/4.9/progress.md](slices/4.9/progress.md).
+- DEC-0013 marked as superseded in part.
 - This entry.
 
 ---

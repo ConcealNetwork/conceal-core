@@ -131,6 +131,7 @@ private:
   std::error_code doGetTransaction(const crypto::Hash &transactionHash, cn::Transaction &transaction);
 
   void scheduleRequest(std::function<std::error_code()> &&procedure, const Callback &callback);
+  std::error_code withTimeout(const std::function<std::error_code()>& command);
   template <typename Request, typename Response>
   std::error_code binaryCommand(const std::string &url, const Request &req, Response &res);
   template <typename Request, typename Response>
