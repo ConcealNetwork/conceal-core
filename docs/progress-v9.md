@@ -317,3 +317,19 @@ Status: refactor only, no behavior change. SonarQube Cloud flagged maintainabili
 ### Next
 
 - Push the follow-up commit to the upstream PR and re-check the SonarQube Cloud report.
+
+## 2026-12-23 — CoreTests invalid-nonce flake
+
+Status: test fix only. Consensus rules are unchanged.
+
+### What changed
+
+- `gen_block_invalid_nonce` no longer assumes that `nonce - 1` always fails proof of work. After mining a valid block, the test decrements the nonce until `Currency::checkProofOfWork` fails, then submits that block. At the test difficulty of 120, a neighboring nonce can still meet the target, which made CI fail even when the node correctly accepted valid work.
+
+### Checks
+
+- Local rebuild and `core_tests` run are left to the operator.
+
+### Next
+
+- Rebuild `CoreTests` and rerun `core_tests`.
