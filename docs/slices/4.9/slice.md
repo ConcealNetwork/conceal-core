@@ -1,6 +1,6 @@
 # Slice 4.9 — NodeRpcProxy request timeout
 
-- **Status:** in progress. Code, tests, live after-fix checks, lint, and the sub-agent review are done; human review is open. Opened 2026-12-22 from [issue #44](https://github.com/Acktarius/conceal-core/issues/44).
+- **Status:** done. Closed 2026-12-23 after the human review. Opened 2026-12-22 from [issue #44](https://github.com/Acktarius/conceal-core/issues/44).
 - **Fork:** no. Wallet-side RPC client only. Block validity, daemon RPC, and P2P are unchanged.
 - **Decision:** [DEC-0017](../../DECISIONS.md) (supersedes in part the DEC-0013 bullet that `HttpClient` reads are not timed).
 
@@ -57,6 +57,7 @@ None.
 - 2026-12-23: clang-format applied to the changed hunks; rebuild and `ctest -R "UnitTests|SystemTests"` passed ([progress.md](progress.md)).
 - 2026-12-23: after-fix live checks passed: the conceal-wallet generate-then-exit run took `real 1m30.012s` (three timeouts), and conceal-desktop quit saved and exited normally ([progress.md](progress.md)).
 - 2026-12-23: sub-agent code review done; one test tightened, three nits accepted ([progress.md](progress.md)).
+- 2026-12-23: human review done; committed as `fix: time out wallet requests to a stalled remote node`; slice closed ([progress.md](progress.md)).
 
 ## Done when
 
@@ -66,6 +67,6 @@ None.
 - [x] **Startup check, conceal-wallet:** the same listener makes `conceal-wallet` fail within about one timeout at `getFeeAddress()` instead of hanging. Recorded in [progress.md](progress.md). *2026-12-23: generate-then-exit took `real 1m30.012s`, three 30 s timeouts.*
 - [x] **Lint and format:** clang-format (and clang-tidy if configured) is applied to the changed lines only. If clang tools are missing on this machine, install them first. *clang-format applied 2026-12-23; clang-tidy not configured (no `.clang-tidy`).*
 - [x] **Sub-agent code review:** findings are addressed or recorded as accepted. *2026-12-23: independent reviewer on a different model; R1 fixed (test), R2–R4 accepted ([progress.md](progress.md)).*
-- [ ] **Human code review:** done by the operator.
-- [ ] [progress.md](progress.md) has a dated entry for each verified step; the roadmap Status row is ticked.
+- [x] **Human code review:** done by the operator. *2026-12-23.*
+- [x] [progress.md](progress.md) has a dated entry for each verified step; the roadmap Status row is ticked.
 - [x] The 30 s default changed a default, so [DEC-0017](../../DECISIONS.md) records it.

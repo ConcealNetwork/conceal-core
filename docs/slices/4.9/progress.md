@@ -256,3 +256,24 @@ The reviewer also confirmed these points against the code:
 
 1. Human code review.
 2. Tick the roadmap row when it is done.
+
+## 2026-12-23 — Slice 4.9 (closed)
+
+### What changed
+
+- The operator reviewed the staged diff and committed it as `fix: time out wallet requests to a stalled remote node`.
+- Roadmap row set to ✅; DEC-0017 status updated.
+
+### Checks
+
+- Every Done-when item in [slice.md](slice.md) is ticked.
+- Last test run before the commit: `ctest -R "UnitTests|SystemTests"` passed, 2/2.
+
+### Live result
+
+- conceal-desktop quit against an unresponsive node saves and exits by itself. conceal-wallet generate-then-exit against the same listener takes 1m30s (three 30 s timeouts) instead of hanging.
+
+### Next
+
+- [Slice 4.91](../4.91/slice.md): a remote node with no fee address.
+- Outside this repository: conceal-desktop still saves on the GUI thread, so quit can show "not responding" for up to 30 s.

@@ -11,6 +11,7 @@ New slices keep their own log under `slices/<N>/progress.md`.
 | Slice | Progress |
 | --- | --- |
 | 4.9 | [slices/4.9/progress.md](slices/4.9/progress.md) |
+| 4.91 | [slices/4.91/progress.md](slices/4.91/progress.md) |
 
 ## Entry shape
 

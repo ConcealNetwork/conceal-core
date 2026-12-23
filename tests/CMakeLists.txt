@@ -14,6 +14,7 @@ file(GLOB_RECURSE TestGenerator TestGenerator/*)
 file(GLOB_RECURSE TransfersTests TransfersTests/*)
 file(GLOB_RECURSE UnitTests UnitTests/*)
 list(APPEND UnitTests ChainAudit/ChainAudit.cpp)
+list(APPEND UnitTests ../src/ConcealWallet/RemoteNodeFee.cpp)
 
 file(GLOB_RECURSE CryptoNoteProtocol ../src/CryptoNoteProtocol/*)
 file(GLOB_RECURSE P2p ../src/P2p/*)

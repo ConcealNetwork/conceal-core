@@ -6,8 +6,9 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "ConcealWallet.h"
-#include "TransferCmd.h"
 #include "Const.h"
+#include "RemoteNodeFee.h"
+#include "TransferCmd.h"
 
 #include <fstream>
 #include <future>
@@ -1295,7 +1296,12 @@ std::string conceal_wallet::getFeeAddress() {
 	  fail_msg_writer() << "Failed to parse remote node response";
   }
 
-  return address;
+  std::string feeAddress = selectNodeFeeAddress(m_dispatcher, m_daemon_host, address);
+  if (address.empty() && !feeAddress.empty()) {
+    logger(INFO, BRIGHT_WHITE)
+        << "Remote node gave no fee address, using the Conceal donation address";
+  }
+  return feeAddress;
 }
 
 

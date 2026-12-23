@@ -70,7 +70,7 @@ Ipv4Address Ipv4Resolver::resolve(const std::string& host) {
   }
 
   Ipv4Address address(ntohl(reinterpret_cast<sockaddr_in*>(addressInfo->ai_addr)->sin_addr.S_un.S_addr));
-  freeaddrinfo(addressInfo);
+  freeaddrinfo(addressInfos);
   return address;
 }
 

@@ -1098,7 +1098,7 @@ Pool and miner policy at V9; no new consensus rule beyond the existing V9 pretty
 ### DEC-0017: Wallet requests to a remote node end after 30 seconds
 
 - Date: 2026-12-22
-- Status: Accepted. Slice 4.9 is still open: the after-fix conceal-desktop run and the reviews are pending.
+- Status: Accepted. Slice 4.9 closed 2026-12-23 after the after-fix conceal-desktop run, the sub-agent review, and the human review.
 - Owners: Conceal contributors
 - Related work: [roadmap.md](roadmap.md) slice 4.9; [slices/4.9/slice.md](slices/4.9/slice.md); [slices/4.9/progress.md](slices/4.9/progress.md); [issue #44](https://github.com/Acktarius/conceal-core/issues/44). `docs/af.md` and `docs/av.md` are absent, so the AF/AV gate had nothing to check.
 - Supersedes: in part [DEC-0013](#dec-0013-http-rpc-receive-bounds-and-walletd-loopback-bind), the bullet that `receiveResponse` used by `HttpClient` has no read deadline, for wallet requests only.
@@ -1138,6 +1138,49 @@ Wallet-side only. No consensus, P2P, or daemon RPC change. Callers that set `rpc
 - [README.md](README.md) — HTTP RPC receive bounds note.
 - [slices/4.9/slice.md](slices/4.9/slice.md), [slices/4.9/progress.md](slices/4.9/progress.md).
 - DEC-0013 marked as superseded in part.
+- This entry.
+
+---
+
+### DEC-0018: A remote node with no fee address sends the node fee to the Conceal donation address
+
+- Date: 2026-12-23
+- Status: Accepted. Implemented 2026-12-23 in `src/ConcealWallet/RemoteNodeFee.{h,cpp}`; slice 4.91 closed 2026-12-23 after the human review. Amended the same day: local and LAN nodes are exempt, not only loopback.
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 4.91; [slices/4.91/slice.md](slices/4.91/slice.md); [slices/4.91/progress.md](slices/4.91/progress.md). `docs/af.md` and `docs/av.md` are absent, so the AF/AV gate had nothing to check.
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+conceal-wallet asks the node for `/feeaddress` at startup. `transfer_cmd::parseTx` adds a 10000 atomic-unit output to that address on every transfer. When the address is empty, no node fee is paid. A WAN node that gives no fee address, or does not answer, used to leave the wallet waiting with no limit; since [DEC-0017](#dec-0017-wallet-requests-to-a-remote-node-end-after-30-seconds) the request ends after 30 s, and the wallet then needs a defined outcome.
+
+#### Decision
+
+- conceal-wallet resolves the daemon host with `platform_system::Ipv4Resolver`. If the address is loopback (`Ipv4Address::isLoopback`, 127.0.0.0/8) or private (`Ipv4Address::isPrivate`, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), the node is local or LAN. Otherwise, including when the host does not resolve, it is WAN.
+- For a WAN node whose fee address is empty after `getFeeAddress()` (none published, request failed or timed out, or reply not parsable), conceal-wallet uses the Conceal donation address as the node fee address:
+  `ccx7V4LeUXy2eZ9waDXgsLS7Uc11e2CpNSCWVdxEqSRFAm6P6NQhSb7XMG1D6VAZKmJeaJP37WYQg84zbNrPduTX2whZ5pacfj`
+- Local and LAN nodes keep today's behaviour: no fee address means no node fee output.
+- The amount stays 10000 atomic units. Only the destination changes.
+- The startup log states that the donation address is used.
+
+#### Rationale
+
+The goal is that the wallet never stays stuck on a WAN node that gives no fee address: after the 30 s limit it carries on with a defined fee address instead of hanging or ending in a broken state. A local or LAN node is the user's own or trusted, and running one without a fee address is normal, so nothing changes there. Treating a failed request like "no fee" keeps one rule and no extra state. Reusing `Ipv4Resolver` and `Ipv4Address::isLoopback` / `isPrivate` keeps the classification identical to the one P2P already uses.
+
+#### Consequences
+
+- Users of a WAN node without `--fee-address` now pay 10000 atomic units per transfer that they did not pay before.
+- A transient `/feeaddress` failure at startup sends that session's node fees to the donation address even if the node has a fee address.
+- Link-local (169.254.0.0/16) and CGNAT (100.64.0.0/10) addresses count as WAN, because `isPrivate` does not cover them.
+
+#### Compatibility impact
+
+conceal-wallet only. No consensus, P2P, daemon RPC, or wallet file change. conceal-desktop and conceal-walletd are unchanged by this decision; desktop has its own fee-address handling.
+
+#### Documentation impact
+
+- [slices/4.91/slice.md](slices/4.91/slice.md), [slices/4.91/progress.md](slices/4.91/progress.md), [roadmap.md](roadmap.md).
 - This entry.
 
 ---
