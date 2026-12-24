@@ -9,7 +9,7 @@ Last updated: 2026-12-23, because slice 4.91 closed after its code, tests, and b
 ## Goals
 
 - **Node fixes:** slices 0 to 2.9, plus 2.91 hygiene and 2.92 P2P advertise. Serve the stored transaction whose global index list is empty, measure the pool, apply the local cap, drop a pool entry whose key image is already spent, cap a TTL at the 12-hour lifetime, catalog JSON-RPC memory use, leave the three hungry methods as they are, keep both `getblockhash` names with their busy-core policies documented, then send a full block to older peers. A failed lite-block rebuild asks another peer for the full block. Slice 2.91 hardens assert-only fixed-buffer copies in `src/`. Slice 2.92 sets `P2P_CURRENT_VERSION` to 3. Slice 2.93 moves the ring-signature scratch buffer off the stack. Slice 2.94 accepts a DNS checkpoint TXT only when libunbound marks it secure against the pinned `conceal.id` DS. No fork.
-- **Upgrade and storage:** slices 3, 3.5, 3.6, and 4 share one upgrade height for the transaction rules, the term-0 multisig spend unlock, multisig output validation, and the interest formula. Slice 5 is the MDBX migration.
+- **Upgrade and storage:** slices 3, 3.5, 3.6, and 4 share one upgrade height for the transaction rules, the term-0 multisig spend unlock, multisig output validation, and the interest formula. Slice 5.0 applies clang-format and clang-tidy (nesting, C++11 modernise, readability) to all first-party `src/`. Slice 5.1 is the MDBX migration; it depends on 5.0.
 
 ## Status
 
@@ -36,7 +36,8 @@ Last updated: 2026-12-23, because slice 4.91 closed after its code, tests, and b
 | 4.5 | ✅ | Alternative-chain reorg handling | no | Main-tx subset gate removed, bounded deduplicated alt-tx cache (`DEC-0006` cap), atomic rollback, `gen_chain_switch_1` + `AltChainReorg.*` passed |
 | 4.9 | ✅ | [NodeRpcProxy request timeout](slices/4.9/slice.md) | no | Stalled remote node hangs wallet quit ([#44](https://github.com/Acktarius/conceal-core/issues/44)). Wallet requests end after 30 s, including the connection-lock wait ([DEC-0017](DECISIONS.md)). Closed 2026-12-23 |
 | 4.91 | ✅ | [Remote node without a fee address](slices/4.91/slice.md) | no | conceal-wallet on a WAN node that gives no fee address carries on with the Conceal donation address as node fee address; local and LAN nodes unchanged ([DEC-0018](DECISIONS.md)). Closed 2026-12-23 |
-| 5 | ⬜ | MDBX and migration tool | no | Port from `ack/wallet`, after the upgrade |
+| 5.0 | ⬜ | [Clang-format and clang-tidy pass](slices/5.0/slice.md) | no | `.clang-format` + `.clang-tidy` committed; nesting, C++11 modernise, readability; build still passes |
+| 5.1 | ⬜ | MDBX and migration tool | no | Port from `ack/wallet`, after the upgrade. Depends on 5.0 |
 
 ## Slices
 
@@ -339,10 +340,20 @@ else if (ttl.ttl - now > std::max(m_currency.mempoolTxLiveTime(), m_currency.blo
 - **Depends on:** 4.9.
 - **Fork:** no.
 
-### 5. MDBX and migration tool
+### 5.0. Clang-format and clang-tidy pass
+
+- **Goal:** apply a committed `.clang-format` and `.clang-tidy` configuration to all first-party `src/`; resolve all raised warnings with priority on nesting reduction (early-return / guard-clause refactors), C++11 modernisation (`modernize-*`), and readability. No behavior change, no protocol or consensus impact.
+- **Depends on:** none.
+- **Fork:** no.
+- **Done when:**
+  - `.clang-format` is committed; all first-party `src/` files pass `clang-format --dry-run --Werror`.
+  - `.clang-tidy` is committed; `clang-tidy` reports zero warnings for the enabled checks (nesting, `modernize-*`, `readability-*`).
+  - Full `cmake --build` still succeeds after all patches.
+
+### 5.1. MDBX and migration tool
 
 - **Goal:** port the MDBX blockchain store and a one-way migration tool from branch `ack/wallet`. Chain bytes and consensus rules stay the same. [DEC-0003](DECISIONS.md) left this out of the P2P naming port; this slice is that deferred work.
-- **Depends on:** slice 0. The port must keep the empty-index lookup behavior. Scheduled after slices 3, 3.5, 3.6, and 4 so the upgrade is not blocked on the storage port.
+- **Depends on:** slice 5.0 (format baseline) and slice 0. The port must keep the empty-index lookup behavior. Scheduled after slices 3, 3.5, 3.6, and 4 so the upgrade is not blocked on the storage port.
 - **Sequencing (decided 2026-12-15, incremental):** start only after V9 has activated on mainnet. The V9 release is a mandatory upgrade, and an older node splits off at the first block whose withdrawal mints v4 interest above v3. Shipping a one-way storage migration in the same release would give operators a reason to delay, would block rollback to the previous binary, and would make an activation failure harder to attribute. The month before V9 goes to code review, testnet activation, the fork announcement, and wallet readiness ([interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md)). Ship MDBX later as a non-fork release, opt-in first.
 - **Fork:** no.
 - **Done when:**
