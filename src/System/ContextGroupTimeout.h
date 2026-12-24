@@ -5,10 +5,11 @@
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#pragma once 
-#include <chrono>
+#pragma once
 #include <System/ContextGroup.h>
 #include <System/Timer.h>
+#include <chrono>
+#include <functional>
 
 namespace platform_system {
 
@@ -21,4 +22,8 @@ private:
   ContextGroup workingContextGroup;
 };
 
+// Exceptions escaping the procedure, including InterruptedException on timeout, are dropped;
+// the procedure reports its own outcome.
+void runWithTimeout(Dispatcher& dispatcher, std::chrono::nanoseconds timeout,
+                    std::function<void()>&& procedure);
 }

@@ -4,8 +4,12 @@ Requirements, dependencies, upgrade and removal rules, the workflow, and the
 developer test plan live in [docs/packaging.md](../../docs/packaging.md).
 This file covers only what is specific to this directory.
 
-The `.deb` is distributed through GitHub only. It is not submitted to the
-Debian or Ubuntu archives, and it is not part of the Omarchy submission.
+The `.deb` built here is distributed through GitHub. Since 2026-12-10 the same
+packaging is also uploaded as a signed source package to the Launchpad PPA
+`ppa:concealnetwork/conceal-core`, which builds its own `.deb` files
+(procedure in [docs/packaging.md](../../docs/packaging.md#launchpad-ppa)). It
+is not submitted to the Debian or Ubuntu archives, and it is not part of the
+Omarchy submission.
 
 ## Files
 
@@ -22,7 +26,8 @@ These are the `debian/` files from the
   code.
 - `changelog`: template entry. The workflow replaces the version with the
   build version.
-- `source/format`: `3.0 (native)`.
+- `source/format`: `3.0 (quilt)`. The PPA workflow supplies the matching
+  `conceal-core_<ver>.orig.tar.gz`; a local `-b` build does not need it.
 
 The repository has no top-level `debian/` directory. `dpkg-buildpackage`
 expects one, so the build copies this directory to `debian/` first and leaves

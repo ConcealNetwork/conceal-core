@@ -13,6 +13,7 @@
 
 #include "Common/Util.h"
 #include "CryptoNote.h"
+#include "IWallet.h"
 #include "crypto/crypto.h"
 #include "Wallet/WalletErrors.h"
 #include "Wallet/LegacyKeysImporter.h"
@@ -23,6 +24,22 @@ namespace cn {
 bool validateAddress(const std::string& address, const cn::Currency& currency) {
   cn::AccountPublicAddress ignore;
   return currency.parseAccountAddressString(address, ignore);
+}
+
+uint64_t calculateDepositsAmount(const std::vector<TransactionOutputInformation>& transfers, const Currency& currency,
+                                 const ITransfersContainer& container, uint32_t unconfirmedLockHeight) {
+  uint64_t sum = 0;
+  for (const TransactionOutputInformation& deposit : transfers) {
+    TransactionInformation info;
+    if (!container.getTransactionInformation(deposit.transactionHash, info)) {
+      continue;
+    }
+
+    const uint32_t lockHeight =
+        info.blockHeight == WALLET_UNCONFIRMED_TRANSACTION_HEIGHT ? unconfirmedLockHeight : info.blockHeight;
+    sum += deposit.amount + currency.calculateInterest(deposit.amount, deposit.term, lockHeight);
+  }
+  return sum;
 }
 
 void throwIfKeysMissmatch(const crypto::SecretKey& secretKey, const crypto::PublicKey& expectedPublicKey, const std::string& message) {

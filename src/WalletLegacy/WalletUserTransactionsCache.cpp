@@ -330,10 +330,9 @@ std::deque<std::unique_ptr<WalletLegacyEvent>> WalletUserTransactionsCache::onTr
     // notification event
     events.push_back(std::unique_ptr<WalletLegacyEvent>(new WalletTransactionUpdatedEvent(id)));
 
-    if (tr.firstDepositId != WALLET_LEGACY_INVALID_DEPOSIT_ID) {
-      for (auto dId = tr.firstDepositId; dId < tr.firstDepositId + tr.depositCount; ++dId) {
-        m_unconfirmedTransactions.eraseCreatedDeposit(dId);
-      }
+    auto repricedDepositIds = confirmCreatedDeposits(tr, txInfo.blockHeight, currency);
+    if (!repricedDepositIds.empty()) {
+      events.push_back(std::unique_ptr<WalletLegacyEvent>(new WalletDepositsUpdatedEvent(std::move(repricedDepositIds))));
     }
   }
 
@@ -643,6 +642,24 @@ std::vector<DepositId> WalletUserTransactionsCache::processSpentDeposits(Transac
     deposits.push_back(depositId);
   }
   return deposits;
+}
+
+std::vector<DepositId> WalletUserTransactionsCache::confirmCreatedDeposits(const WalletLegacyTransaction& transaction, uint32_t blockHeight, const Currency& currency) {
+  std::vector<DepositId> repricedDepositIds;
+  if (transaction.firstDepositId == WALLET_LEGACY_INVALID_DEPOSIT_ID) {
+    return repricedDepositIds;
+  }
+
+  for (auto dId = transaction.firstDepositId; dId < transaction.firstDepositId + transaction.depositCount; ++dId) {
+    m_unconfirmedTransactions.eraseCreatedDeposit(dId);
+    /* withdrawals pay the cached interest; consensus prices it at the creating block */
+    if (blockHeight != WALLET_LEGACY_UNCONFIRMED_TRANSACTION_HEIGHT) {
+      Deposit& deposit = getDeposit(dId);
+      deposit.interest = currency.calculateInterest(deposit.amount, deposit.term, blockHeight);
+      repricedDepositIds.push_back(dId);
+    }
+  }
+  return repricedDepositIds;
 }
 
 DepositId WalletUserTransactionsCache::getDepositId(const Hash& creatingTransactionHash, uint32_t outputInTransaction) {

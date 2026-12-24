@@ -529,6 +529,8 @@ namespace cn
       transactionInfo.hash = transaction->getTransactionHash();
       
       uint64_t t_height = transactionInfo.blockHeight;
+      /* the creating block is at least the next one; the cache re-prices on confirmation */
+      const uint32_t lockHeight = m_node.getLastLocalBlockHeight() + 1;
 
       Deposit deposit;
       deposit.amount = std::abs(transactionInfo.totalAmount) - transactionInfo.fee;
@@ -536,7 +538,7 @@ namespace cn
       deposit.creatingTransactionId = context->transactionId;
       deposit.spendingTransactionId = WALLET_LEGACY_INVALID_TRANSACTION_ID;
       deposit.height = t_height;
-      deposit.interest = m_currency.calculateInterest(deposit.amount, deposit.term, deposit.height);
+      deposit.interest = m_currency.calculateInterest(deposit.amount, deposit.term, lockHeight);
       deposit.locked = true;
       deposit.unlockHeight = t_height + context->depositTerm;
       DepositId depositId = m_transactionsCache.insertDeposit(deposit, depositIndex, transaction->getTransactionHash());

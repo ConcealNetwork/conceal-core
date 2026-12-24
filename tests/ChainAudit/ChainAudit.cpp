@@ -78,7 +78,7 @@ namespace chain_audit
       for (const auto &tx : transactions)
       {
         uint64_t fee = 0;
-        if (currency.getTransactionFee(tx, fee, height))
+        if (currency.getTransactionFee(tx, fee, height, Currency::DepositHeightLookup()))
         {
           total += fee;
         }
@@ -93,7 +93,7 @@ namespace chain_audit
       uint64_t total = 0;
       for (const auto &tx : transactions)
       {
-        total += currency.calculateTotalTransactionInterest(tx, height);
+        total += currency.calculateTotalTransactionInterest(tx, height, Currency::DepositHeightLookup());
       }
       return total;
     }

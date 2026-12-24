@@ -6,8 +6,9 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "ConcealWallet.h"
-#include "TransferCmd.h"
 #include "Const.h"
+#include "RemoteNodeFee.h"
+#include "TransferCmd.h"
 
 #include <fstream>
 #include <future>
@@ -27,17 +28,19 @@
 
 #include "Common/Base58.h"
 #include "Common/CommandLine.h"
+#include "Common/DnsTools.h"
+#include "Common/PathTools.h"
 #include "Common/SignalHandler.h"
 #include "Common/StringTools.h"
-#include "Common/PathTools.h"
 #include "Common/Util.h"
-#include "Common/DnsTools.h"
 #include "CryptoNoteCore/CryptoNoteFormatUtils.h"
+#include "CryptoNoteCore/CryptoNoteTools.h"
 #include "CryptoNoteProtocol/CryptoNoteProtocolHandler.h"
+#include "HTTP/HttpLimits.h"
 #include "NodeRpcProxy/NodeRpcProxy.h"
 #include "Rpc/CoreRpcServerCommandsDefinitions.h"
 #include "Rpc/HttpClient.h"
-#include "CryptoNoteCore/CryptoNoteTools.h"
+#include "System/ContextGroupTimeout.h"
 
 #include "Wallet/WalletGreen.h"
 #include "Wallet/WalletRpcServer.h"
@@ -1276,12 +1279,13 @@ std::string conceal_wallet::getFeeAddress() {
   HttpResponse res;
 
   req.setUrl("/feeaddress");
-  try {
-	  httpClient.request(req, res);
-  }
-  catch (const std::exception& e) {
-	  fail_msg_writer() << "Error connecting to the remote node: " << e.what();
-  }
+  platform_system::runWithTimeout(m_dispatcher, HTTP_CLIENT_REQUEST_TIMEOUT, [&] {
+    try {
+      httpClient.request(req, res);
+    } catch (const std::exception& e) {
+      fail_msg_writer() << "Error connecting to the remote node: " << e.what();
+    }
+  });
 
   if (res.getStatus() != HttpResponse::STATUS_200) {
 	  fail_msg_writer() << "Remote node returned code " + std::to_string(res.getStatus());
@@ -1292,7 +1296,12 @@ std::string conceal_wallet::getFeeAddress() {
 	  fail_msg_writer() << "Failed to parse remote node response";
   }
 
-  return address;
+  std::string feeAddress = selectNodeFeeAddress(m_dispatcher, m_daemon_host, address);
+  if (address.empty() && !feeAddress.empty()) {
+    logger(INFO, BRIGHT_WHITE)
+        << "Remote node gave no fee address, using the Conceal donation address";
+  }
+  return feeAddress;
 }
 
 
@@ -1690,7 +1699,10 @@ bool conceal_wallet::deposit(const std::vector<std::string> &args)
       return true;
     }
 
-    if (!m_chelper.confirm_deposit(deposit_term, deposit_amount, m_testnet, m_currency, logger))
+    /* the creating block is at least the next one */
+    const uint32_t lockHeight = m_node->getLastLocalBlockHeight() + 1;
+
+    if (!m_chelper.confirm_deposit(deposit_term, deposit_amount, lockHeight, m_testnet, m_currency, logger))
     {
       logger(ERROR) << "Deposit is not being created.";
       return true;

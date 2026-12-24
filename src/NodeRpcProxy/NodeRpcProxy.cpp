@@ -12,14 +12,16 @@
 #include <system_error>
 #include <thread>
 
+#include <CryptoNoteCore/TransactionApi.h>
+#include <HTTP/HttpLimits.h>
 #include <HTTP/HttpRequest.h>
 #include <HTTP/HttpResponse.h>
 #include <System/ContextGroup.h>
+#include <System/ContextGroupTimeout.h>
 #include <System/Dispatcher.h>
 #include <System/Event.h>
 #include <System/EventLock.h>
 #include <System/Timer.h>
-#include <CryptoNoteCore/TransactionApi.h>
 
 #include "Common/StringTools.h"
 #include "CryptoNoteCore/CryptoNoteBasicImpl.h"
@@ -52,14 +54,12 @@ std::error_code interpretResponseStatus(const std::string& status) {
 
 }
 
-NodeRpcProxy::NodeRpcProxy(const std::string& nodeHost, unsigned short nodePort) :
-  m_nodeHost(nodeHost),
-  m_nodePort(nodePort),
-  m_rpcTimeout(10000),
-  m_pullInterval(5000),
-  m_lastLocalBlockTimestamp(0),
-  m_connected(true) {
-    resetInternalState();
+NodeRpcProxy::NodeRpcProxy(const std::string& nodeHost, unsigned short nodePort)
+    : m_nodeHost(nodeHost), m_nodePort(nodePort),
+      m_rpcTimeout(static_cast<unsigned int>(
+          std::chrono::milliseconds(HTTP_CLIENT_REQUEST_TIMEOUT).count())),
+      m_pullInterval(5000), m_lastLocalBlockTimestamp(0), m_connected(true) {
+  resetInternalState();
 }
 
 NodeRpcProxy::~NodeRpcProxy() {
@@ -671,75 +671,94 @@ void NodeRpcProxy::scheduleRequest(std::function<std::error_code()>&& procedure,
     }, std::move(procedure), callback));
 }
 
-template <typename Request, typename Response>
-std::error_code NodeRpcProxy::binaryCommand(const std::string& url, const Request& req, Response& res) {
-  std::error_code ec;
-
-  try {
-    EventLock eventLock(*m_httpEvent);
-    invokeBinaryCommand(*m_httpClient, url, req, res);
-    ec = interpretResponseStatus(res.status);
-  } catch (const ConnectException&) {
-    ec = make_error_code(error::CONNECT_ERROR);
-  } catch (const std::exception&) {
-    ec = make_error_code(error::NETWORK_ERROR);
+std::error_code NodeRpcProxy::withTimeout(const std::function<std::error_code()>& command) {
+  if (m_stop) {
+    return std::make_error_code(std::errc::operation_canceled);
   }
 
+  std::error_code ec = make_error_code(error::NETWORK_ERROR);
+  runWithTimeout(*m_dispatcher, std::chrono::milliseconds(m_rpcTimeout),
+                 [&ec, &command] { ec = command(); });
   return ec;
 }
 
 template <typename Request, typename Response>
-std::error_code NodeRpcProxy::jsonCommand(const std::string& url, const Request& req, Response& res) {
-  std::error_code ec;
+std::error_code NodeRpcProxy::binaryCommand(const std::string& url, const Request& req,
+                                            Response& res) {
+  return withTimeout([&]() -> std::error_code {
+    std::error_code ec;
 
-  try {
-    EventLock eventLock(*m_httpEvent);
-    invokeJsonCommand(*m_httpClient, url, req, res);
-    ec = interpretResponseStatus(res.status);
-  } catch (const ConnectException&) {
-    ec = make_error_code(error::CONNECT_ERROR);
-  } catch (const std::exception&) {
-    ec = make_error_code(error::NETWORK_ERROR);
-  }
+    try {
+      EventLock eventLock(*m_httpEvent);
+      invokeBinaryCommand(*m_httpClient, url, req, res);
+      ec = interpretResponseStatus(res.status);
+    } catch (const ConnectException&) {
+      ec = make_error_code(error::CONNECT_ERROR);
+    } catch (const std::exception&) {
+      ec = make_error_code(error::NETWORK_ERROR);
+    }
 
-  return ec;
+    return ec;
+  });
+}
+
+template <typename Request, typename Response>
+std::error_code NodeRpcProxy::jsonCommand(const std::string& url, const Request& req,
+                                          Response& res) {
+  return withTimeout([&]() -> std::error_code {
+    std::error_code ec;
+
+    try {
+      EventLock eventLock(*m_httpEvent);
+      invokeJsonCommand(*m_httpClient, url, req, res);
+      ec = interpretResponseStatus(res.status);
+    } catch (const ConnectException&) {
+      ec = make_error_code(error::CONNECT_ERROR);
+    } catch (const std::exception&) {
+      ec = make_error_code(error::NETWORK_ERROR);
+    }
+
+    return ec;
+  });
 }
 
 template <typename Request, typename Response>
 std::error_code NodeRpcProxy::jsonRpcCommand(const std::string& method, const Request& req, Response& res) {
-  std::error_code ec = make_error_code(error::INTERNAL_NODE_ERROR);
+  return withTimeout([&]() -> std::error_code {
+    std::error_code ec = make_error_code(error::INTERNAL_NODE_ERROR);
 
-  try {
-    EventLock eventLock(*m_httpEvent);
+    try {
+      EventLock eventLock(*m_httpEvent);
 
-    JsonRpc::JsonRpcRequest jsReq;
+      JsonRpc::JsonRpcRequest jsReq;
 
-    jsReq.setMethod(method);
-    jsReq.setParams(req);
+      jsReq.setMethod(method);
+      jsReq.setParams(req);
 
-    HttpRequest httpReq;
-    HttpResponse httpRes;
+      HttpRequest httpReq;
+      HttpResponse httpRes;
 
-    httpReq.setUrl("/json_rpc");
-    httpReq.setBody(jsReq.getBody());
+      httpReq.setUrl("/json_rpc");
+      httpReq.setBody(jsReq.getBody());
 
-    m_httpClient->request(httpReq, httpRes);
+      m_httpClient->request(httpReq, httpRes);
 
-    JsonRpc::JsonRpcResponse jsRes;
+      JsonRpc::JsonRpcResponse jsRes;
 
-    if (httpRes.getStatus() == HttpResponse::STATUS_200) {
-      jsRes.parse(httpRes.getBody());
-      if (jsRes.getResult(res)) {
-        ec = interpretResponseStatus(res.status);
+      if (httpRes.getStatus() == HttpResponse::STATUS_200) {
+        jsRes.parse(httpRes.getBody());
+        if (jsRes.getResult(res)) {
+          ec = interpretResponseStatus(res.status);
+        }
       }
+    } catch (const ConnectException&) {
+      ec = make_error_code(error::CONNECT_ERROR);
+    } catch (const std::exception&) {
+      ec = make_error_code(error::NETWORK_ERROR);
     }
-  } catch (const ConnectException&) {
-    ec = make_error_code(error::CONNECT_ERROR);
-  } catch (const std::exception&) {
-    ec = make_error_code(error::NETWORK_ERROR);
-  }
 
-  return ec;
+    return ec;
+  });
 }
 
 }

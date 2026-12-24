@@ -86,7 +86,7 @@ bool test_generator::constructBlock(cn::Block& blk, uint32_t height, const crypt
   size_t txsSize = 0;
   for (auto& tx : txList) {
     uint64_t fee = 0;
-    bool r = m_currency.getTransactionFee(tx, fee, height);
+    bool r = m_currency.getTransactionFee(tx, fee, height, Currency::DepositHeightLookup());
     CHECK_AND_ASSERT_MES(r, false, "wrong transaction passed to construct_block");
     totalFee += fee;
     txsSize += getObjectBinarySize(tx);
@@ -220,7 +220,7 @@ bool test_generator::constructMaxSizeBlock(cn::Block& blk, const cn::Block& blkP
   uint32_t height = get_block_height(blkPrev) + 1;
   for (auto& tx : txList) {
     uint64_t fee = 0;
-    bool r = m_currency.getTransactionFee(tx, fee, height);
+    bool r = m_currency.getTransactionFee(tx, fee, height, Currency::DepositHeightLookup());
     CHECK_AND_ASSERT_MES(r, false, "wrong transaction passed to construct_max_size_block");
     totalFee += fee;
     txsSize += getObjectBinarySize(tx);

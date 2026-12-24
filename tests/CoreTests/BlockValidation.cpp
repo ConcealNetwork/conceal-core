@@ -7,6 +7,7 @@
 #include "TestGenerator.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 #include "Common/StringTools.h"
+#include "crypto/hash.h"
 
 using namespace common;
 using namespace crypto;
@@ -206,7 +207,18 @@ bool gen_block_invalid_nonce::generate(std::vector<test_event_entry>& events) co
       return false;
   }
   while (0 == blk_3.nonce);
-  --blk_3.nonce;
+
+  // nonce-1 is usually invalid, but at this difficulty it can still meet the target.
+  crypto::cn_context cnContext;
+  crypto::Hash proofOfWork;
+  const uint32_t validNonce = blk_3.nonce;
+  do
+  {
+    --blk_3.nonce;
+    if (blk_3.nonce == validNonce)
+      return false;
+  }
+  while (m_currency.checkProofOfWork(cnContext, blk_3, diffic, proofOfWork));
   events.push_back(blk_3);
 
   return true;

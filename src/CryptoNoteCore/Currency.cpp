@@ -7,7 +7,11 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "Currency.h"
+
+#include <algorithm>
 #include <cctype>
+#include <unordered_set>
+
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/lexical_cast.hpp>
 #include "../Common/Base58.h"
@@ -253,6 +257,29 @@ namespace cn
       term = m_depositMaxTermV1;
     }
 
+    /* end of interest: the deposit stays a valid time lock */
+    if (lockHeight >= m_depositHeightV5)
+    {
+      return 0;
+    }
+
+    /* deposits 4.0: month count only from an exact legal term */
+    if (isUpgradeV9Active(lockHeight))
+    {
+      for (uint32_t months = 1; months <= 12; ++months)
+      {
+        if (term == months * m_depositMinTermV3)
+        {
+          return calculateInterestV4(amount, months);
+        }
+      }
+    }
+
+    return calculateInterestPreV9(amount, term, lockHeight);
+  }
+
+  uint64_t Currency::calculateInterestPreV9(uint64_t amount, uint32_t term, uint32_t lockHeight) const
+  {
     /* deposits 3.0 and investments 1.0 */
     if (term % m_depositMinTermV3 == 0 && lockHeight > m_depositHeightV3)
     {
@@ -426,7 +453,39 @@ namespace cn
     return static_cast<uint64_t>(interest);
   }
 
-  uint64_t Currency::getInterestForInput(const MultisignatureInput &input, uint32_t height) const
+  /* floor(amount * months * (baseAprTenths + months - 1) / 12000), one final division */
+  uint64_t Currency::calculateInterestV4(uint64_t amount, uint32_t months) const
+  {
+    if (months == 0 || months > 12)
+    {
+      return 0;
+    }
+
+    const uint64_t tier2Floor = 10000 * m_coin;
+    const uint64_t tier3Floor = 20000 * m_coin;
+
+    uint32_t baseAprTenths = 29;
+
+    if (amount >= tier2Floor && amount < tier3Floor)
+      baseAprTenths = 39;
+
+    if (amount >= tier3Floor)
+      baseAprTenths = 49;
+
+    const uint32_t factor = months * (baseAprTenths + months - 1);
+
+    uint64_t productHi;
+    const uint64_t productLo = mul128(amount, factor, &productHi);
+
+    uint64_t quotientHi;
+    uint64_t quotientLo;
+    div128_32(productHi, productLo, 12000, &quotientHi, &quotientLo);
+
+    return quotientLo;
+  }
+
+  uint64_t Currency::getInterestForInput(const MultisignatureInput &input, uint32_t height,
+                                         const DepositHeightLookup &depositHeight) const
   {
     /* Reject terms that could never have originated from a valid deposit
        output. The largest legal deposit term across all eras is
@@ -437,9 +496,26 @@ namespace cn
     }
 
     uint32_t lockHeight = height - input.term;
+
+    /* check_tx_semantic retries pre-V4 spends at height 0 or uint32 max. That wrapped
+       lock height is not a block, so it is priced with the pre-V9 formula it was
+       accepted with, not compared against V9 or DEPOSIT_HEIGHT_V5. */
+    if (height < input.term || height > m_maxBlockHeight)
+    {
+      return calculateInterestPreV9(input.amount, input.term, lockHeight);
+    }
+
     if (height == m_blockWithMissingInterest)
     {
       lockHeight = height;
+    }
+
+    /* height - term drifts forward when a deposit is withdrawn late; from V9 the
+       creation height keeps the deposit in the frame it was opened in. */
+    uint32_t creationHeight = 0;
+    if (isUpgradeV9Active(height) && depositHeight && depositHeight(input, creationHeight))
+    {
+      lockHeight = creationHeight;
     }
 
     return calculateInterest(input.amount, input.term, lockHeight);
@@ -447,7 +523,8 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  uint64_t Currency::calculateTotalTransactionInterest(const Transaction &tx, uint32_t height) const
+  uint64_t Currency::calculateTotalTransactionInterest(const Transaction &tx, uint32_t height,
+                                                       const DepositHeightLookup &depositHeight) const
   {
     uint64_t interest = 0;
     for (const TransactionInput &input : tx.inputs)
@@ -457,7 +534,7 @@ namespace cn
         const MultisignatureInput &multisignatureInput = boost::get<MultisignatureInput>(input);
         if (multisignatureInput.term != 0)
         {
-          interest += getInterestForInput(multisignatureInput, height);
+          interest += getInterestForInput(multisignatureInput, height, depositHeight);
         }
       }
     }
@@ -467,19 +544,21 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  uint64_t Currency::getTransactionInputAmount(const TransactionInput &in, uint32_t height) const
+  uint64_t Currency::getTransactionInputAmount(const TransactionInput &in, uint32_t height,
+                                               const DepositHeightLookup &depositHeight) const
   {
-    return boost::apply_visitor(input_amount_visitor(*this, height), in);
+    return boost::apply_visitor(input_amount_visitor(*this, height, depositHeight), in);
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  uint64_t Currency::getTransactionAllInputsAmount(const Transaction &tx, uint32_t height) const
+  uint64_t Currency::getTransactionAllInputsAmount(const Transaction &tx, uint32_t height,
+                                                   const DepositHeightLookup &depositHeight) const
   {
     uint64_t amount = 0;
     for (const auto &in : tx.inputs)
     {
-      amount += getTransactionInputAmount(in, height);
+      amount += getTransactionInputAmount(in, height, depositHeight);
     }
 
     return amount;
@@ -487,7 +566,8 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  bool Currency::getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height) const
+  bool Currency::getTransactionFee(const Transaction &tx, uint64_t &fee, uint32_t height,
+                                   const DepositHeightLookup &depositHeight) const
   {
     uint64_t amount_in = 0;
     uint64_t amount_out = 0;
@@ -500,7 +580,7 @@ namespace cn
 
     for (const auto &in : tx.inputs)
     {
-      amount_in += getTransactionInputAmount(in, height);
+      amount_in += getTransactionInputAmount(in, height, depositHeight);
     }
 
     for (const auto &o : tx.outputs)
@@ -549,15 +629,171 @@ namespace cn
 
   /* ---------------------------------------------------------------------------------------------------- */
 
-  uint64_t Currency::getTransactionFee(const Transaction &tx, uint32_t height) const
+  uint64_t Currency::getTransactionFee(const Transaction &tx, uint32_t height,
+                                       const DepositHeightLookup &depositHeight) const
   {
     uint64_t r = 0;
-    if (!getTransactionFee(tx, r, height))
+    if (!getTransactionFee(tx, r, height, depositHeight))
     {
       r = 0;
     }
 
     return r;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  bool Currency::isTermZeroMultisigSpend(const Transaction &tx)
+  {
+    if (is_coinbase(tx))
+    {
+      return false;
+    }
+
+    bool hasMultisigInput = false;
+    for (const auto &in : tx.inputs)
+    {
+      if (in.type() == typeid(MultisignatureInput))
+      {
+        if (boost::get<MultisignatureInput>(in).term != 0)
+        {
+          return false;
+        }
+        hasMultisigInput = true;
+      }
+    }
+
+    return hasMultisigInput;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  bool Currency::hasTermZeroMultisigInput(const Transaction &tx)
+  {
+    if (is_coinbase(tx))
+    {
+      return false;
+    }
+
+    for (const auto &in : tx.inputs)
+    {
+      if (in.type() == typeid(MultisignatureInput) &&
+          boost::get<MultisignatureInput>(in).term == 0)
+      {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  Currency::TermZeroMultisigUnlockStatus Currency::checkTermZeroMultisigUnlock(
+      const Transaction &tx, uint64_t blockHeight) const
+  {
+    if (!isUpgradeV9Active(blockHeight) || tx.unlockTime == 0 || !hasTermZeroMultisigInput(tx))
+    {
+      return TermZeroMultisigUnlockStatus::Valid;
+    }
+
+    if (tx.unlockTime >= m_maxBlockHeight)
+    {
+      return TermZeroMultisigUnlockStatus::InvalidTimestampUnlock;
+    }
+
+    if (blockHeight < tx.unlockTime)
+    {
+      return TermZeroMultisigUnlockStatus::NotYetUnlocked;
+    }
+
+    return TermZeroMultisigUnlockStatus::Valid;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  bool Currency::hasDuplicateMultisignatureKeys(const MultisignatureOutput &output)
+  {
+    if (output.keys.size() <= 1)
+    {
+      return false;
+    }
+
+    std::unordered_set<crypto::PublicKey> seenKeys;
+    seenKeys.reserve(output.keys.size());
+    for (const crypto::PublicKey &key : output.keys)
+    {
+      if (!seenKeys.insert(key).second)
+      {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  bool Currency::checkMultisignatureOutputs(const Transaction &tx, uint32_t height, std::string *error) const
+  {
+    if (!isUpgradeV9Active(height) || is_coinbase(tx))
+    {
+      return true;
+    }
+
+    for (const TransactionOutput &out : tx.outputs)
+    {
+      if (out.target.type() != typeid(MultisignatureOutput))
+      {
+        continue;
+      }
+
+      const MultisignatureOutput &msig = boost::get<MultisignatureOutput>(out.target);
+      if (msig.requiredSignatureCount == 0)
+      {
+        if (error != nullptr)
+        {
+          *error = "contains multisignature output with zero required signatures";
+        }
+        return false;
+      }
+
+      if (hasDuplicateMultisignatureKeys(msig))
+      {
+        if (error != nullptr)
+        {
+          *error = "contains multisignature output with duplicate public keys";
+        }
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  bool Currency::isTransactionFeeValid(const Transaction &tx, uint32_t height, uint64_t *feeOut,
+                                       const DepositHeightLookup &depositHeight) const
+  {
+    uint64_t fee = 0;
+    const bool feeOk = getTransactionFee(tx, fee, height, depositHeight);
+    if (feeOut != nullptr)
+    {
+      *feeOut = feeOk ? fee : 0;
+    }
+
+    if (!isUpgradeV9Active(height))
+    {
+      return true;
+    }
+
+    if (isTermZeroMultisigSpend(tx))
+    {
+      return feeOk && fee >= m_minimumFeeV2;
+    }
+
+    return true;
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
@@ -570,6 +806,16 @@ namespace cn
 
     assert(maxSize >= m_maxBlockSizeInitial);
     return maxSize;
+  }
+
+  /* ---------------------------------------------------------------------------------------------------- */
+
+  size_t Currency::coinbaseFeeOutputCount(uint64_t feeSum) const
+  {
+    size_t count = 0;
+    decompose_amount_into_digits(
+        feeSum, m_defaultDustThreshold, [&count](uint64_t) { ++count; }, [&count](uint64_t) { ++count; });
+    return count;
   }
 
   /* ---------------------------------------------------------------------------------------------------- */
@@ -611,6 +857,14 @@ namespace cn
     if (!(1 <= maxOuts))
     {
       logger(ERROR, BRIGHT_RED) << "max_out must be non-zero";
+      return false;
+    }
+
+    /* Merging the tail would write a non-pretty output, which V9 rejects. */
+    if (isUpgradeV9Active(height) && maxOuts < outAmounts.size())
+    {
+      logger(ERROR, BRIGHT_RED) << "Block reward " << formatAmount(blockReward) << " needs " << outAmounts.size()
+                                << " coinbase outputs, more than " << maxOuts;
       return false;
     }
 
@@ -1405,6 +1659,7 @@ namespace cn
 
     depositHeightV3(parameters::DEPOSIT_HEIGHT_V3);
     depositHeightV4(parameters::DEPOSIT_HEIGHT_V4);
+    depositHeightV5(parameters::DEPOSIT_HEIGHT_V5);
 
     blockWithMissingInterest(parameters::BLOCK_WITH_MISSING_INTEREST);
 
@@ -1426,6 +1681,7 @@ namespace cn
     upgradeHeightV6(parameters::UPGRADE_HEIGHT_V6);
     upgradeHeightV7(parameters::UPGRADE_HEIGHT_V7);
     upgradeHeightV8(parameters::UPGRADE_HEIGHT_V8);
+    upgradeHeightV9(parameters::UPGRADE_HEIGHT_V9);
     upgradeVotingThreshold(parameters::UPGRADE_VOTING_THRESHOLD);
     upgradeVotingWindow(parameters::UPGRADE_VOTING_WINDOW);
     upgradeWindow(parameters::UPGRADE_WINDOW);

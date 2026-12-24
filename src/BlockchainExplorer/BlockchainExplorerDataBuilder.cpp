@@ -218,8 +218,11 @@ bool BlockchainExplorerDataBuilder::fillTransactionDetails(const Transaction& tr
   if (!get_inputs_money_amount(transaction, inputsAmount)) {
     return false;
   }
-  transactionDetails.totalInputsAmount = core.currency().getTransactionAllInputsAmount(transaction, transactionDetails.blockHeight);
-  transactionDetails.fee = core.currency().getTransactionFee(transaction, transactionDetails.blockHeight);
+  const Currency::DepositHeightLookup depositHeight = [this](const MultisignatureInput& input, uint32_t& height) {
+    return core.getDepositCreationHeight(input, height);
+  };
+  transactionDetails.totalInputsAmount = core.currency().getTransactionAllInputsAmount(transaction, transactionDetails.blockHeight, depositHeight);
+  transactionDetails.fee = core.currency().getTransactionFee(transaction, transactionDetails.blockHeight, depositHeight);
   if (transaction.inputs.size() > 0 && transaction.inputs.front().type() == typeid(BaseInput)) {
     //It's gen transaction
     transactionDetails.mixin = 0;

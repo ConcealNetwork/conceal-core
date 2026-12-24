@@ -2215,7 +2215,7 @@ TEST_F(WalletApi, donationTransactionHaveCorrectFee) {
 
   uint32_t height = std::max(currency.minedMoneyUnlockWindow(), static_cast<size_t>(TRANSACTION_SOFTLOCK_TIME));
   ASSERT_TRUE(catchNode.caught);
-  ASSERT_EQ(FEE, currency.getTransactionAllInputsAmount(catchNode.transaction, height) - getOutputAmount(catchNode.transaction));
+  ASSERT_EQ(FEE, currency.getTransactionAllInputsAmount(catchNode.transaction, height, Currency::DepositHeightLookup()) - getOutputAmount(catchNode.transaction));
 
   wallet.shutdown();
 }

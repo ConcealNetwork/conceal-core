@@ -883,7 +883,7 @@ No consensus change. Nodes that previously accepted unsigned TXT answers no long
 - Owners: Conceal contributors
 - Related work: finding F-03 in the findings catalog; [progress.md](progress.md) (2026-12-08 HTTP RPC receive bounds)
 - Supersedes: none
-- Superseded by: none
+- Superseded by: in part [DEC-0017](#dec-0017-wallet-requests-to-a-remote-node-end-after-30-seconds) (2026-12-22): wallet requests to a remote node now end after 30 seconds.
 
 #### Context
 
@@ -899,7 +899,7 @@ No consensus change. Nodes that previously accepted unsigned TXT answers no long
 - The 16 KiB AI-discovery cap stays and now answers 413.
 - `HttpServer` holds at most 32 connections. An accepted connection past that is closed at once and no handler is spawned.
 - An `HttpServer` connection is closed after 60 seconds with no new socket bytes. The deadline is a constructor argument on `TcpStreambuf`; only `HttpServer` passes it.
-- `receiveResponse`, used by `HttpClient`, caps one reply at 512 MiB and has no read deadline.
+- `receiveResponse`, used by `HttpClient`, caps one reply at 512 MiB and has no read deadline. *Superseded in part by [DEC-0017](#dec-0017-wallet-requests-to-a-remote-node-end-after-30-seconds): `NodeRpcProxy` requests and `conceal_wallet::getFeeAddress()` now end after 30 seconds. `receiveResponse` itself is unchanged.*
 - `conceal-walletd --bind-address` defaults to `127.0.0.1`. The help text says to bind a LAN address only if other machines must reach it.
 - Daemon and simple-wallet `--rpc-bind-ip` stay at `127.0.0.1`. P2P stays on `0.0.0.0`.
 
@@ -929,6 +929,258 @@ No consensus or wire-format change. Our clients send one decimal `Content-Length
 - [ai-provider-discovery.md](ai-provider-discovery.md) — discovery cap now answers 413.
 - [progress.md](progress.md) — 2026-12-08 entry.
 - Findings catalog — F-03 implementation plan.
+- This entry.
+
+---
+
+### DEC-0014: V9 upgrade heights for slices 3, 3.5, 3.6, and 4
+
+- Date: 2026-12-09
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 3; [progress.md](progress.md) (2026-12-09 slice 3 height choice); [multisig-term0-unlock.md](slices/3.5/multisig-term0-unlock.md); [multisig-output-validation.md](slices/3.6/multisig-output-validation.md)
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+Slices 3, 3.5, 3.6, and 4 share one consensus upgrade after V8. The height must be chosen at the start of slice 3 and recorded before the rules land. Testnet should activate a few days earlier so odd behavior can show up before mainnet.
+
+#### Decision
+
+- Planned calendar (updated 2026-12-18; originally ~2027-01-15 / ~2027-01-12 at 2245000 / 1194000): mainnet about **2027-01-25**; testnet about **2027-01-20** (five days earlier).
+- Constants from mainnet tip **2222841** on 2026-12-18 (720 blocks/day, rounded cleanly):
+  - `UPGRADE_HEIGHT_V9` = **2250000** (~37.7 days from 2222841 -> ~2027-01-25)
+  - `TESTNET_UPGRADE_HEIGHT_V9` = **1200000** (~2027-01-20)
+- Both networks get a V9 height. Do not publish these constants in a release until slices 3, 3.5, 3.6, and 4 are all included.
+- Activation wiring (decided 2026-12-09): **height-only gate, keeping `BLOCK_MAJOR_VERSION_8`** (no `BLOCK_MAJOR_VERSION_9` and no `BasicUpgradeDetector` entry), matching earlier tx/deposit upgrades (`UPGRADE_HEIGHT_V4`, `UPGRADE_HEIGHT_V5`, `DEPOSIT_HEIGHT_V3`, `DEPOSIT_HEIGHT_V4`). Every V9 rule checks **`Currency::isUpgradeV9Active(height)`** (`height >= m_upgradeHeightV9`), active inclusively at 2250000 / 1200000.
+- If the ship date slips past the tip projection, recompute from a fresh tip with the same calendar targets and update this entry and [progress-v9.md](progress-v9.md) before cutting the binary. The 2026-12-09 height-choice note stays in [progress.md](progress.md).
+
+#### Rationale
+
+One shared height keeps the transaction rules, term-0 unlock, multisig output validation, and interest v4 on the same fork. A short testnet lead-in is enough to catch surprises without holding mainnet for a long dual-network period. Rounding past the exact tip-plus-days figure leaves a small slip buffer.
+
+#### Consequences
+
+- Slice 3's "height chosen" gate is satisfied for planning. Config wiring and rule code remain open until the four slices are ready together.
+- Older deposits and pre-upgrade transactions stay on today's rules below these heights.
+
+#### Compatibility impact
+
+Consensus change at and above the heights once shipped. Because `BLOCK_MAJOR_VERSION_8` stays unchanged, mining pools and miners see no block-header version change; nodes that do not upgrade will fork when a post-V9 block contains a transaction or deposit withdrawal that violates/differs under the new rules.
+
+#### Evidence
+
+- 2026-12-09: a mainnet node reported height **2217420**; a testnet node reported height **1168708**. At 720 blocks/day, tip-plus-days landed near 2244060 (mainnet, 37 days to 2027-01-15) and 1193188 (testnet, 34 days to 2027-01-12). The accepted constants round those up.
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 3 height note.
+- [progress.md](progress.md) — 2026-12-09 slice 3 height-choice entry.
+- [multisig-term0-unlock.md](slices/3.5/multisig-term0-unlock.md), [multisig-output-validation.md](slices/3.6/multisig-output-validation.md) — shared height link.
+- [v9-impact.md](v9-impact.md) — living V9 vs V8 scope and function inventory for slices 3 / 3.5 / 3.6 / 4.
+- This entry.
+
+---
+
+### DEC-0015: Interest v4 frame, end of interest, and withdrawal lock height
+
+- Date: 2026-12-15
+- Status: Accepted. Amended 2026-12-16 by the slice 3-4 review (see Amendment below).
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 4; [progress-v9.md](progress-v9.md) (2026-12-15 slice 4, 2026-12-16 review fixes); [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md); [v9-impact.md](v9-impact.md) section E
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+Interest is minted only on withdrawal: `input_amount_visitor` counts a term-nonzero `MultisignatureInput` as `amount + getInterestForInput(input, spendHeight)`. Before this entry the lock height for that call was rebuilt as `spendHeight - term`. That equals the creation height only when the deposit is spent on its unlock block. A late withdrawal moves the rebuilt height forward, so a deposit opened before a boundary (V9, or the end of interest) could be priced in the frame after it. Deposits must keep the frame they were opened in, whatever the withdrawal time. Interest must also end at a fixed height while deposits stay usable as time locks.
+
+#### Decision
+
+- Frame selector in `Currency::calculateInterest(amount, term, lockHeight)`, in this order:
+  1. `lockHeight >= depositHeightV5()` returns 0. The deposit output stays valid; `validateOutput` is unchanged.
+  2. `isUpgradeV9Active(lockHeight)` ([DEC-0014](DECISIONS.md)) and `term == n * depositMinTermV3` for `n` in 1..12 returns `calculateInterestV4(amount, n)`.
+  3. The existing v3, v2, and legacy paths, unchanged.
+- `calculateInterestV4(amount, months)` is `floor(amount * months * (i + months - 1) / 12000)`, with `i` = 29 / 39 / 49 by the existing tiers, one `mul128` and one `div128_32`. It reads no height.
+- `DEPOSIT_HEIGHT_V5` = **7883456** and `TESTNET_DEPOSIT_HEIGHT_V5` = **7883456** in `src/CryptoNoteConfig.h`, `uint64_t` like `m_upgradeHeightV9`, with `CurrencyBuilder::depositHeightV5` and `Currency::depositHeightV5()`. The name continues the `DEPOSIT_HEIGHT_V3` / `DEPOSIT_HEIGHT_V4` series. It was first coded as `INTEREST_HEIGHT_V5` and renamed the same day; behavior is unchanged.
+- Withdrawal lock height: from a V9 spend height, `getInterestForInput` uses the block that created the spent output, through a new `Currency::DepositHeightLookup` argument. Consensus supplies it from `Blockchain::getDepositCreationHeight` (`m_multisignatureOutputs[amount][outputIndex].transactionIndex.block`), exposed as `ITransactionValidator::getDepositCreationHeight` and `ICore::getDepositCreationHeight`. Below a V9 spend height, or when the lookup is absent or fails, `spendHeight - term` stays the lock height.
+- The lookup is threaded through `getTransactionInputAmount`, `getTransactionAllInputsAmount`, `getTransactionFee`, `calculateTotalTransactionInterest`, and `isTransactionFeeValid` as a trailing defaulted parameter, and passed at every consensus and pool site: `Blockchain::pushBlock`, `rebuildCache`, `rebuildBlocks`, `core::check_tx_semantic`, `tx_memory_pool::add_tx`, and `fill_block_template`. RPC fee reporting and the block explorer pass it too. *(Superseded 2026-12-16: the argument is now required, with no default. See Amendment.)*
+
+#### Rationale
+
+Pricing from the creation block makes the frame a property of the deposit. The five required cases (created and withdrawn before V9; matured before V9 but withdrawn after; created before V9 and maturing after; created after V9; the end-of-interest barrier) then follow from the selector alone. Below V9 the old rebuild is kept so historical blocks re-validate byte for byte. A late withdrawal before V9 can only rebuild a height that is still below V9, in the same v3 frame. Wallets already cache interest at the creating block height, so wallet and consensus now agree. The maturity check (`block + term > currentHeight` rejects) guarantees `spendHeight - term` never wraps on a valid spend.
+
+#### Consequences
+
+- `ITransactionValidator` and `ICore` gain one pure virtual. Test stubs implement it.
+- The pool already calls the blockchain under the pool lock, so the lookup adds no new lock order.
+- A deposit opened at `7883455` still earns its frame when withdrawn years later; one opened at `7883456` returns only its principal.
+- The legacy wallet now prices its own new deposits at node top + 1 and re-prices them at the creating block when the transaction confirms (`WalletTransactionSender`, `WalletUserTransactionsCache::onTransactionUpdated`). Before this, the send path priced at the unconfirmed sentinel, which became 0 behind the end-of-interest gate.
+
+#### Compatibility impact
+
+Consensus change at V9 for deposit withdrawals: a V9-lock deposit pays v4, and a pre-V9 deposit withdrawn late after V9 pays its creation frame (v3) instead of the frame of `spendHeight - term`. Old nodes diverge on the first block that contains either. Block header version stays 8 ([DEC-0014](DECISIONS.md)). End of interest is a consensus change at `7883456`.
+
+#### Evidence
+
+- `CurrencyTest.interestV4*`, `CurrencyTest.depositHeightV5DefaultsAndBarrier`, and `CurrencyTest.withdrawal*` in `tests/UnitTests/TestCurrency.cpp`; `UpgradeV9MultisigOutputs.ConsensusPushBlockAndPreForkOutputsRemainSpendable` asserts `getDepositCreationHeight` on a real `Blockchain`. Full `UnitTests` and `CoreTests` passed 2026-12-15 ([progress-v9.md](progress-v9.md)).
+
+#### Documentation impact
+
+- [roadmap.md](roadmap.md) — slice 4 status.
+- [progress-v9.md](progress-v9.md) — 2026-12-15 slice 4 entry with the v3 vs v4 grid.
+- [v9-impact.md](v9-impact.md) — section E and F rows.
+- [interest-v4-wallet-follow-up.md](interest-v4-wallet-follow-up.md) — wallet-side consequences.
+- This entry.
+
+#### Amendment 2026-12-16 (slice 3-4 review)
+
+Corrective, not a strategy shift. The frames above are unchanged; these close gaps found when reviewing slices 3 and 4.
+
+- **Semantic retry keeps the pre-V9 selector.** `core::check_tx_semantic` retries a short pre-V4 spend at height `0` or `uint32` max and accepts it only when the real height is at or below `depositHeightV4`. Those heights wrap `height - term` to about 4.29e9, which the new selector read as past `depositHeightV5` (0 interest) and past V9 (v4). `getInterestForInput` now treats `height < term` or `height > maxBlockHeight()` as a sentinel and prices it with `calculateInterestPreV9` (v3, then v2, then legacy) on the wrapped lock height. The V5 gate and v4 apply only to a real lock height. Without this, a historical transaction accepted only through the retry would stop sync.
+- **Lookup is a required argument.** The `DepositHeightLookup` defaults are removed from all seven entry points (and the `feeOut` default on `isTransactionFeeValid`, which can no longer precede it), so a new consensus caller cannot omit the lookup by accident. The semantic retry passes an explicit empty lookup, because its sentinel height must stay in the pre-V9 frame. Tests, the test generator, and `ChainAudit` (which has no chain index) pass the same empty lookup they got from the default.
+- **A failed lookup is still not a rejection.** Absent or failed still falls back to `spendHeight - term`, as decided above. Rejecting it could refuse a valid withdrawal while the output index is behind.
+- **`pushBlock` checks outputs against inputs at V9.** From a V9 block height, a block is rejected when a transaction's outputs exceed `getTransactionAllInputsAmount` (inputs plus interest for its frame) with the same lookup used for the fee. Pool admission and template fill already did this; the alternative-chain switch calls `pushBlock` without `check_tx_semantic`, so the block path needed it too. Below V9 `pushBlock` is unchanged, because a pre-V4 withdrawal may fit only through the semantic retry, which `pushBlock` does not see. A withdrawal pays principal plus the interest of its frame (v3 before V9, v4 from V9) minus the withdrawal retainer (`MINIMUM_FEE`, 10 atomic); the retainer is enforced by the existing fee path.
+- **Pop re-adds at the popped block's height.** `popBlock` passes `m_blocks.back().height` to `saveTransactions`; it used `m_blocks.size()`, one height later. At the last pre-V9 block that turned the lookup on: a late withdrawal of a deposit created at or before `depositHeightV3`, validated with v3, was re-priced with v2 or legacy, its outputs no longer fit, and the re-add threw.
+- Evidence: `CurrencyTest.withdrawalSemanticRetryHeightsKeepPreV9Interest`, `AltChainReorg.DisplacedWithdrawalBeforeV9ReturnsToPoolAtItsOwnHeight`, `AltChainReorg.AltBlockAtV9WithOverspendingWithdrawalIsRejected`; each failed with its fix disabled. Full `UnitTests` and `CoreTests` passed 2026-12-17 ([progress-v9.md](progress-v9.md)).
+- Compatibility: the sentinel and pop fixes keep historical and reorg behaviour consistent; the `pushBlock` check is a V9 consensus rule that honest V9 nodes already enforced through pool admission and `check_tx_semantic`. The required argument is a compile-time API change only.
+
+---
+
+### DEC-0016: V9 coinbase outputs stay pretty; block fee sum is limited to MAX_COINBASE_OUTPUTS - 1 lines
+
+- Date: 2026-12-16
+- Status: Accepted
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 3 (pretty key amounts); [progress-v9.md](progress-v9.md) (2026-12-16 review fixes); [v9-impact.md](v9-impact.md) section B
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+From V9 every new key output, including the coinbase, must be a pretty amount ([v9-impact.md](v9-impact.md) section B). `Currency::constructMinerTx` splits the block reward (penalized subsidy plus penalized fees) into one output per decimal digit, then merged the tail into the previous output until at most `maxOuts` (11) remained. A merged output is not pretty, so at V9 a block whose reward needed more than 11 digits would be built and then rejected by its own node. The retry loop in `core::get_block_template` only adjusts coinbase size and padding; it never removes transactions, so it cannot recover.
+
+#### Decision
+
+- `MAX_COINBASE_OUTPUTS` = 11 in `src/CryptoNoteConfig.h`, passed by both `constructMinerTx` calls in `core::get_block_template`.
+- From V9, `constructMinerTx` never merges. If the reward needs more than `maxOuts` outputs it logs and returns false. Below V9 it still merges down to 11.
+- One coinbase line is kept for the subsidy, so the block's fee sum may take at most `MAX_COINBASE_OUTPUTS - 1` = 10 lines (`Currency::coinbaseFeeOutputCount`, the same digit split `constructMinerTx` uses). The coinbase therefore has at most 11 outputs. An earlier draft said a fee sum of 10 lines was refused; that was off by one, and 10 lines are allowed.
+- Pool admission (`tx_memory_pool::add_tx`, `!keptByBlock`, V9): a transaction with a fee above `minimumFeeV2` (1000 atomic) whose own fee needs more than 10 lines is refused. A fee of 1000 or less is always admitted.
+- Template fill (`fill_block_template`, V9): a transaction that would push the block's fee sum past 10 lines is skipped. It stays in the pool for a later block, unless its own fee (above 1000) can never fit, in which case it is removed from the pool after the loop so it cannot sit at the front of the fee index.
+- Median guard: when the fee sum is large enough that the size penalty could spread the reward past 11 digits (`Currency::penaltyCanSpreadFeeSum`, fee sum at or above `MAX_PRETTY_COINBASE_REWARD - MAX_BLOCK_REWARD`, `MAX_PRETTY_COINBASE_REWARD` = 10^11), the template stays within the median minus the coinbase reserve, so no penalty applies.
+
+#### Rationale
+
+A reward below 10^11 has at most 11 digits, so the subsidy plus a fee sum of 10 lines always fits without merging, and the penalty only lowers digits. Refusing to merge keeps the coinbase valid by construction instead of relying on a retry that cannot drop transactions. Skipping, rather than ejecting, keeps a valid transaction that only overflows this block (for example a fee of 1111 next to fees that already fill the lines) for the next one. Ejecting only the fees that can never fit stops a single transaction from blocking template fill forever.
+
+#### Consequences
+
+- A large fee is still accepted when it fits in 10 lines (for example 200000000000 is one line).
+- Template fill is unchanged below V9.
+
+#### Compatibility impact
+
+Pool and miner policy at V9; no new consensus rule beyond the existing V9 pretty-amount check, which the coinbase now always passes.
+
+#### Evidence
+
+- `UpgradeV9PrettyCoinbase.ConstructMinerTxNeverMergesAtV9` and `UpgradeV9PrettyCoinbase.PoolEjectsFeeThatCannotBePaidInPrettyCoinbase` (`tests/UnitTests/TransactionPool.cpp`); both failed with the fix disabled. Full `UnitTests` and `CoreTests` passed 2026-12-17 ([progress-v9.md](progress-v9.md)).
+
+#### Documentation impact
+
+- [v9-impact.md](v9-impact.md) — section B rows and section F tests.
+- [progress-v9.md](progress-v9.md) — 2026-12-16 entry.
+- This entry.
+
+---
+
+### DEC-0017: Wallet requests to a remote node end after 30 seconds
+
+- Date: 2026-12-22
+- Status: Accepted. Slice 4.9 closed 2026-12-23 after the after-fix conceal-desktop run, the sub-agent review, and the human review.
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 4.9; [slices/4.9/slice.md](slices/4.9/slice.md); [slices/4.9/progress.md](slices/4.9/progress.md); [issue #44](https://github.com/Acktarius/conceal-core/issues/44). `docs/af.md` and `docs/av.md` are absent, so the AF/AV gate had nothing to check.
+- Supersedes: in part [DEC-0013](#dec-0013-http-rpc-receive-bounds-and-walletd-loopback-bind), the bullet that `receiveResponse` used by `HttpClient` has no read deadline, for wallet requests only.
+- Superseded by: none
+
+#### Context
+
+A remote node that accepts the TCP connection and never answers hung conceal-desktop on quit. `WalletGreen::save` joins the sync thread, which waits with no limit on a `NodeRpcProxy` request. A gdb run showed that request queued on the proxy's connection lock (`EventLock`) behind the status poll, whose read never returns. `NodeRpcProxy::m_rpcTimeout` (10000) existed but was never used. conceal-wallet hung the same way at startup in `getFeeAddress()`, which calls `HttpClient` directly. DEC-0013 had left the client untimed because a daemon may pause before it streams a reply.
+
+#### Decision
+
+- `platform_system::runWithTimeout(dispatcher, timeout, procedure)` in `src/System/ContextGroupTimeout.h` runs a procedure in its own context group and interrupts it at the timeout.
+- `NodeRpcProxy::withTimeout` wraps `binaryCommand`, `jsonCommand`, and `jsonRpcCommand`. The limit covers the wait for `EventLock` and the whole exchange. On timeout the request returns `NETWORK_ERROR`, and `HttpClient` drops the connection; the next request reconnects. Once `m_stop` is set, the request returns `operation_canceled` without sending.
+- `HTTP_CLIENT_REQUEST_TIMEOUT` = 30 s in `src/HTTP/HttpLimits.h`. It is the default for `m_rpcTimeout` (was 10000 ms, unused) and the limit for `conceal_wallet::getFeeAddress()`. `NodeRpcProxy::rpcTimeout(unsigned int)` still overrides it.
+- `HttpClient`, `TcpConnection::read`, and the server side are unchanged.
+
+#### Rationale
+
+A timeout inside `HttpClient::request` would not cover the lock wait. The poll would time out, then the sync request would send and stall again, so quit would take about two timeouts. Putting the lock inside the same deadline bounds quit to about one. 30 s is a whole-reply limit: it must fit a large `/queryblockslite.bin` or `/getblocks.bin` reply on a slow link, so 10 s was too short. A whole-reply limit also stops a node that trickles bytes forever, which an inactivity limit alone would not. A busy daemon answers `CORE_RPC_STATUS_BUSY` at once rather than pausing, so the DEC-0013 concern is limited to a daemon slower than 30 s, which the wallet now treats like a dropped connection.
+
+#### Consequences
+
+- A remote-node reply that takes longer than 30 s fails with `NETWORK_ERROR`. The status poll and the sync retry on their next cycle.
+- A timed-out `relayTransaction` may still have been relayed by the node. That is the same outcome as a dropped connection before this change. No retry was added.
+- `WalletGreen::save` runs before `NodeRpcProxy::shutdown()`, so on desktop quit the bound comes from the sync request's own deadline, not from `m_stop`.
+
+#### Compatibility impact
+
+Wallet-side only. No consensus, P2P, or daemon RPC change. Callers that set `rpcTimeout` explicitly keep their value.
+
+#### Evidence
+
+- `ContextGroupTimeoutTest.runWithTimeout*` (5 tests, including a silent TCP peer and an interrupted `Event` wait) in `tests/System/ContextGroupTimeoutTests.cpp`. `ctest -R "UnitTests|SystemTests"` passed 2026-12-22 ([slices/4.9/progress.md](slices/4.9/progress.md)).
+
+#### Documentation impact
+
+- [README.md](README.md) — HTTP RPC receive bounds note.
+- [slices/4.9/slice.md](slices/4.9/slice.md), [slices/4.9/progress.md](slices/4.9/progress.md).
+- DEC-0013 marked as superseded in part.
+- This entry.
+
+---
+
+### DEC-0018: A remote node with no fee address sends the node fee to the Conceal donation address
+
+- Date: 2026-12-23
+- Status: Accepted. Implemented 2026-12-23 in `src/ConcealWallet/RemoteNodeFee.{h,cpp}`; slice 4.91 closed 2026-12-23 after the human review. Amended the same day: local and LAN nodes are exempt, not only loopback.
+- Owners: Conceal contributors
+- Related work: [roadmap.md](roadmap.md) slice 4.91; [slices/4.91/slice.md](slices/4.91/slice.md); [slices/4.91/progress.md](slices/4.91/progress.md). `docs/af.md` and `docs/av.md` are absent, so the AF/AV gate had nothing to check.
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+conceal-wallet asks the node for `/feeaddress` at startup. `transfer_cmd::parseTx` adds a 10000 atomic-unit output to that address on every transfer. When the address is empty, no node fee is paid. A WAN node that gives no fee address, or does not answer, used to leave the wallet waiting with no limit; since [DEC-0017](#dec-0017-wallet-requests-to-a-remote-node-end-after-30-seconds) the request ends after 30 s, and the wallet then needs a defined outcome.
+
+#### Decision
+
+- conceal-wallet resolves the daemon host with `platform_system::Ipv4Resolver`. If the address is loopback (`Ipv4Address::isLoopback`, 127.0.0.0/8) or private (`Ipv4Address::isPrivate`, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), the node is local or LAN. Otherwise, including when the host does not resolve, it is WAN.
+- For a WAN node whose fee address is empty after `getFeeAddress()` (none published, request failed or timed out, or reply not parsable), conceal-wallet uses the Conceal donation address as the node fee address:
+  `ccx7V4LeUXy2eZ9waDXgsLS7Uc11e2CpNSCWVdxEqSRFAm6P6NQhSb7XMG1D6VAZKmJeaJP37WYQg84zbNrPduTX2whZ5pacfj`
+- Local and LAN nodes keep today's behaviour: no fee address means no node fee output.
+- The amount stays 10000 atomic units. Only the destination changes.
+- The startup log states that the donation address is used.
+
+#### Rationale
+
+The goal is that the wallet never stays stuck on a WAN node that gives no fee address: after the 30 s limit it carries on with a defined fee address instead of hanging or ending in a broken state. A local or LAN node is the user's own or trusted, and running one without a fee address is normal, so nothing changes there. Treating a failed request like "no fee" keeps one rule and no extra state. Reusing `Ipv4Resolver` and `Ipv4Address::isLoopback` / `isPrivate` keeps the classification identical to the one P2P already uses.
+
+#### Consequences
+
+- Users of a WAN node without `--fee-address` now pay 10000 atomic units per transfer that they did not pay before.
+- A transient `/feeaddress` failure at startup sends that session's node fees to the donation address even if the node has a fee address.
+- Link-local (169.254.0.0/16) and CGNAT (100.64.0.0/10) addresses count as WAN, because `isPrivate` does not cover them.
+
+#### Compatibility impact
+
+conceal-wallet only. No consensus, P2P, daemon RPC, or wallet file change. conceal-desktop and conceal-walletd are unchanged by this decision; desktop has its own fee-address handling.
+
+#### Documentation impact
+
+- [slices/4.91/slice.md](slices/4.91/slice.md), [slices/4.91/progress.md](slices/4.91/progress.md), [roadmap.md](roadmap.md).
 - This entry.
 
 ---
