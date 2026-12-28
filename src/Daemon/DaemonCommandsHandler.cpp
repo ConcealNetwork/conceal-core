@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 //
 // Distributed under the MIT/X11 software license, see the accompanying
@@ -137,9 +137,13 @@ bool DaemonCommandsHandler::show_hr(const std::vector<std::string> &args)
   logger(logging::DEBUGGING) << "Attempting: show_hr";
 
   if (!m_core.get_miner().is_mining())
+  {
     logger(logging::WARNING) << "Mining is not started. You need to start mining before you can see hash rate.";
+  }
   else
+  {
     m_core.get_miner().do_print_hashrate(true);
+  }
 
   logger(logging::DEBUGGING) << "Finished: show_hr";
   return true;
@@ -469,9 +473,13 @@ bool DaemonCommandsHandler::print_tx(const std::vector<std::string> &args)
   m_core.getTransactions(tx_ids, txs, missed_ids, true);
 
   if (1 == txs.size())
+  {
     print_as_json(txs.front());
+  }
   else
+  {
     logger(logging::ERROR) << "Transaction was not found: <" << str_hash << ">";
+  }
 
   logger(logging::DEBUGGING) << "Finished: print_tx";
   return true;
