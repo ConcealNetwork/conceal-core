@@ -1073,3 +1073,21 @@ Full note: [progress-v9.md](progress-v9.md) 2026-12-17.
 
 Isolated testnet mesh. Two deposit amounts. Pre-mock-V9 and post-mock-V9 lock heights. 10 CCX paid the same interest on both sides of the mock height. Amount `1701931` paid `4113` before the mock height and `4112` after it. All four deposits were withdrawn. Test concluded satisfactory.
 
+## 2026-12-28 — Linux dispatcher: error events and epoll arming
+
+Linux dispatcher: error events wake the waiting operation, and epoll is armed only for waiting reads and writes.
+
+### What changed
+
+- `src/Platform/Linux/System/Dispatcher.cpp`: `yield` and `dispatch` handle error events the same way. The waiting write is woken first, otherwise the waiting read.
+- `src/Platform/Linux/System/TcpConnection.cpp`: `read` and `write` arm epoll only for operations that are still waiting. `read` was also rewritten with early exits, with no behavior change (nesting depth 5 → 2).
+- `tests/System/TcpConnectionTests.cpp`: 10 new cases.
+- The interfaces used by the daemon and wallets, the protocol and the file formats are unchanged. macOS and Windows code is unchanged.
+
+### Checks
+
+- Default and Release builds: `UnitTests` 1155/1155 and `SystemTests` 150/150. The 10 new cases passed 50 repeats in each build.
+
+### Next
+
+None for this change.
