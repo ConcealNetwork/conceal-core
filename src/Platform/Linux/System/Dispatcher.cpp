@@ -353,54 +353,54 @@ void Dispatcher::yield() {
       break;
     }
 
-    if(count > 0) {
-      for(int i = 0; i < count; ++i) {
-        ContextPair *contextPair = static_cast<ContextPair*>(events[i].data.ptr);
-        if(((events[i].events & (EPOLLIN | EPOLLOUT)) != 0) && contextPair->readContext == nullptr && contextPair->writeContext == nullptr) {
-          uint64_t buf;
-          auto transferred = read(remoteSpawnEvent, &buf, sizeof buf);
-          // The remoteSpawnEvent is a level-triggered, O_NONBLOCK eventfd drained from both
-          // dispatch() and yield(); a concurrent drain can make this read() return EAGAIN/EWOULDBLOCK
-          // (errno 11). That is benign (queued procedures are still drained under the mutex below), so
-          // treat it as "already drained" instead of aborting the process.
-          if(transferred == -1 && errno != EAGAIN && errno != EWOULDBLOCK) {
-            throw std::runtime_error("Dispatcher::yield, read(remoteSpawnEvent) failed, " + lastErrorMessage());
-          }
-
-          MutextGuard guard(*reinterpret_cast<pthread_mutex_t*>(this->mutex));
-          while (!remoteSpawningProcedures.empty()) {
-            spawn(std::move(remoteSpawningProcedures.front()));
-            remoteSpawningProcedures.pop();
-          }
-
-          continue;
-        }
-
-        if ((events[i].events & EPOLLOUT) != 0) {
-          if(contextPair->writeContext != nullptr) {
-            if(contextPair->writeContext->context != nullptr) {
-              contextPair->writeContext->context->interruptProcedure = nullptr;
-            }
-          }
-          pushContext(contextPair->writeContext->context);
-          contextPair->writeContext->events = events[i].events;
-        } else if ((events[i].events & EPOLLIN) != 0) {
-          if(contextPair->readContext != nullptr) {
-            if(contextPair->readContext->context != nullptr) {
-              contextPair->readContext->context->interruptProcedure = nullptr;
-            }
-          }
-          pushContext(contextPair->readContext->context);
-          contextPair->readContext->events = events[i].events;
-        } else if ((events[i].events & (EPOLLERR | EPOLLHUP)) != 0) {
-          throw std::runtime_error("Dispatcher::dispatch, events & (EPOLLERR | EPOLLHUP) != 0");
-        } else {
-          continue;
-        }
-      }
-    } else {
+    if (count < 0) {
       if (errno != EINTR) {
         throw std::runtime_error("Dispatcher::dispatch, epoll_wait failed, " + lastErrorMessage());
+      }
+
+      continue;
+    }
+
+    for(int i = 0; i < count; ++i) {
+      ContextPair *contextPair = static_cast<ContextPair*>(events[i].data.ptr);
+      if(((events[i].events & (EPOLLIN | EPOLLOUT)) != 0) && contextPair->readContext == nullptr && contextPair->writeContext == nullptr) {
+        uint64_t buf;
+        auto transferred = read(remoteSpawnEvent, &buf, sizeof buf);
+        // The remoteSpawnEvent is a level-triggered, O_NONBLOCK eventfd drained from both
+        // dispatch() and yield(); a concurrent drain can make this read() return EAGAIN/EWOULDBLOCK
+        // (errno 11). That is benign (queued procedures are still drained under the mutex below), so
+        // treat it as "already drained" instead of aborting the process.
+        if(transferred == -1 && errno != EAGAIN && errno != EWOULDBLOCK) {
+          throw std::runtime_error("Dispatcher::yield, read(remoteSpawnEvent) failed, " + lastErrorMessage());
+        }
+
+        MutextGuard guard(*reinterpret_cast<pthread_mutex_t*>(this->mutex));
+        while (!remoteSpawningProcedures.empty()) {
+          spawn(std::move(remoteSpawningProcedures.front()));
+          remoteSpawningProcedures.pop();
+        }
+
+        continue;
+      }
+
+      if ((events[i].events & EPOLLOUT) != 0) {
+        assert(contextPair->writeContext != nullptr);
+        if(contextPair->writeContext->context != nullptr) {
+          contextPair->writeContext->context->interruptProcedure = nullptr;
+        }
+        pushContext(contextPair->writeContext->context);
+        contextPair->writeContext->events = events[i].events;
+      } else if ((events[i].events & EPOLLIN) != 0) {
+        assert(contextPair->readContext != nullptr);
+        if(contextPair->readContext->context != nullptr) {
+          contextPair->readContext->context->interruptProcedure = nullptr;
+        }
+        pushContext(contextPair->readContext->context);
+        contextPair->readContext->events = events[i].events;
+      } else if ((events[i].events & (EPOLLERR | EPOLLHUP)) != 0) {
+        throw std::runtime_error("Dispatcher::dispatch, events & (EPOLLERR | EPOLLHUP) != 0");
+      } else {
+        continue;
       }
     }
   }

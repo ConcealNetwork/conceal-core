@@ -1,7 +1,7 @@
 # Slice 5.0 — Nesting reduction with clang-format and clang-tidy
 
 Last updated 2026-12-28 because: the scope changed from a tree-wide format and lint pass to
-test-gated nesting rewrites, and units 1 to 6 are done.
+test-gated nesting rewrites, and units 1 to 7 are done.
 
 ## Goal
 
@@ -56,7 +56,7 @@ Depth 5 or more, measured with clang-tidy 14 (`readability-function-size`,
 | 4 | `NodeServer::timeoutLoop` | common | 22/28 | null context, write timeout, `std::exception` handler | ✅ depth 5 → 4 |
 | 5 | `TcpListener` constructor | Linux | 23/28 | system call failure messages | ✅ depth 5 → 2 |
 | 6 | `Dispatcher::contextProcedure` | Linux | 40/42 | `swapcontext` failure | ✅ depth 6 → 4 |
-| 7 | `Dispatcher::yield` | Linux | 33/39 | read failure, error events, `epoll_wait` failure | ⬜ |
+| 7 | `Dispatcher::yield` | Linux | 33/39 | read failure, error events, `epoll_wait` failure | ✅ depth 6 → 4 |
 | 8 | `TcpConnector::connect` | Linux | 58/70 | system call failure paths, connect that completes at once | ⬜ |
 | 9 | `TcpConnection::read` | Linux | 44/55 | system call failure paths | ⬜ |
 

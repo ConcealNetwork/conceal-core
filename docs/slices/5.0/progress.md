@@ -25,6 +25,27 @@ here. Line numbers are as of unit 4.
 
 ---
 
+## 2026-12-28 — Slice 5.0 (unit 7: `Dispatcher::yield`)
+
+What changed:
+
+- `src/Platform/Linux/System/Dispatcher.cpp`: a negative `epoll_wait` result is handled first, so
+  the event loop is no longer inside an `if`. Nesting depth 6 → 4.
+- Two redundant null checks in `yield` became asserts documenting the existing invariant.
+
+Checks:
+
+- Conditions, messages and the order of calls are unchanged. The failure paths that no test runs
+  were only moved or re-indented.
+- clang-tidy errors in the file: 2 before, 0 after.
+- Full `cmake --build` passed, with `assert` enabled.
+- Dispatcher, context group, timer and TCP cases in `SystemTests`: 88/88. `HttpServerLimits` and
+  `P2pServerLimits`: 9/9. `UnitTests`: 1154/1154. `SystemTests`: 140/140.
+
+Live result: none; no behavior change intended.
+
+Next: unit 8, `TcpConnector::connect`.
+
 ## 2026-12-28 — Slice 5.0 (unit 6: `Dispatcher::contextProcedure`)
 
 What changed:
