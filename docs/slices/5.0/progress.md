@@ -13,6 +13,27 @@ Next:
 
 ---
 
+## 2026-12-28 — Slice 5.0 (unit 3: `createTransfers`)
+
+What changed:
+
+- `src/Transfers/TransfersConsumer.cpp`: in the multisignature key loop, a transaction already
+  seen is now skipped with `continue` instead of wrapping the loop body in an `if`. Nesting depth
+  5 → 4. The lookups, their order and the return values are unchanged.
+
+Checks:
+
+- Lines no test runs keep their logic; the two duplicate-key returns were only re-indented.
+- clang-tidy reports only cognitive complexity, which is report-only: `createTransfers` 42 → 40,
+  and `onNewBlocks` unchanged at 39.
+- Full `cmake --build` passed.
+- `TransfersConsumerTest.*` and `WalletLegacyApi.depositsBalancesAfterUnlockingDeposit`: 39/39.
+  `UnitTests`: 1154/1154. `SystemTests`: 140/140.
+
+Live result: none; no behavior change intended.
+
+Next: unit 4, `NodeServer::timeoutLoop`.
+
 ## 2026-12-28 — Slice 5.0 (unit 2: `TransfersSyncronizer::load`)
 
 What changed:
@@ -28,6 +49,7 @@ Checks:
 - Full `cmake --build` passed.
 - `TransfersApi.state` and five `WalletLegacyApi` load cases passed. `UnitTests`: 1154/1154.
   `SystemTests`: 140/140.
+- Logic reviewed: equivalent.
 
 Live result: none; no behavior change intended.
 

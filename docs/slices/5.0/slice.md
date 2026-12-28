@@ -1,7 +1,7 @@
 # Slice 5.0 — Nesting reduction with clang-format and clang-tidy
 
 Last updated 2026-12-28 because: the scope changed from a tree-wide format and lint pass to
-test-gated nesting rewrites, and units 1 and 2 are done.
+test-gated nesting rewrites, and units 1 to 3 are done.
 
 ## Goal
 
@@ -36,6 +36,8 @@ No.
   whose content is unchanged is not re-wrapped. Unit 1 formatted its whole function. The touched
   file must be clean for the enabled clang-tidy checks. The Conceal copyright line of a touched
   file ends in 2027.
+- **Review before commit.** From unit 3 on, each unit is built, tested and staged, then committed
+  only after its diff is reviewed.
 
 ## Functions
 
@@ -49,7 +51,7 @@ Depth 5 or more, measured with clang-tidy 14 (`readability-function-size`,
 | --- | --- | --- | --- | --- | --- |
 | 1 | `BlockchainSynchronizer::startPoolSync` | common | 33/33 | none | ✅ depth 5 → 1 |
 | 2 | `TransfersSyncronizer::load` | common | 43/52 | version mismatch throw, rollback in `catch` | ✅ depth 5 → 3 |
-| 3 | `createTransfers` | common | 47/52 | view-only account check, out-of-range and skipped outputs, duplicate multisignature key returns | ⬜ |
+| 3 | `createTransfers` | common | 47/52 | view-only account check, out-of-range and skipped outputs, duplicate multisignature key returns | ✅ depth 5 → 4 |
 | 4 | `NodeServer::timeoutLoop` | common | 22/28 | null context, write timeout, `std::exception` handler | ⬜ |
 | 5 | `TcpListener` constructor | Linux | 23/28 | system call failure messages | ⬜ |
 | 6 | `Dispatcher::contextProcedure` | Linux | 40/42 | `swapcontext` failure | ⬜ |
