@@ -1,37 +1,118 @@
-# Slice 5.0 — Clang-format and clang-tidy pass
+# Slice 5.0 — Nesting reduction with clang-format and clang-tidy
+
+Last updated 2026-12-28 because: the scope changed from a tree-wide format and lint pass to
+test-gated nesting rewrites, and unit 1 is done.
 
 ## Goal
 
-Apply a committed `.clang-format` and `.clang-tidy` configuration to all first-party
-`src/` files, enforce them in one repeatable command, and work through the warnings
-clang-tidy raises — with priority on:
+Make the most deeply nested first-party functions easier to read and maintain, one small
+reviewable commit at a time, using the committed `.clang-format` and `.clang-tidy`.
 
-- **Nesting reduction** (`readability-braces-around-statements`,
-  `readability-else-after-return`, early-return / guard-clause refactors)
-- **C++11 modernisation** (`modernize-*` checks: `use-nullptr`, `use-override`,
-  `use-default-member-init`, `loop-convert`, `use-auto` where unambiguous, etc.)
-- **Readability and simplification** (`readability-*`, `simplify-*`)
-- **Misc hygiene** (`clang-analyzer-*`, unused variables, shadowed names)
-
-No behavior change. No new logic. No protocol or consensus impact. All fixes stay
+No behavior change. No new logic. No protocol or consensus impact. All code stays
 C++11-compatible.
 
 ## Depends on
 
-None. Can run at any time; scheduled before slice 5.1 so MDBX port inherits the style.
+None. Can run at any time; scheduled before slice 5.1.
 
 ## Fork
 
 No.
 
-## Done so far
+## Decisions (2026-12-28)
 
-Nothing started.
+- **Threshold.** Only functions with control-flow nesting of depth 5 or more are candidates.
+  `if`, `for`, `while`, `do`, `switch` and `try` each add one level. `else if` does not, and
+  neither does a lambda body.
+- **Test-gated.** A function is rewritten only if a `SystemTests` or `UnitTests` case runs it.
+  Otherwise it is deferred until it has a test.
+- **Excluded.** `Blockchain.cpp`, other consensus or validation code, `src/crypto/`, vendored
+  code, and anything outside `src/`.
+- **Not measured, deferred.** The macOS and Windows files under `src/Platform/`. They do not
+  compile on Linux, and the Linux tests cannot cover them.
+- **Same behavior.** Same order of side effects, cleanup, `errno` handling, exceptions, return
+  values and log messages. Lines that no test runs keep their logic unchanged.
+- **Format and lint.** clang-format is applied only to the rewritten function. The touched file
+  must be clean for the enabled clang-tidy checks. The Conceal copyright line of a touched file
+  ends in 2027.
+
+## Functions
+
+Depth 5 or more, measured with clang-tidy 14 (`readability-function-size`,
+`NestingThreshold: 5`) and then read by hand. "Lines run" is gcov line coverage from
+`SystemTests` and `UnitTests` before the slice started.
+
+### Eligible, in work order
+
+| Unit | Function | Platform | Lines run | Lines no test runs | Status |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `BlockchainSynchronizer::startPoolSync` | common | 33/33 | none | ✅ depth 5 → 1 |
+| 2 | `TransfersSyncronizer::load` | common | 43/52 | version mismatch throw, rollback in `catch` | ⬜ |
+| 3 | `createTransfers` | common | 47/52 | early error returns, duplicate-key returns | ⬜ |
+| 4 | `NodeServer::timeoutLoop` | common | 22/28 | null context, write timeout, `std::exception` handler | ⬜ |
+| 5 | `TcpListener` constructor | Linux | 23/28 | system call failure messages | ⬜ |
+| 6 | `Dispatcher::contextProcedure` | Linux | 40/42 | `swapcontext` failure | ⬜ |
+| 7 | `Dispatcher::yield` | Linux | 33/39 | read failure, error events, `epoll_wait` failure | ⬜ |
+| 8 | `TcpConnector::connect` | Linux | 58/70 | system call failure paths | ⬜ |
+| 9 | `TcpConnection::read` | Linux | 44/55 | system call failure paths | ⬜ |
+
+### Deferred
+
+| Function | Reason |
+| --- | --- |
+| `TcpConnection::write` (Linux) | Its deepest blocks never run in a test (37/59 lines) |
+| `WalletGreen::load` | Its deepest block never runs in a test (50/75 lines) |
+| `transfer_cmd::parseTx` | Untested |
+| `LoggerManager::configure` | Untested |
+| `RpcServer::k_on_check_tx_proof` | Untested |
+| `WalletGreen::createDeposit` | Untested |
+| `WalletGreen::prepareTransaction` | Untested |
+
+These can become a test-writing task later.
+
+### Excluded
+
+| Function | Reason |
+| --- | --- |
+| `Blockchain::init`, `rebuildCache`, `addNewBlock`, `pushTransaction` | Consensus code |
+| `check_outs_valid` | Transaction validation |
+| `parseTransactionExtra` | Parses tx-extra for pool and block checks |
+
+## Test facts
+
+Targets that do not count as coverage:
+
+- `NodeRpcProxyTests`: asserts nothing. It logs errors and still exits successfully.
+- `IntegrationTests`: fails from a plain build. It looks for `conceal-daemon` in the test folder
+  and for a `testnet_300` chain and `blocks.js` files that are not in the repository.
+- `TransfersTests`: every case fails before testing anything, for the same missing daemon.
+
+Local test runs use a throwaway `HOME`. `CoreTests` is not run locally: it opens the default
+data directory and resets the chain there. CI runs it.
+
+Ports, none of which overlap:
+
+| Used by | Ports |
+| --- | --- |
+| Daemon P2P / RPC, mainnet | 15000 / 16000 |
+| Daemon P2P / RPC, testnet | 15500 / 16600 |
+| Payment gateway, mainnet / testnet | 8070 / 8770 |
+| `SystemTests` | 6666, 6667, 12345 |
+| `UnitTests` | 18093, 18591, 18592 |
+| `IntegrationTests` | 9000–9002, 9200–9202 |
+| `TransfersTests` | 9000–9004, 9200–9204 |
+| `NodeRpcProxyTests` | binds none; connects to 18081 |
 
 ## Done when
 
-- `.clang-format` is committed at the repository root; all first-party `src/` files
-  pass `clang-format --dry-run --Werror` with zero diffs reported.
-- `.clang-tidy` is committed; `clang-tidy` reports zero warnings on first-party `src/`
-  for the enabled checks (nesting / modernize / readability categories above).
-- Full `cmake --build` still succeeds after all patches.
+- [x] `.clang-format` and `.clang-tidy` are committed.
+- [ ] Every eligible unit is rewritten to a depth below 5, in its own commit.
+- [ ] Each rewritten function is clang-format clean, and each touched file is clang-tidy clean
+  for the enabled checks.
+- [ ] The full build, `UnitTests` and `SystemTests` pass after each unit.
+
+Superseded on 2026-12-28: the earlier criteria asked for zero clang-format diffs and zero
+clang-tidy warnings across all first-party `src/`. That would have changed most files without
+improving their structure, so the rule now covers only the code this slice rewrites.
+
+See [progress.md](progress.md) for the dated log.

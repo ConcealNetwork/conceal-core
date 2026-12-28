@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -485,39 +485,50 @@ void BlockchainSynchronizer::startPoolSync() {
   if (ec) {
     setFutureStateIf(State::idle, [this] { return m_futureState != State::stopped; });
     m_observerManager.notify(&IBlockchainSynchronizerObserver::synchronizationCompleted, ec);
-  } else { //get union ok
-    if (!unionResponse.isLastKnownBlockActual) { //bc outdated
-      setFutureState(State::blockchainSync);
-    } else {
-      if (unionPoolHistory == intersectedPoolHistory) { //usual case, start pool processing
-        m_observerManager.notify(&IBlockchainSynchronizerObserver::synchronizationCompleted, processPoolTxs(unionResponse));
-      } else {
-        GetPoolRequest intersectionRequest;
-        intersectionRequest.knownTxIds.assign(intersectedPoolHistory.begin(), intersectedPoolHistory.end());
-        intersectionRequest.lastKnownBlock = lastBlockId;
-
-        GetPoolResponse intersectionResponse;
-        intersectionResponse.isLastKnownBlockActual = false;
-
-        std::error_code ec2 = getPoolSymmetricDifferenceSync(std::move(intersectionRequest), intersectionResponse);
-
-        if (ec2) {
-          setFutureStateIf(State::idle, [this] { return m_futureState != State::stopped; });
-          m_observerManager.notify(&IBlockchainSynchronizerObserver::synchronizationCompleted, ec2);
-        } else { //get intersection ok
-          if (!intersectionResponse.isLastKnownBlockActual) { //bc outdated
-            setFutureState(State::blockchainSync);
-          } else {
-            intersectionResponse.deletedTxIds.assign(unionResponse.deletedTxIds.begin(), unionResponse.deletedTxIds.end());
-            std::error_code ec3 = processPoolTxs(intersectionResponse);
-
-            //notify about error, or success
-            m_observerManager.notify(&IBlockchainSynchronizerObserver::synchronizationCompleted, ec3);
-          }
-        }
-      }
-    }
+    return;
   }
+
+  // get union ok
+  if (!unionResponse.isLastKnownBlockActual) { // bc outdated
+    setFutureState(State::blockchainSync);
+    return;
+  }
+
+  if (unionPoolHistory == intersectedPoolHistory) { // usual case, start pool processing
+    m_observerManager.notify(&IBlockchainSynchronizerObserver::synchronizationCompleted,
+                             processPoolTxs(unionResponse));
+    return;
+  }
+
+  GetPoolRequest intersectionRequest;
+  intersectionRequest.knownTxIds.assign(intersectedPoolHistory.begin(),
+                                        intersectedPoolHistory.end());
+  intersectionRequest.lastKnownBlock = lastBlockId;
+
+  GetPoolResponse intersectionResponse;
+  intersectionResponse.isLastKnownBlockActual = false;
+
+  std::error_code ec2 =
+      getPoolSymmetricDifferenceSync(std::move(intersectionRequest), intersectionResponse);
+
+  if (ec2) {
+    setFutureStateIf(State::idle, [this] { return m_futureState != State::stopped; });
+    m_observerManager.notify(&IBlockchainSynchronizerObserver::synchronizationCompleted, ec2);
+    return;
+  }
+
+  // get intersection ok
+  if (!intersectionResponse.isLastKnownBlockActual) { // bc outdated
+    setFutureState(State::blockchainSync);
+    return;
+  }
+
+  intersectionResponse.deletedTxIds.assign(unionResponse.deletedTxIds.begin(),
+                                           unionResponse.deletedTxIds.end());
+  std::error_code ec3 = processPoolTxs(intersectionResponse);
+
+  // notify about error, or success
+  m_observerManager.notify(&IBlockchainSynchronizerObserver::synchronizationCompleted, ec3);
 }
 
 std::error_code BlockchainSynchronizer::getPoolSymmetricDifferenceSync(GetPoolRequest&& request, GetPoolResponse& response) {
