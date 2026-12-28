@@ -34,6 +34,25 @@ Older bugs in `TcpConnector::connect` (Linux), kept as they were by unit 8:
 
 ---
 
+## 2026-12-28 — After slice 5.0 (doc fix: `TcpConnection::read` no longer deferred)
+
+What changed:
+
+- `TcpConnection::read` was rewritten with early exits in `106d2a45`, as part of the Linux
+  dispatcher fix (depth 5 → 2). The "Deferred" row in [slice.md](slice.md) still listed it as
+  deferred; it now points to that commit.
+- MDBX scope check for slice 5.1: of the `development` files that the `ack/wallet` MDBX work
+  changes, only `src/CryptoNoteCore/Blockchain.cpp` has functions at depth 5 or more (`init`,
+  `rebuildCache`, `addNewBlock`, `pushTransaction`), all excluded as consensus code. `Core.cpp`,
+  `CoreConfig.cpp`, `Daemon.cpp`, `DaemonCommandsHandler.cpp`, `CryptoNoteProtocolHandler.cpp` and
+  `Checkpoints.cpp` have none.
+
+Checks: documentation only. Depth measured with clang-tidy 14, `NestingThreshold: 5`.
+
+Live result: none.
+
+Next: none for slice 5.0.
+
 ## 2026-12-28 — After slice 5.0 (bug fix: `TransfersSyncronizer::load` and unknown consumers)
 
 What changed:

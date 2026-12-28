@@ -65,7 +65,7 @@ Depth 5 or more, measured with clang-tidy 14 (`readability-function-size`,
 
 | Function | Reason |
 | --- | --- |
-| `TcpConnection::read` (Linux) | Deferred to a later task |
+| `TcpConnection::read` (Linux) | Done after the slice closed, with the Linux dispatcher fix (`106d2a45`): depth 5 → 2, no behavior change. Recorded in [../../progress.md](../../progress.md) |
 | `TcpConnection::write` (Linux) | Its deepest blocks never run in a test (37/59 lines) |
 | `WalletGreen::load` | Its deepest block never runs in a test (50/75 lines) |
 | `transfer_cmd::parseTx` | Untested |
