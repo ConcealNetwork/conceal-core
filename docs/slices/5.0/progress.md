@@ -13,6 +13,30 @@ Next:
 
 ---
 
+## 2026-12-28 — Slice 5.0 (unit 2: `TransfersSyncronizer::load`)
+
+What changed:
+
+- `src/Transfers/TransfersSynchronizer.cpp`: an unknown consumer is now skipped with `continue`,
+  and the subscription loop moved to a file-local helper, `loadSubscriptions`. Nesting depth
+  5 → 3. Reads, state changes and rollback records happen in the same order.
+
+Checks:
+
+- Lines no test runs (version mismatch throw, rollback in `catch`) are unchanged.
+- New and edited lines clang-format clean; clang-tidy clean on the file for the enabled checks.
+- Full `cmake --build` passed.
+- `TransfersApi.state` and five `WalletLegacyApi` load cases passed. `UnitTests`: 1154/1154.
+  `SystemTests`: 140/140.
+
+Live result: none; no behavior change intended.
+
+Found, not changed: when the saved data holds a consumer that is not registered, `load` does not
+read past that consumer's subscriptions, so any consumer after it is read from the wrong
+position. The old code did the same.
+
+Next: unit 3, `createTransfers`.
+
 ## 2026-12-28 — Slice 5.0 (unit 1: `BlockchainSynchronizer::startPoolSync`)
 
 What changed:
@@ -27,7 +51,10 @@ Checks:
 - No untested lines in this function before the change (33/33 lines run).
 - clang-format clean on the function; clang-tidy clean on the file for the enabled checks.
 - Full `cmake --build` passed.
-- `BcSTest.*`: 43/43. `UnitTests`: 1154/1154. `SystemTests`: 140/140.
+- Best-covering cases `BcSTest.firstPoolSynchronizationCheckGetPoolErr` and
+  `BcSTest.poolSynchronizationCheckError` passed, as did all of `BcSTest.*` (43/43).
+- Full suites passed after the commit: `UnitTests` 1154/1154, `SystemTests` 140/140.
+- Logic reviewed: equivalent, all five exit paths preserved.
 
 Live result: none; no behavior change intended.
 

@@ -1,7 +1,7 @@
 # Slice 5.0 — Nesting reduction with clang-format and clang-tidy
 
 Last updated 2026-12-28 because: the scope changed from a tree-wide format and lint pass to
-test-gated nesting rewrites, and unit 1 is done.
+test-gated nesting rewrites, and units 1 and 2 are done.
 
 ## Goal
 
@@ -32,9 +32,10 @@ No.
   compile on Linux, and the Linux tests cannot cover them.
 - **Same behavior.** Same order of side effects, cleanup, `errno` handling, exceptions, return
   values and log messages. Lines that no test runs keep their logic unchanged.
-- **Format and lint.** clang-format is applied only to the rewritten function. The touched file
-  must be clean for the enabled clang-tidy checks. The Conceal copyright line of a touched file
-  ends in 2027.
+- **Format and lint.** From unit 2 on, clang-format applies only to new or edited lines; a line
+  whose content is unchanged is not re-wrapped. Unit 1 formatted its whole function. The touched
+  file must be clean for the enabled clang-tidy checks. The Conceal copyright line of a touched
+  file ends in 2027.
 
 ## Functions
 
@@ -47,13 +48,13 @@ Depth 5 or more, measured with clang-tidy 14 (`readability-function-size`,
 | Unit | Function | Platform | Lines run | Lines no test runs | Status |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `BlockchainSynchronizer::startPoolSync` | common | 33/33 | none | ✅ depth 5 → 1 |
-| 2 | `TransfersSyncronizer::load` | common | 43/52 | version mismatch throw, rollback in `catch` | ⬜ |
-| 3 | `createTransfers` | common | 47/52 | early error returns, duplicate-key returns | ⬜ |
+| 2 | `TransfersSyncronizer::load` | common | 43/52 | version mismatch throw, rollback in `catch` | ✅ depth 5 → 3 |
+| 3 | `createTransfers` | common | 47/52 | view-only account check, out-of-range and skipped outputs, duplicate multisignature key returns | ⬜ |
 | 4 | `NodeServer::timeoutLoop` | common | 22/28 | null context, write timeout, `std::exception` handler | ⬜ |
 | 5 | `TcpListener` constructor | Linux | 23/28 | system call failure messages | ⬜ |
 | 6 | `Dispatcher::contextProcedure` | Linux | 40/42 | `swapcontext` failure | ⬜ |
 | 7 | `Dispatcher::yield` | Linux | 33/39 | read failure, error events, `epoll_wait` failure | ⬜ |
-| 8 | `TcpConnector::connect` | Linux | 58/70 | system call failure paths | ⬜ |
+| 8 | `TcpConnector::connect` | Linux | 58/70 | system call failure paths, connect that completes at once | ⬜ |
 | 9 | `TcpConnection::read` | Linux | 44/55 | system call failure paths | ⬜ |
 
 ### Deferred
@@ -107,7 +108,7 @@ Ports, none of which overlap:
 
 - [x] `.clang-format` and `.clang-tidy` are committed.
 - [ ] Every eligible unit is rewritten to a depth below 5, in its own commit.
-- [ ] Each rewritten function is clang-format clean, and each touched file is clang-tidy clean
+- [ ] New and edited lines are clang-format clean, and each touched file is clang-tidy clean
   for the enabled checks.
 - [ ] The full build, `UnitTests` and `SystemTests` pass after each unit.
 
