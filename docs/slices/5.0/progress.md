@@ -11,7 +11,44 @@ Live result:
 Next:
 ```
 
+## Known debt, for a separate task
+
+clang-tidy errors in `src/P2p/NetNode.cpp` that were there before this slice. They are not fixed
+here. Line numbers are as of unit 4.
+
+| Line | Check | Description |
+| --- | --- | --- |
+| 805 | `readability-else-after-return` | `else if` on the peer version follows a branch that returns `false` |
+| 1275 | `readability-braces-around-statements` | `if (!m_hideMyPort)` body has no braces |
+| 1277 | `readability-braces-around-statements` | the matching `else` body has no braces |
+| 1466 | `readability-else-after-return` | `else if` on the peer version follows a branch that returns `1` |
+
 ---
+
+## 2026-12-28 — Slice 5.0 (unit 5: `TcpListener` constructor)
+
+What changed:
+
+- `src/Platform/Linux/System/TcpListener.cpp`: the calls after `socket` moved to a file-local
+  helper, `startListening`, which returns the error message or an empty string. The constructor
+  keeps its single `close` and single `throw`. Nesting depth 5 → 2.
+- The clang-tidy criterion in [slice.md](slice.md) now covers the rewritten functions, plus an
+  error count per touched file.
+
+Checks:
+
+- `errno` is read inside the helper, before the constructor closes the socket. Messages are
+  unchanged.
+- The failure messages that no test runs (`socket`, `fcntl`, `setsockopt`, `listen`, `epoll_ctl`)
+  keep their text and conditions.
+- clang-tidy errors in the file: 0 before, 0 after.
+- Full `cmake --build` passed.
+- `TcpConnectorTests.*`, `TcpListenerTests.*` and two `ContextGroupTests` listener cases: 11/11.
+  `UnitTests`: 1154/1154. `SystemTests`: 140/140.
+
+Live result: none; no behavior change intended.
+
+Next: unit 6, `Dispatcher::contextProcedure`.
 
 ## 2026-12-28 — Slice 5.0 (unit 4: `NodeServer::timeoutLoop`)
 
@@ -26,9 +63,8 @@ What changed:
 Checks:
 
 - Lines no test runs (null context, write timeout, `std::exception` handler) are untouched.
-- clang-tidy reports nothing in `timeoutLoop`. The file has 4 older findings in other functions
-  (`readability-else-after-return` twice, `readability-braces-around-statements` twice). They
-  were left alone because units do not edit code outside their function.
+- clang-tidy reports nothing in `timeoutLoop`. Errors in the file: 4 before, 4 after, all in other
+  functions; see "Known debt" above.
 - Full `cmake --build` passed.
 - `P2pServerLimits.*`: 5/5. `UnitTests`: 1154/1154. `SystemTests`: 140/140.
 
