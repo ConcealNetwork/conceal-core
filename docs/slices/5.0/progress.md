@@ -25,6 +25,30 @@ here. Line numbers are as of unit 4.
 
 ---
 
+## 2026-12-28 — Slice 5.0 (unit 6: `Dispatcher::contextProcedure`)
+
+What changed:
+
+- `src/Platform/Linux/System/Dispatcher.cpp`: unlinking a finished context from its group moved
+  to a file-local helper, `removeFromGroup`, which says whether the group is now empty. Waking
+  the group's waiters stays in `contextProcedure`. Nesting depth 6 → 4.
+- The file had no Conceal copyright line, so one was added below the existing line.
+
+Checks:
+
+- When the last context leaves, `firstContext` is cleared and `lastContext` keeps its old value,
+  as before.
+- The `swapcontext` failure path, which no test runs, is untouched.
+- clang-tidy errors in the file: 2 before, 2 after, both in `yield` (unit 7).
+- Full `cmake --build` passed, with `assert` enabled.
+- `ContextGroupTests`, `ContextGroupTimeoutTest`, `DispatcherTests` and `TcpConnectionTests`:
+  62/62. `HttpServerLimits` and `P2pServerLimits`: 9/9. `UnitTests`: 1154/1154.
+  `SystemTests`: 140/140.
+
+Live result: none; no behavior change intended.
+
+Next: unit 7, `Dispatcher::yield`.
+
 ## 2026-12-28 — Slice 5.0 (unit 5: `TcpListener` constructor)
 
 What changed:

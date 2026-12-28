@@ -1,4 +1,5 @@
 // Copyright (c) 2012-2016, The CryptoNote developers, The Bytecoin developers
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // This file is part of Bytecoin.
 //
@@ -60,6 +61,34 @@ static_assert(Dispatcher::SIZEOF_PTHREAD_MUTEX_T == sizeof(pthread_mutex_t), "in
 
 //const size_t STACK_SIZE = 64 * 1024;
 const size_t STACK_SIZE = 512 * 1024;
+
+// Unlinks the context from its group. Returns true if it was the last one in the group.
+bool removeFromGroup(NativeContext& context) {
+  if (context.groupPrev != nullptr) {
+    assert(context.groupPrev->groupNext == &context);
+    context.groupPrev->groupNext = context.groupNext;
+    if (context.groupNext != nullptr) {
+      assert(context.groupNext->groupPrev == &context);
+      context.groupNext->groupPrev = context.groupPrev;
+    } else {
+      assert(context.group->lastContext == &context);
+      context.group->lastContext = context.groupPrev;
+    }
+
+    return false;
+  }
+
+  assert(context.group->firstContext == &context);
+  context.group->firstContext = context.groupNext;
+  if (context.groupNext != nullptr) {
+    assert(context.groupNext->groupPrev == &context);
+    context.groupNext->groupPrev = nullptr;
+    return false;
+  }
+
+  assert(context.group->lastContext == &context);
+  return true;
+}
 
 };
 
@@ -466,36 +495,16 @@ void Dispatcher::contextProcedure(void* ucontext) {
     context.interruptProcedure = nullptr;
 
     if (context.group != nullptr) {
-      if (context.groupPrev != nullptr) {
-        assert(context.groupPrev->groupNext == &context);
-        context.groupPrev->groupNext = context.groupNext;
-        if (context.groupNext != nullptr) {
-          assert(context.groupNext->groupPrev == &context);
-          context.groupNext->groupPrev = context.groupPrev;
+      if (removeFromGroup(context) && context.group->firstWaiter != nullptr) {
+        if (firstResumingContext != nullptr) {
+          assert(lastResumingContext->next == nullptr);
+          lastResumingContext->next = context.group->firstWaiter;
         } else {
-          assert(context.group->lastContext == &context);
-          context.group->lastContext = context.groupPrev;
+          firstResumingContext = context.group->firstWaiter;
         }
-      } else {
-        assert(context.group->firstContext == &context);
-        context.group->firstContext = context.groupNext;
-        if (context.groupNext != nullptr) {
-          assert(context.groupNext->groupPrev == &context);
-          context.groupNext->groupPrev = nullptr;
-        } else {
-          assert(context.group->lastContext == &context);
-          if (context.group->firstWaiter != nullptr) {
-            if (firstResumingContext != nullptr) {
-              assert(lastResumingContext->next == nullptr);
-              lastResumingContext->next = context.group->firstWaiter;
-            } else {
-              firstResumingContext = context.group->firstWaiter;
-            }
 
-            lastResumingContext = context.group->lastWaiter;
-            context.group->firstWaiter = nullptr;
-          }
-        }
+        lastResumingContext = context.group->lastWaiter;
+        context.group->firstWaiter = nullptr;
       }
 
       pushReusableContext(context);
