@@ -286,6 +286,167 @@ TEST_F(TcpConnectionErrorEventTests, wakesWaitingWriteThenWaitingRead) {
 }
 #endif
 
+class TcpConnectionReadWriteTests : public TcpConnectionTests {
+public:
+  // Reads one byte from connection2.
+  void spawnReader() {
+    readerGroup.spawn([&] {
+      try {
+        uint8_t data[1];
+        received += connection2.read(data, sizeof(data));
+      } catch (InterruptedException&) {
+        readInterrupted = true;
+      }
+    });
+  }
+
+  // Sends more than the socket buffers hold, so the write has to wait for connection1 to read.
+  void spawnWriter() {
+    writerGroup.spawn([&] {
+      try {
+        const std::vector<uint8_t> data(TOTAL_SIZE);
+        while (sent < TOTAL_SIZE) {
+          sent += connection2.write(data.data(), TOTAL_SIZE - sent);
+        }
+      } catch (InterruptedException&) {
+        writeInterrupted = true;
+      }
+    });
+  }
+
+  void sendByte() { connection1.write(reinterpret_cast<const uint8_t*>("x"), 1); }
+
+  // Reads until connection2 has nothing more to send.
+  void spawnDrain() {
+    writerGroup.spawn([&] {
+      try {
+        std::vector<uint8_t> data(1024 * 1024);
+        for (size_t drained = 0; drained < TOTAL_SIZE;) {
+          drained += connection1.read(data.data(), data.size());
+        }
+      } catch (InterruptedException&) {
+      }
+    });
+  }
+
+  // Interrupts whatever still waits after five seconds, so a missed event fails instead of hanging.
+  void waitWithTimeout() {
+    Context<> timeout(dispatcher, [&] {
+      Timer(dispatcher).sleep(std::chrono::seconds(5));
+      timedOut = true;
+      readerGroup.interrupt();
+      writerGroup.interrupt();
+    });
+    readerGroup.wait();
+    writerGroup.wait();
+  }
+
+protected:
+  static const size_t TOTAL_SIZE = 32 * 1024 * 1024;
+  ContextGroup readerGroup{dispatcher};
+  ContextGroup writerGroup{dispatcher};
+  size_t received = 0;
+  size_t sent = 0;
+  bool readInterrupted = false;
+  bool writeInterrupted = false;
+  bool timedOut = false;
+};
+
+const size_t TcpConnectionReadWriteTests::TOTAL_SIZE;
+
+TEST_F(TcpConnectionReadWriteTests, writeStartsBeforeInterruptedReadResumes) {
+  connect();
+  spawnReader();
+  dispatcher.yield();
+  spawnWriter();
+  readerGroup.interrupt();
+  dispatcher.yield();
+  ASSERT_TRUE(readInterrupted);
+  ASSERT_LT(sent, TOTAL_SIZE);
+
+  sendByte();
+  dispatcher.yield();
+
+  spawnDrain();
+  waitWithTimeout();
+  EXPECT_EQ(TOTAL_SIZE, sent);
+  EXPECT_FALSE(timedOut);
+}
+
+TEST_F(TcpConnectionReadWriteTests, readStartsBeforeInterruptedWriteResumes) {
+  connect();
+  spawnWriter();
+  dispatcher.yield();
+  ASSERT_LT(sent, TOTAL_SIZE);
+  spawnReader();
+  writerGroup.interrupt();
+  dispatcher.yield();
+  ASSERT_TRUE(writeInterrupted);
+
+  std::vector<uint8_t> data(1024 * 1024);
+  for (size_t drained = 0; drained < sent;) {
+    drained += connection1.read(data.data(), data.size());
+  }
+
+  dispatcher.yield();
+  EXPECT_EQ(0, received);
+
+  sendByte();
+  waitWithTimeout();
+  EXPECT_EQ(1, received);
+  EXPECT_FALSE(timedOut);
+}
+
+TEST_F(TcpConnectionReadWriteTests, interruptedReadKeepsWaitingWrite) {
+  connect();
+  spawnReader();
+  spawnWriter();
+  dispatcher.yield();
+  ASSERT_LT(sent, TOTAL_SIZE);
+  readerGroup.interrupt();
+  dispatcher.yield();
+  ASSERT_TRUE(readInterrupted);
+
+  spawnDrain();
+  waitWithTimeout();
+  EXPECT_EQ(TOTAL_SIZE, sent);
+  EXPECT_FALSE(timedOut);
+}
+
+TEST_F(TcpConnectionReadWriteTests, interruptedWriteKeepsWaitingRead) {
+  connect();
+  spawnReader();
+  spawnWriter();
+  dispatcher.yield();
+  ASSERT_LT(sent, TOTAL_SIZE);
+  writerGroup.interrupt();
+  dispatcher.yield();
+  ASSERT_TRUE(writeInterrupted);
+
+  sendByte();
+  waitWithTimeout();
+  EXPECT_EQ(1, received);
+  EXPECT_FALSE(timedOut);
+}
+
+TEST_F(TcpConnectionReadWriteTests, readIsResumedOnce) {
+  connect();
+  spawnReader();
+  dispatcher.yield();
+  sendByte();
+
+  // Order in the queue: the write, another yield, then the read that this yield wakes.
+  spawnWriter();
+  Context<> secondYield(dispatcher, [&] { dispatcher.yield(); });
+  dispatcher.yield();
+
+  spawnDrain();
+  waitWithTimeout();
+  EXPECT_EQ(1, received);
+  EXPECT_EQ(TOTAL_SIZE, sent);
+  EXPECT_FALSE(timedOut);
+}
+
 TEST_F(TcpConnectionTests, reuseWriteAfterInterrupt) {
   connect();
   contextGroup.spawn([&]() {

@@ -102,11 +102,11 @@ uint32_t getWakeEvents(const ContextPair* contextPair, uint32_t events) {
     return 0;
   }
 
-  if (contextPair->writeContext != nullptr) {
+  if (contextPair->writeContext != nullptr && contextPair->writeContext->isWaiting()) {
     return EPOLLOUT;
   }
 
-  return contextPair->readContext != nullptr ? EPOLLIN : 0;
+  return contextPair->readContext != nullptr && contextPair->readContext->isWaiting() ? EPOLLIN : 0;
 }
 
 };
