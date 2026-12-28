@@ -34,6 +34,24 @@ Older bugs in `TcpConnector::connect` (Linux), kept as they were by unit 8:
 
 ---
 
+## 2026-12-28 — After slice 5.0 (bug fix: `TransfersSyncronizer::load` and unknown consumers)
+
+What changed:
+
+- `load` now reads and drops the subscriptions of a consumer that is not registered, so the
+  consumers after it are restored. Details and rationale are in [slice.md](slice.md).
+- New test `TransfersApi.loadSkipsUnknownConsumer`.
+
+Checks:
+
+- The new test failed before the fix and passes with it.
+- Full `cmake --build` passed. Full suites passed: `UnitTests` 1155/1155, `SystemTests` 140/140.
+- No clang-tidy errors in `TransfersSynchronizer.cpp`; edited lines are clang-format clean.
+
+Live result: none. The file format is unchanged.
+
+Next: none for this fix.
+
 ## 2026-12-28 — Slice 5.0 (closed)
 
 What changed:

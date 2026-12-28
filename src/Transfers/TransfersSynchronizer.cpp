@@ -211,7 +211,9 @@ void setObjectState(IStreamSerializable& obj, const std::string& state) {
 }
 
 // Loads each known subscription and records its previous state in prevStates for rollback.
-void loadSubscriptions(cn::BinaryInputStreamSerializer& s, TransfersConsumer& consumer,
+// A null consumer is not registered: its subscriptions are read and dropped, so that the next
+// consumer is read from the right position.
+void loadSubscriptions(cn::BinaryInputStreamSerializer& s, TransfersConsumer* consumer,
                        std::vector<std::pair<AccountPublicAddress, std::string>>& prevStates) {
   size_t subCount = 0;
   s.beginArray(subCount, "subscriptions");
@@ -225,7 +227,7 @@ void loadSubscriptions(cn::BinaryInputStreamSerializer& s, TransfersConsumer& co
     s(acc, "address");
     s(state, "state");
 
-    auto sub = consumer.getSubscription(acc);
+    auto sub = consumer != nullptr ? consumer->getSubscription(acc) : nullptr;
 
     if (sub != nullptr) {
       auto prevState = getObjectState(sub->getContainer());
@@ -280,6 +282,9 @@ void TransfersSyncronizer::load(std::istream& is, uint64_t maxStringSize) {
 
       auto subIter = m_consumers.find(viewKey);
       if (subIter == m_consumers.end()) {
+        std::vector<std::pair<AccountPublicAddress, std::string>> unused;
+        loadSubscriptions(s, nullptr, unused);
+        s.endObject();
         continue;
       }
 
@@ -292,10 +297,10 @@ void TransfersSyncronizer::load(std::istream& is, uint64_t maxStringSize) {
       setObjectState(*consumerState, blob);
       updatedStates.push_back(ConsumerState{ viewKey, std::move(prevConsumerState) });
 
-      loadSubscriptions(s, *subIter->second, updatedStates.back().subscriptionStates);
+      loadSubscriptions(s, subIter->second.get(), updatedStates.back().subscriptionStates);
+      s.endObject();
     }
 
-    s.endObject();
     s.endArray();
 
   } catch (...) {

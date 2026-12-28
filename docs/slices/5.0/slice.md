@@ -86,20 +86,29 @@ These can become a test-writing task later.
 
 ## Follow-up, not part of this slice: `TransfersSyncronizer::load` and unknown consumers
 
-Status: planned as a separate task. It is a behavior change, so it does not belong in this slice.
+Status: bug fix done on 2026-12-28, as a separate task. It is a behavior change, so it is not part
+of this slice.
 
-Problem: when the saved data holds a consumer that is not registered, `load` does not read that
-consumer's subscriptions. Every consumer after it is then read from the wrong position.
+Problem: when the saved data held a consumer that is not registered, `load` did not read that
+consumer's subscriptions. Every consumer after it was then read from the wrong position, and its
+known blocks and balances were not restored.
 
-1. Write a failing unit test first: save consumers A and B, load with only B registered, and
-   expect B's consumer and subscription states to be restored. Consumers are saved in
-   `std::unordered_map` order, so the test must make sure the unknown consumer is saved before
-   the registered one. Otherwise it passes without the fix.
-2. Fix: read and discard the unknown consumer's subscriptions, with the same reads and no state
-   change. Move `s.endObject()` inside the consumer loop, where `save` already has it.
-   `BinaryInputStreamSerializer::endObject` is empty, so the move does not change what is read.
-3. Find out and note when `WalletGreen` can produce this case.
-4. The file format does not change. Record the fix and its rationale here.
+Fix, in `src/Transfers/TransfersSynchronizer.cpp`: `load` now reads the unknown consumer's
+subscriptions with the same helper, `loadSubscriptions`, and drops them. `s.endObject()` moved
+inside the consumer loop, where `save` already has it. `BinaryInputStreamSerializer::endObject` is
+empty, so that move does not change what is read.
+
+Rationale: an unknown consumer was already meant to be skipped, not to be an error. Skipping it
+means reading all of its data. The file format does not change.
+
+Test: `TransfersApi.loadSkipsUnknownConsumer`. It loads with only the consumer that was saved last
+registered. Consumers are saved in `std::unordered_map` order, so the test picks that consumer from
+the saved order. It failed before the fix.
+
+Reach: neither wallet can produce this case by itself. There is one consumer per view key, and
+`WalletGreen` uses a single view key for all the addresses of a wallet file. `WalletLegacy` has a
+single account. The bug could only show in code that uses `TransfersSyncronizer` with several view
+keys. This comes from reading the code.
 
 ## Test facts
 
