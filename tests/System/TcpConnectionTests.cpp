@@ -1,5 +1,5 @@
 // Copyright (c) 2012-2017 The Cryptonote developers
-// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -7,6 +7,7 @@
 #include <istream>
 #include <string>
 
+#include <System/Context.h>
 #include <System/Dispatcher.h>
 #include <System/ContextGroup.h>
 #include <System/Event.h>
@@ -18,6 +19,13 @@
 #include <System/TcpStream.h>
 #include <System/Timer.h>
 #include <gtest/gtest.h>
+
+#ifdef __linux__
+#include <arpa/inet.h>
+#include <linux/net_tstamp.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
 
 using namespace platform_system;
 
@@ -46,6 +54,26 @@ std::string removePort(const std::string& address) {
 
   return address.substr(0, colonPosition);
 }
+
+#ifdef __linux__
+// Finds the accepted socket by its two ports, because TcpConnection does not expose it.
+int findAcceptedSocket(uint16_t peerPort) {
+  for (int fd = 0; fd < 1024; ++fd) {
+    sockaddr_in local = {};
+    sockaddr_in peer = {};
+    socklen_t localSize = sizeof(local);
+    socklen_t peerSize = sizeof(peer);
+    if (getsockname(fd, reinterpret_cast<sockaddr*>(&local), &localSize) == 0 &&
+        getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &peerSize) == 0 &&
+        local.sin_family == AF_INET && ntohs(local.sin_port) == LISTEN_PORT &&
+        ntohs(peer.sin_port) == peerPort) {
+      return fd;
+    }
+  }
+
+  return -1;
+}
+#endif
 
 }
 
@@ -127,6 +155,136 @@ TEST_F(TcpConnectionTests, interruptRead) {
   contextGroup.wait();
   ASSERT_TRUE(stopped);
 }
+
+TEST_F(TcpConnectionTests, yieldWorksAfterIdlePeerCloses) {
+  connect();
+  // Closing a connection that still holds unread data makes it end with an error.
+  connection2.write(reinterpret_cast<const uint8_t*>("Test"), 4);
+  connection1 = TcpConnection();
+
+  EXPECT_NO_THROW(dispatcher.yield());
+
+  // The owner of the connection still sees the end, as an error or as a zero read.
+  size_t size = 0;
+  try {
+    uint8_t data[1024];
+    size = connection2.read(data, 1024);
+  } catch (std::exception&) {
+  }
+
+  EXPECT_EQ(0, size);
+}
+
+TEST_F(TcpConnectionTests, yieldWorksAfterInterruptedReadAndPeerCloses) {
+  connect();
+  bool stopped = false;
+  contextGroup.spawn([&] {
+    try {
+      uint8_t data[1024];
+      connection2.read(data, 1024);
+    } catch (InterruptedException&) {
+      stopped = true;
+    }
+  });
+  dispatcher.yield();
+  contextGroup.interrupt();
+  contextGroup.wait();
+  ASSERT_TRUE(stopped);
+
+  connection2.write(reinterpret_cast<const uint8_t*>("Test"), 4);
+  connection1 = TcpConnection();
+
+  EXPECT_NO_THROW(dispatcher.yield());
+}
+
+#ifdef __linux__
+class TcpConnectionErrorEventTests : public TcpConnectionTests {
+public:
+  // From here on, sent data puts a timestamp in the error queue of connection2. That raises
+  // EPOLLERR alone, without EPOLLIN, EPOLLOUT or EPOLLHUP.
+  void raiseErrorEvent() {
+    const int flags =
+        SOF_TIMESTAMPING_TX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE | SOF_TIMESTAMPING_OPT_TSONLY;
+    const int fd = findAcceptedSocket(connection2.getPeerAddressAndPort().second);
+    ASSERT_NE(-1, fd);
+    ASSERT_EQ(0, setsockopt(fd, SOL_SOCKET, SO_TIMESTAMPING, &flags, sizeof(flags)));
+    connection2.write(reinterpret_cast<const uint8_t*>("Test"), 4);
+  }
+
+  void spawnReader() {
+    contextGroup.spawn([&] {
+      try {
+        uint8_t data[1024];
+        connection2.read(data, 1024);
+      } catch (InterruptedException&) {
+        timedOut = true;
+      } catch (std::exception&) {
+        readFailed = true;
+      }
+    });
+    dispatcher.yield();
+  }
+
+  // Interrupts whatever still waits after one second, so a missed event fails instead of hanging.
+  void waitWithTimeout() {
+    Context<> timeout(dispatcher, [&] {
+      Timer(dispatcher).sleep(std::chrono::seconds(1));
+      contextGroup.interrupt();
+    });
+    contextGroup.wait();
+  }
+
+protected:
+  bool readFailed = false;
+  bool writeFailed = false;
+  bool timedOut = false;
+};
+
+TEST_F(TcpConnectionErrorEventTests, yieldWakesWaitingRead) {
+  connect();
+  spawnReader();
+  raiseErrorEvent();
+
+  dispatcher.yield();
+  EXPECT_TRUE(readFailed);
+
+  waitWithTimeout();
+  EXPECT_FALSE(timedOut);
+}
+
+TEST_F(TcpConnectionErrorEventTests, dispatchWakesWaitingRead) {
+  connect();
+  spawnReader();
+  raiseErrorEvent();
+
+  waitWithTimeout();
+  EXPECT_TRUE(readFailed);
+  EXPECT_FALSE(timedOut);
+}
+
+TEST_F(TcpConnectionErrorEventTests, wakesWaitingWriteThenWaitingRead) {
+  connect();
+  spawnReader();
+  contextGroup.spawn([&] {
+    raiseErrorEvent();
+    try {
+      const std::vector<uint8_t> data(1024 * 1024);
+      for (;;) {
+        connection2.write(data.data(), data.size());
+      }
+    } catch (InterruptedException&) {
+      timedOut = true;
+    } catch (std::exception&) {
+      writeFailed = !readFailed;
+    }
+  });
+
+  waitWithTimeout();
+  EXPECT_TRUE(writeFailed);
+  EXPECT_TRUE(readFailed);
+  EXPECT_FALSE(timedOut);
+}
+#endif
 
 TEST_F(TcpConnectionTests, reuseWriteAfterInterrupt) {
   connect();

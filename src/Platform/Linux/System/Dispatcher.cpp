@@ -90,6 +90,25 @@ bool removeFromGroup(NativeContext& context) {
   return true;
 }
 
+// Returns the events that select the context to wake. An error without EPOLLIN or EPOLLOUT wakes a
+// waiting write, else a waiting read. With no waiting context it wakes nobody, and the next read or
+// write on the socket reports it. contextPair is null for a socket that nobody waits on.
+uint32_t getWakeEvents(const ContextPair* contextPair, uint32_t events) {
+  if ((events & (EPOLLIN | EPOLLOUT)) != 0) {
+    return events;
+  }
+
+  if ((events & (EPOLLERR | EPOLLHUP)) == 0 || contextPair == nullptr) {
+    return 0;
+  }
+
+  if (contextPair->writeContext != nullptr) {
+    return EPOLLOUT;
+  }
+
+  return contextPair->readContext != nullptr ? EPOLLIN : 0;
+}
+
 };
 
 Dispatcher::Dispatcher() {
@@ -229,10 +248,11 @@ void Dispatcher::dispatch() {
         continue;
       }
 
-      if ((event.events & EPOLLOUT) != 0) {
+      const uint32_t wakeEvents = getWakeEvents(contextPair, event.events);
+      if ((wakeEvents & EPOLLOUT) != 0) {
         context = contextPair->writeContext->context;
         contextPair->writeContext->events = event.events;
-      } else if ((event.events & EPOLLIN) != 0) {
+      } else if ((wakeEvents & EPOLLIN) != 0) {
         context = contextPair->readContext->context;
         contextPair->readContext->events = event.events;
       } else {
@@ -383,24 +403,21 @@ void Dispatcher::yield() {
         continue;
       }
 
-      if ((events[i].events & EPOLLOUT) != 0) {
+      const uint32_t wakeEvents = getWakeEvents(contextPair, events[i].events);
+      if ((wakeEvents & EPOLLOUT) != 0) {
         assert(contextPair->writeContext != nullptr);
         if(contextPair->writeContext->context != nullptr) {
           contextPair->writeContext->context->interruptProcedure = nullptr;
         }
         pushContext(contextPair->writeContext->context);
         contextPair->writeContext->events = events[i].events;
-      } else if ((events[i].events & EPOLLIN) != 0) {
+      } else if ((wakeEvents & EPOLLIN) != 0) {
         assert(contextPair->readContext != nullptr);
         if(contextPair->readContext->context != nullptr) {
           contextPair->readContext->context->interruptProcedure = nullptr;
         }
         pushContext(contextPair->readContext->context);
         contextPair->readContext->events = events[i].events;
-      } else if ((events[i].events & (EPOLLERR | EPOLLHUP)) != 0) {
-        throw std::runtime_error("Dispatcher::dispatch, events & (EPOLLERR | EPOLLHUP) != 0");
-      } else {
-        continue;
       }
     }
   }
