@@ -1,7 +1,7 @@
 # Slice 5.0 — Nesting reduction with clang-format and clang-tidy
 
 Last updated 2026-12-28 because: the scope changed from a tree-wide format and lint pass to
-test-gated nesting rewrites, and units 1 to 3 are done.
+test-gated nesting rewrites, and units 1 to 4 are done.
 
 ## Goal
 
@@ -52,7 +52,7 @@ Depth 5 or more, measured with clang-tidy 14 (`readability-function-size`,
 | 1 | `BlockchainSynchronizer::startPoolSync` | common | 33/33 | none | ✅ depth 5 → 1 |
 | 2 | `TransfersSyncronizer::load` | common | 43/52 | version mismatch throw, rollback in `catch` | ✅ depth 5 → 3 |
 | 3 | `createTransfers` | common | 47/52 | view-only account check, out-of-range and skipped outputs, duplicate multisignature key returns | ✅ depth 5 → 4 |
-| 4 | `NodeServer::timeoutLoop` | common | 22/28 | null context, write timeout, `std::exception` handler | ⬜ |
+| 4 | `NodeServer::timeoutLoop` | common | 22/28 | null context, write timeout, `std::exception` handler | ✅ depth 5 → 4 |
 | 5 | `TcpListener` constructor | Linux | 23/28 | system call failure messages | ⬜ |
 | 6 | `Dispatcher::contextProcedure` | Linux | 40/42 | `swapcontext` failure | ⬜ |
 | 7 | `Dispatcher::yield` | Linux | 33/39 | read failure, error events, `epoll_wait` failure | ⬜ |
@@ -80,6 +80,24 @@ These can become a test-writing task later.
 | `Blockchain::init`, `rebuildCache`, `addNewBlock`, `pushTransaction` | Consensus code |
 | `check_outs_valid` | Transaction validation |
 | `parseTransactionExtra` | Parses tx-extra for pool and block checks |
+
+## Bug fix after unit 9: `TransfersSyncronizer::load` and unknown consumers
+
+Status: planned. This is a behavior change, so it is separate from the nesting units and gets its
+own commit after review.
+
+Problem: when the saved data holds a consumer that is not registered, `load` does not read that
+consumer's subscriptions. Every consumer after it is then read from the wrong position.
+
+1. Write a failing unit test first: save consumers A and B, load with only B registered, and
+   expect B's consumer and subscription states to be restored. Consumers are saved in
+   `std::unordered_map` order, so the test must make sure the unknown consumer is saved before
+   the registered one. Otherwise it passes without the fix.
+2. Fix: read and discard the unknown consumer's subscriptions, with the same reads and no state
+   change. Move `s.endObject()` inside the consumer loop, where `save` already has it.
+   `BinaryInputStreamSerializer::endObject` is empty, so the move does not change what is read.
+3. Find out and note when `WalletGreen` can produce this case.
+4. The file format does not change. Record the fix and its rationale here.
 
 ## Test facts
 
@@ -113,6 +131,8 @@ Ports, none of which overlap:
 - [ ] New and edited lines are clang-format clean, and each touched file is clang-tidy clean
   for the enabled checks.
 - [ ] The full build, `UnitTests` and `SystemTests` pass after each unit.
+- [ ] The unknown-consumer bug in `TransfersSyncronizer::load` is fixed, with a unit test that
+  failed before the fix.
 
 Superseded on 2026-12-28: the earlier criteria asked for zero clang-format diffs and zero
 clang-tidy warnings across all first-party `src/`. That would have changed most files without

@@ -13,6 +13,29 @@ Next:
 
 ---
 
+## 2026-12-28 — Slice 5.0 (unit 4: `NodeServer::timeoutLoop`)
+
+What changed:
+
+- `src/P2p/NetNode.cpp`: the handshake timeout check moved up into the `handshakePending`
+  condition, and the read idle branch now tests `!handshakePending`. Nesting depth 5 → 4. A
+  connection waiting for its handshake is still never checked for read idle.
+- [slice.md](slice.md) now plans the unknown-consumer fix in `TransfersSyncronizer::load`, to be
+  done after unit 9.
+
+Checks:
+
+- Lines no test runs (null context, write timeout, `std::exception` handler) are untouched.
+- clang-tidy reports nothing in `timeoutLoop`. The file has 4 older findings in other functions
+  (`readability-else-after-return` twice, `readability-braces-around-statements` twice). They
+  were left alone because units do not edit code outside their function.
+- Full `cmake --build` passed.
+- `P2pServerLimits.*`: 5/5. `UnitTests`: 1154/1154. `SystemTests`: 140/140.
+
+Live result: none; no behavior change intended.
+
+Next: unit 5, `TcpListener` constructor.
+
 ## 2026-12-28 — Slice 5.0 (unit 3: `createTransfers`)
 
 What changed:
