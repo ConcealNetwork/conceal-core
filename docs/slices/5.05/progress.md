@@ -92,3 +92,41 @@ Checks:
 Live result: none; no behavior change intended.
 
 Next: `CryptoNoteProtocolHandler.cpp`.
+
+## 2026-12-28 — Slice 5.05 (`CryptoNoteProtocolHandler.cpp`)
+
+What changed:
+
+- `src/CryptoNoteProtocol/CryptoNoteProtocolHandler.cpp`, commit `cdd1874a`: added braces to the
+  `if`/`else` in `set_p2p_endpoint`, and removed `else` after `return` in `processObjects` and
+  `handle_notify_missing_txs`.
+- The table in [slice.md](slice.md) lists only line 703 for the `processObjects` chain; the
+  `m_already_exists` branch changed too, because fixing the first exposes it to the same check.
+
+Checks:
+
+- clang-tidy errors in the file: 4 before, 0 after.
+- Full `cmake --build` passed. `UnitTests`: 1155/1155. `SystemTests`: 150/150.
+- The disassembly before and after is the same except for two `assert` line numbers.
+- Diff reviewed before commit.
+
+Live result: none; no behavior change intended.
+
+Next: close the slice.
+
+## 2026-12-28 — Slice 5.05 (closed)
+
+What changed: the slice closed. The four files went from 17 clang-tidy errors to 0, in one commit
+per file, with no behavior change.
+
+Checks:
+
+- clang-tidy errors measured again on the four committed files: 0 in each.
+- Formatting: braces follow each file's style, as the amended rule allows. One other exception
+  remains: `getBlock` and `getTransactionCount` in `Core.cpp` stay on three lines.
+- The closing change is documentation only. The last code change is `cdd1874a`, checked above.
+
+Live result: none.
+
+Next: slice 5.1, after V9 has activated on mainnet. A new clang-tidy error in these files then
+comes from the port.

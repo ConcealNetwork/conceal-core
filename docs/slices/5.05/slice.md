@@ -1,6 +1,6 @@
 # Slice 5.05 — clang-tidy cleanup before the MDBX port
 
-- **Status:** in progress. Opened 2026-12-28 as a follow-up to [slice 5.0](../5.0/slice.md).
+- **Status:** done, closed 2026-12-28. Opened the same day as a follow-up to [slice 5.0](../5.0/slice.md).
 - **Fork:** no. No behavior change.
 
 ## Goal
@@ -50,13 +50,15 @@ this date.
 - `Core.cpp`: 6 errors → 0 (`7d25bd02`).
 - `Daemon.cpp`: 3 errors → 0 (`c20b8c57`).
 - `DaemonCommandsHandler.cpp`: 4 errors → 0 (`624ec8be`).
+- `CryptoNoteProtocolHandler.cpp`: 4 errors → 0 (`cdd1874a`).
 
 Details are in [progress.md](progress.md).
 
 ## Done when
 
-- [ ] Each of the four files has 0 clang-tidy errors, with the count recorded before and after.
-- [ ] New or edited lines follow the file's existing brace style; otherwise they are clang-format clean.
-- [ ] Full `cmake --build`, `UnitTests` and `SystemTests` pass after each file.
-- [ ] One commit per file, each diff reviewed before commit.
-- [ ] Each diff is verified independently before commit.
+- [x] Each of the four files has 0 clang-tidy errors, with the count recorded before and after.
+- [x] New or edited lines follow the file's existing brace style; otherwise they are clang-format clean.
+  Exception: two one-line getters in `Core.cpp` stay on three lines; see [progress.md](progress.md).
+- [x] Full `cmake --build`, `UnitTests` and `SystemTests` pass after each file.
+- [x] One commit per file, each diff reviewed before commit.
+- [x] Each diff is verified independently before commit.
