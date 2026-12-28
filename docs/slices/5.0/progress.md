@@ -23,7 +23,37 @@ here. Line numbers are as of unit 4.
 | 1277 | `readability-braces-around-statements` | the matching `else` body has no braces |
 | 1466 | `readability-else-after-return` | `else if` on the peer version follows a branch that returns `1` |
 
+`src/Platform/Linux/System/TcpConnector.cpp` has one older error, as of unit 8: line 72,
+`modernize-use-equals-default`, the empty destructor could be `= default`.
+
 ---
+
+## 2026-12-28 — Slice 5.0 (unit 8: `TcpConnector::connect`)
+
+What changed:
+
+- `src/Platform/Linux/System/TcpConnector.cpp`: binding the socket and making it non-blocking
+  moved to a file-local helper, `bindNonBlocking`. A second helper, `closeAndThrow`, replaces the
+  shared cleanup at the end of the function. `connect` now returns or throws at each step.
+  Nesting depth 9 → 2.
+- `NULL` became `nullptr` in the rewritten function, to clear a clang-tidy error.
+- `TcpConnection::read` moved out of this slice, which now has 8 units; see "Deferred" in
+  [slice.md](slice.md).
+
+Checks:
+
+- 12 lines had no test. A throwaway program made each system call fail in turn and recorded the
+  calls, messages, exceptions and open files. The records before and after are identical in all
+  17 scenarios.
+- `errno` is read before `close`.
+- clang-tidy errors in the file: 2 before, 1 after, none in `connect`.
+- Full `cmake --build` passed.
+- `TcpConnectorTests`, `TcpConnectionTests` and `ContextGroupTests`: 34/34. `UnitTests`:
+  1154/1154. `SystemTests`: 140/140.
+
+Live result: none; no behavior change intended.
+
+Next: the unknown-consumer fix in `TransfersSyncronizer::load`, then close the slice.
 
 ## 2026-12-28 — Slice 5.0 (unit 7: `Dispatcher::yield`)
 
@@ -103,7 +133,7 @@ What changed:
   condition, and the read idle branch now tests `!handshakePending`. Nesting depth 5 → 4. A
   connection waiting for its handshake is still never checked for read idle.
 - [slice.md](slice.md) now plans the unknown-consumer fix in `TransfersSyncronizer::load`, to be
-  done after unit 9.
+  done after the last unit.
 
 Checks:
 

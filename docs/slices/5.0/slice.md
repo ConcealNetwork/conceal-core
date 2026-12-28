@@ -1,7 +1,7 @@
 # Slice 5.0 — Nesting reduction with clang-format and clang-tidy
 
 Last updated 2026-12-28 because: the scope changed from a tree-wide format and lint pass to
-test-gated nesting rewrites, and units 1 to 7 are done.
+test-gated nesting rewrites, and all 8 units are done.
 
 ## Goal
 
@@ -57,13 +57,13 @@ Depth 5 or more, measured with clang-tidy 14 (`readability-function-size`,
 | 5 | `TcpListener` constructor | Linux | 23/28 | system call failure messages | ✅ depth 5 → 2 |
 | 6 | `Dispatcher::contextProcedure` | Linux | 40/42 | `swapcontext` failure | ✅ depth 6 → 4 |
 | 7 | `Dispatcher::yield` | Linux | 33/39 | read failure, error events, `epoll_wait` failure | ✅ depth 6 → 4 |
-| 8 | `TcpConnector::connect` | Linux | 58/70 | system call failure paths, connect that completes at once | ⬜ |
-| 9 | `TcpConnection::read` | Linux | 44/55 | system call failure paths | ⬜ |
+| 8 | `TcpConnector::connect` | Linux | 58/70 | system call failure paths, connect that completes at once | ✅ depth 9 → 2 |
 
 ### Deferred
 
 | Function | Reason |
 | --- | --- |
+| `TcpConnection::read` (Linux) | Deferred to a later task |
 | `TcpConnection::write` (Linux) | Its deepest blocks never run in a test (37/59 lines) |
 | `WalletGreen::load` | Its deepest block never runs in a test (50/75 lines) |
 | `transfer_cmd::parseTx` | Untested |
@@ -82,7 +82,7 @@ These can become a test-writing task later.
 | `check_outs_valid` | Transaction validation |
 | `parseTransactionExtra` | Parses tx-extra for pool and block checks |
 
-## Bug fix after unit 9: `TransfersSyncronizer::load` and unknown consumers
+## Bug fix after unit 8: `TransfersSyncronizer::load` and unknown consumers
 
 Status: planned. This is a behavior change, so it is separate from the nesting units and gets its
 own commit after review.
