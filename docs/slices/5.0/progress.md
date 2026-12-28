@@ -26,7 +26,31 @@ here. Line numbers are as of unit 4.
 `src/Platform/Linux/System/TcpConnector.cpp` has one older error, as of unit 8: line 72,
 `modernize-use-equals-default`, the empty destructor could be `= default`.
 
+Older bugs in `TcpConnector::connect` (Linux), kept as they were by unit 8:
+
+- When `connect` fails at once instead of waiting, the exception message has no reason after
+  `TcpConnector::connect, `.
+- When creating the `TcpConnection` fails, the socket is never closed.
+
 ---
+
+## 2026-12-28 — Slice 5.0 (closed)
+
+What changed:
+
+- The slice closed with 8 units. Every rewritten function is now at depth 4 or less; the deepest
+  one went from 9 to 2.
+- Deferred: `TcpConnection::read`, `TcpConnection::write`, `WalletGreen::load` and five untested
+  functions. The reasons are in [slice.md](slice.md).
+- The unknown-consumer fix in `TransfersSyncronizer::load` is a separate task, not part of this
+  slice.
+- Two older `TcpConnector::connect` bugs were added to "Known debt" above.
+
+Checks: documentation only. The last code change is unit 8, checked below.
+
+Live result: none.
+
+Next: the unknown-consumer fix in `TransfersSyncronizer::load`, as a separate task.
 
 ## 2026-12-28 — Slice 5.0 (unit 8: `TcpConnector::connect`)
 
@@ -53,7 +77,7 @@ Checks:
 
 Live result: none; no behavior change intended.
 
-Next: the unknown-consumer fix in `TransfersSyncronizer::load`, then close the slice.
+Next: close the slice. The unknown-consumer fix in `TransfersSyncronizer::load` is a separate task.
 
 ## 2026-12-28 — Slice 5.0 (unit 7: `Dispatcher::yield`)
 

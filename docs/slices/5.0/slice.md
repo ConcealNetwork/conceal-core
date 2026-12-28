@@ -1,7 +1,9 @@
 # Slice 5.0 — Nesting reduction with clang-format and clang-tidy
 
-Last updated 2026-12-28 because: the scope changed from a tree-wide format and lint pass to
-test-gated nesting rewrites, and all 8 units are done.
+Status: done, closed 2026-12-28 with 8 units.
+
+Last updated 2026-12-28 because: the slice closed. Earlier the same day, the scope changed from a
+tree-wide format and lint pass to test-gated nesting rewrites.
 
 ## Goal
 
@@ -82,10 +84,9 @@ These can become a test-writing task later.
 | `check_outs_valid` | Transaction validation |
 | `parseTransactionExtra` | Parses tx-extra for pool and block checks |
 
-## Bug fix after unit 8: `TransfersSyncronizer::load` and unknown consumers
+## Follow-up, not part of this slice: `TransfersSyncronizer::load` and unknown consumers
 
-Status: planned. This is a behavior change, so it is separate from the nesting units and gets its
-own commit after review.
+Status: planned as a separate task. It is a behavior change, so it does not belong in this slice.
 
 Problem: when the saved data holds a consumer that is not registered, `load` does not read that
 consumer's subscriptions. Every consumer after it is then read from the wrong position.
@@ -128,13 +129,12 @@ Ports, none of which overlap:
 ## Done when
 
 - [x] `.clang-format` and `.clang-tidy` are committed.
-- [ ] Every eligible unit is rewritten to a depth below 5, in its own commit.
-- [ ] New and edited lines are clang-format clean.
-- [ ] Each rewritten function has no clang-tidy errors, and no touched file has more clang-tidy
+- [x] Every eligible unit is rewritten to a depth below 5, in its own commit.
+- [x] New and edited lines are clang-format clean. Exception: the unit 3 block follows the
+  indentation around it, because clang-format misplaces it after an older tab-indented line.
+- [x] Each rewritten function has no clang-tidy errors, and no touched file has more clang-tidy
   errors than before its unit.
-- [ ] The full build, `UnitTests` and `SystemTests` pass after each unit.
-- [ ] The unknown-consumer bug in `TransfersSyncronizer::load` is fixed, with a unit test that
-  failed before the fix.
+- [x] The full build, `UnitTests` and `SystemTests` pass after each unit.
 
 Superseded on 2026-12-28: the earlier criteria asked for zero clang-format diffs and zero
 clang-tidy warnings across all first-party `src/`. That would have changed most files without
@@ -144,4 +144,7 @@ Narrowed on 2026-12-28: the clang-tidy criterion first asked for each touched fi
 `NetNode.cpp` has older errors in functions this slice does not rewrite, and fixing them would
 mix unrelated edits into a unit. They are listed as known debt in [progress.md](progress.md).
 
-See [progress.md](progress.md) for the dated log.
+Changed at closing on 2026-12-28: the unknown-consumer fix in `TransfersSyncronizer::load` was
+listed here for a while. It is a separate task now, described above.
+
+See [progress.md](progress.md) for the dated log and the known debt.
