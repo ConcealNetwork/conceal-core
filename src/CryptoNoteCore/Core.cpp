@@ -2,7 +2,7 @@
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
 // Copyright (c) 2018-2019 The TurtleCoin developers
 // Copyright (c) 2016-2020 The Karbo developers
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -40,15 +40,15 @@ namespace cn {
 
 class BlockWithTransactions : public IBlock {
 public:
-  virtual const Block& getBlock() const override {
+  const Block& getBlock() const override {
     return block;
   }
 
-  virtual size_t getTransactionCount() const override {
+  size_t getTransactionCount() const override {
     return transactions.size();
   }
 
-  virtual const Transaction& getTransaction(size_t index) const override {
+  const Transaction& getTransaction(size_t index) const override {
     assert(index < transactions.size());
     return transactions[index];
   }
@@ -308,10 +308,7 @@ bool core::check_tx_semantic(const Transaction& tx, bool keeped_by_block, uint32
       logger(ERROR) << "tx with wrong amounts: ins " << amount_in << ", outs " << amount_out << ", rejected for tx id= " << getObjectHash(tx);
       return false;
     }
-    else
-    {
-      height = testHeight;
-    }
+    height = testHeight;
   }
 
   if (!m_currency.isTransactionFeeValid(tx, height, nullptr, depositHeight)) {
@@ -397,7 +394,7 @@ bool core::get_block_template(Block& b, const AccountPublicAddress& adr, difficu
 	}
 
     b.previousBlockHash = get_tail_id();
-    b.timestamp = time(NULL);
+    b.timestamp = time(nullptr);
 // k0x001
 // Don't generate a block template with invalid timestamp
 // Fix by Jagerman
@@ -692,9 +689,8 @@ crypto::Hash core::getBlockIdByHeight(uint32_t height) {
   LockedBlockchainStorage lbs(m_blockchain);
   if (height < m_blockchain.getCurrentBlockchainHeight()) {
     return m_blockchain.getBlockIdByHeight(height);
-  } else {
-    return NULL_HASH;
   }
+  return NULL_HASH;
 }
 
 bool core::getBlockByHash(const crypto::Hash &h, Block &blk) {
