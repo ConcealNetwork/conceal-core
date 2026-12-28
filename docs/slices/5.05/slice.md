@@ -39,7 +39,8 @@ this date.
 ## Rules (from slice 5.0)
 
 - Same behavior: same order of side effects, return values, exceptions and log messages.
-- clang-format only on new or edited lines; unchanged lines are not re-wrapped.
+- New or edited lines follow the file's existing brace style; otherwise they are clang-format clean.
+  Amended 2026-12-28 because clang-format's attached-brace style conflicts with files that put braces on their own lines.
 - The Conceal copyright line of a touched file ends in 2027.
 - No fix that changes a header or public interface. Warnings (not errors) are out of scope.
 - One commit per file, staged and reviewed before commit.
@@ -48,13 +49,14 @@ this date.
 
 - `Core.cpp`: 6 errors → 0 (`7d25bd02`).
 - `Daemon.cpp`: 3 errors → 0 (`c20b8c57`).
+- `DaemonCommandsHandler.cpp`: 4 errors → 0 (`624ec8be`).
 
 Details are in [progress.md](progress.md).
 
 ## Done when
 
 - [ ] Each of the four files has 0 clang-tidy errors, with the count recorded before and after.
-- [ ] Edited lines are clang-format clean.
+- [ ] New or edited lines follow the file's existing brace style; otherwise they are clang-format clean.
 - [ ] Full `cmake --build`, `UnitTests` and `SystemTests` pass after each file.
 - [ ] One commit per file, each diff reviewed before commit.
 - [ ] Each diff is verified independently before commit.

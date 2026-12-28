@@ -72,3 +72,23 @@ Checks:
 Live result: none; no behavior change intended.
 
 Next: `DaemonCommandsHandler.cpp`.
+
+## 2026-12-28 — Slice 5.05 (`DaemonCommandsHandler.cpp`)
+
+What changed:
+
+- `src/Daemon/DaemonCommandsHandler.cpp`, commit `624ec8be`: added braces to one `if`/`else` in
+  `show_hr` and one in `print_tx`. Nothing else changed.
+- The new braces are on their own lines, as in the rest of the file. The formatting rule and its
+  "Done when" box in [slice.md](slice.md) were amended to allow this.
+
+Checks:
+
+- clang-tidy errors in the file: 4 before, 0 after.
+- Full `cmake --build` passed. `UnitTests`: 1155/1155. `SystemTests`: 150/150.
+- The object files before and after are byte-identical.
+- Diff reviewed before commit.
+
+Live result: none; no behavior change intended.
+
+Next: `CryptoNoteProtocolHandler.cpp`.
