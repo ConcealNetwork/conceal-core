@@ -333,3 +333,7 @@ Status: test fix only. Consensus rules are unchanged.
 ### Next
 
 - Rebuild `CoreTests` and rerun `core_tests`.
+
+## 2026-12-29 — Wallet cache limit (no slice)
+
+The wallet cache gets its own 512 MiB limit on save and load, proposed for the next regular release: [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).

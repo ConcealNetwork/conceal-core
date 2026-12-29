@@ -1184,3 +1184,52 @@ conceal-wallet only. No consensus, P2P, daemon RPC, or wallet file change. conce
 - This entry.
 
 ---
+
+### DEC-0019: The wallet cache has its own 512 MiB limit, checked on save and load
+
+- Date: 2026-12-29
+- Status: Proposed for the next regular release, not a 6.8.1 hotfix. Not released.
+- Owners: Conceal contributors
+- Related work: [PR #373](https://github.com/concealnetwork/conceal-core/pull/373) by MoneroOcean, plus follow-up commits on the same branch. Not part of a roadmap slice.
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`WalletGreen` stores its cache in the wallet file suffix. The suffix was written with no size limit, but read through `BinaryInputStreamSerializer`, which refuses arrays above 128 MiB. A wallet with a larger cache therefore rescanned on every restart, and `changePassword` failed on it.
+
+#### Decision
+
+- `readWalletCacheBytes` in `src/Wallet/WalletCacheReader.h` reads the wallet cache, and nothing else. `WALLET_CACHE_MAX_BYTES` = 512 MiB, counted before the on-disk encoding, which uses one or two bytes per cache byte.
+- The general serializer limit, which also covers P2P and RPC data, stays at 128 MiB. The on-disk format is unchanged.
+- **Save:** a cache above the limit is not written. The wallet logs a warning, saves at `SAVE_KEYS_ONLY` instead, and resyncs on the next start. If even that is too large, the suffix is left empty. The save does not throw.
+- **Load:** trailing bytes in the suffix are rejected, which is stricter than before. An invalid length, an invalid size, or trailing bytes throw `WalletCacheFormatError`. `WalletGreen::load` logs the reason and rescans.
+
+#### Rationale
+
+The cache is a local file, so it can have a larger limit than data received from other nodes. Checking the same constant on save avoids writing a file that can never be loaded. A normal save writes the suffix exactly, so extra bytes mean a padded or damaged file, and a rescan is safer than trusting it. `SAVE_KEYS_ONLY` is an existing save level that the loader already accepts, and it keeps the caller's `extra` field.
+
+#### Consequences
+
+- Loading a cache near the limit briefly holds about twice its size in memory: the encrypted copy and the decrypted copy.
+- After an oversized save, transaction details that a rescan cannot recover, such as the destination addresses of sent transfers, are lost. The same happened before, when the oversized cache was rejected on load.
+- After a cache is rejected on load, `changePassword` fails until the wallet has been saved again, because it re-reads the same suffix.
+
+#### Compatibility impact
+
+Wallet files stay readable in both directions. Binaries without this change, including 6.8.0, still rescan a cache above 128 MiB. No consensus, P2P, or RPC change.
+
+#### Evidence
+
+- `WalletCacheReader.*` and `WalletGreenCache.*` in `tests/UnitTests/`.
+
+#### Open questions
+
+- The synchronizer state inside the cache is read as one string by `WalletSerializerV2::loadTransfersSynchronizer`, and strings keep the general 128 MiB limit. A wallet whose synchronizer state alone is above 128 MiB still rescans, even when its whole cache is under 512 MiB.
+
+#### Documentation impact
+
+- [progress-v9.md](progress-v9.md) — pointer to this entry.
+- This entry. Last updated 2026-12-29 because PR #373 gave the wallet cache its own limit.
+
+---
