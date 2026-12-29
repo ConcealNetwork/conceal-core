@@ -6,6 +6,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "WalletGreen.h"
+#include "WalletCacheReader.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1126,7 +1127,7 @@ namespace cn
     crypto::chacha8_iv suffixIv;
     BinaryArray encryptedContainer;
     suffixSerializer(suffixIv, "suffixIv");
-    suffixSerializer(encryptedContainer, "encryptedContainer");
+    readWalletCacheBytes(suffixStream, storage.suffixSize() - suffixStream.getPosition(), encryptedContainer);
 
     containerData.resize(encryptedContainer.size());
     chacha8(encryptedContainer.data(), encryptedContainer.size(), key, suffixIv, reinterpret_cast<char *>(containerData.data()));
