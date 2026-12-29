@@ -1122,12 +1122,28 @@ namespace cn
 
   void WalletGreen::loadAndDecryptContainerData(ContainerStorage &storage, const crypto::chacha8_key &key, BinaryArray &containerData)
   {
-    common::MemoryInputStream suffixStream(storage.suffix(), storage.suffixSize());
+    // The storage reports 64-bit sizes; the stream and the reader take size_t.
+    const uint64_t suffixSize = storage.suffixSize();
+    if (suffixSize != static_cast<size_t>(suffixSize))
+    {
+      throw WalletCacheFormatError("Wallet cache does not fit in memory on this platform");
+    }
+
+    common::MemoryInputStream suffixStream(storage.suffix(), static_cast<size_t>(suffixSize));
     BinaryInputStreamSerializer suffixSerializer(suffixStream);
     crypto::chacha8_iv suffixIv;
     BinaryArray encryptedContainer;
     suffixSerializer(suffixIv, "suffixIv");
-    readWalletCacheBytes(suffixStream, storage.suffixSize() - suffixStream.getPosition(), encryptedContainer);
+
+    const uint64_t position = suffixStream.getPosition();
+    if (position > suffixSize)
+    {
+      throw WalletCacheFormatError("Wallet cache is shorter than its header");
+    }
+
+    // Not above suffixSize, which was checked against size_t.
+    const uint64_t remainingSize = suffixSize - position;
+    readWalletCacheBytes(suffixStream, static_cast<size_t>(remainingSize), encryptedContainer);
 
     containerData.resize(encryptedContainer.size());
     chacha8(encryptedContainer.data(), encryptedContainer.size(), key, suffixIv, reinterpret_cast<char *>(containerData.data()));
