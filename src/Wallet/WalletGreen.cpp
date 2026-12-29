@@ -6,7 +6,6 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "WalletGreen.h"
-#include "WalletCacheReader.h"
 
 #include <algorithm>
 #include <chrono>
@@ -802,7 +801,7 @@ namespace cn
     }
   }
 
-  void WalletGreen::saveWalletCache(ContainerStorage &storage, const crypto::chacha8_key &key, WalletSaveLevel saveLevel, const std::string &extra)
+  void WalletGreen::saveWalletCache(ContainerStorage &storage, const crypto::chacha8_key &key, WalletSaveLevel saveLevel, const std::string &extra, uint64_t maxCacheBytes)
   {
     m_logger(INFO) << "Saving cache...";
 
@@ -849,7 +848,29 @@ namespace cn
         const_cast<std::string &>(extra),
         m_transactionSoftLockTime);
     s.save(containerStream, saveLevel);
-    encryptAndSaveContainerData(storage, key, containerData.data(), containerData.size());
+
+    if (containerData.size() > maxCacheBytes)
+    {
+      const uint64_t mib = 1024 * 1024;
+      // Round the size up so that one byte over the limit does not read as "512 MiB exceeds 512 MiB".
+      m_logger(WARNING, BRIGHT_YELLOW) << "Wallet cache size " << (containerData.size() + mib - 1) / mib << " MiB exceeds "
+                                       << maxCacheBytes / mib << " MiB limit; cache not saved, the wallet will resync on next start";
+
+      if (saveLevel != WalletSaveLevel::SAVE_KEYS_ONLY)
+      {
+        std::string().swap(containerData); // free the oversized cache first
+        saveWalletCache(storage, key, WalletSaveLevel::SAVE_KEYS_ONLY, extra, maxCacheBytes);
+        return;
+      }
+
+      // Even the key list and extra are too large. The keys are also in the container itself, so drop the suffix.
+      storage.resizeSuffix(0);
+    }
+    else
+    {
+      encryptAndSaveContainerData(storage, key, containerData.data(), containerData.size());
+    }
+
     storage.flush();
 
     m_extra = extra;

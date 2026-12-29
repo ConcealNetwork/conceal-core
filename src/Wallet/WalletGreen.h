@@ -13,6 +13,7 @@
 #include <unordered_map>
 
 #include "IFusionManager.h"
+#include "WalletCacheReader.h"
 #include "WalletIndices.h"
 #include "Common/StringOutputStream.h"
 #include "Logging/LoggerRef.h"
@@ -347,7 +348,9 @@ protected:
   static void copyContainerStoragePrefix(ContainerStorage& src, const crypto::chacha8_key& srcKey, ContainerStorage& dst, const crypto::chacha8_key& dstKey);
 
   void deleteOrphanTransactions(const std::unordered_set<crypto::PublicKey> &deletedKeys);
-  void saveWalletCache(ContainerStorage &storage, const crypto::chacha8_key &key, WalletSaveLevel saveLevel, const std::string &extra);
+  // A cache above maxCacheBytes could not be loaded again, so only the keys are saved. The limit is a parameter so tests can lower it.
+  void saveWalletCache(ContainerStorage &storage, const crypto::chacha8_key &key, WalletSaveLevel saveLevel, const std::string &extra,
+                       uint64_t maxCacheBytes = WALLET_CACHE_MAX_BYTES);
   void loadSpendKeys();
   void loadContainerStorage(const std::string &path);
 
