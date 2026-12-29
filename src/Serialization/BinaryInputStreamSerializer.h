@@ -7,15 +7,24 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include <Common/IInputStream.h>
 #include "ISerializer.h"
 #include "SerializationOverloads.h"
 
 namespace cn {
 
+// Largest array, in items, and by default the largest string, in bytes, that is accepted.
+constexpr uint64_t BINARY_INPUT_MAX_SIZE = 128ULL * 1024 * 1024;
+
 class BinaryInputStreamSerializer : public ISerializer {
 public:
-  BinaryInputStreamSerializer(common::IInputStream& strm) : stream(strm) {}
+  // Raise maxStringSize only for local data whose total size is already bounded: a string is
+  // allocated at its declared size before it is read. Arrays keep the default, because they are
+  // resized to their declared item count and one item can take many bytes.
+  BinaryInputStreamSerializer(common::IInputStream& strm, uint64_t maxStringSize = BINARY_INPUT_MAX_SIZE)
+    : stream(strm), m_maxStringSize(maxStringSize) {}
   virtual ~BinaryInputStreamSerializer() {}
 
   virtual ISerializer::SerializerType type() const override;
@@ -48,6 +57,7 @@ private:
 
   void checkedRead(char* buf, size_t size);
   common::IInputStream& stream;
+  const uint64_t m_maxStringSize;
 };
 
 }

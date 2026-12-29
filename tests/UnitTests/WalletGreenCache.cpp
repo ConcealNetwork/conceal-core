@@ -6,25 +6,41 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <functional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include <boost/filesystem.hpp>
 
 #include <System/Dispatcher.h>
 
+#include "Common/StringOutputStream.h"
+#include "CryptoNoteCore/CryptoNoteSerialization.h"
 #include "CryptoNoteCore/Currency.h"
 #include "INodeStubs.h"
 #include "Logging/StreamLogger.h"
 #include "SecureTempDirectory.h"
+#include "Serialization/BinaryInputStreamSerializer.h"
+#include "Serialization/BinaryOutputStreamSerializer.h"
 #include "TestBlockchainGenerator.h"
+#include "Transfers/BlockchainSynchronizer.h"
+#include "Transfers/TransfersSynchronizer.h"
 #include "Wallet/WalletGreen.h"
+
+namespace cn {
+// Defined in TransfersContainer.cpp. Reused so that the test writes the production format.
+void serialize(TransactionInformation& ti, ISerializer& s);
+}
 
 namespace {
 
 class CacheTestWallet : public cn::WalletGreen {
 public:
   using cn::WalletGreen::WalletGreen;
+  using cn::WalletGreen::encryptAndSaveContainerData;
+  using cn::WalletGreen::getWalletRecord;
   using cn::WalletGreen::loadAndDecryptContainerData;
   using cn::WalletGreen::saveWalletCache;
   using cn::WalletGreen::stopBlockchainSynchronizer;
@@ -76,6 +92,41 @@ protected:
     EXPECT_EQ(address, wallet.getAddress(0));
     wallet.shutdown();
     return extra;
+  }
+
+  static cn::TransactionInformation makeTransaction(uint32_t index) {
+    cn::TransactionInformation info = {};
+    std::memcpy(&info.transactionHash, &index, sizeof(index));
+    info.timestamp = index;
+    info.totalAmountOut = index;
+    info.extra.resize(64 * 1024);
+    for (size_t i = 0; i < info.extra.size(); ++i) {
+      info.extra[i] = static_cast<uint8_t>((index + i) % 128); // below 128, so one byte each when encoded
+    }
+    return info;
+  }
+
+  // The saved state of a transfers container that holds only transactions.
+  static std::string makeContainerState(uint32_t transactionCount) {
+    std::string state;
+    common::StringOutputStream stream(state);
+    cn::BinaryOutputStreamSerializer s(stream);
+    uint32_t version = 1;
+    uint32_t height = 0;
+    s(version, "version");
+    s(height, "height");
+    size_t count = transactionCount;
+    s.beginArray(count, "transactions");
+    for (uint32_t i = 0; i < transactionCount; ++i) {
+      cn::TransactionInformation info = makeTransaction(i);
+      s(info, "");
+    }
+    size_t none = 0;
+    s.beginArray(none, "unconfirmedTransfers");
+    s.beginArray(none, "availableTransfers");
+    s.beginArray(none, "spentTransfers");
+    s.beginArray(none, "transfersUnlockJobs");
+    return state;
   }
 
   bool logged(const std::string& text) const {
@@ -179,6 +230,112 @@ TEST_F(WalletGreenCache, SaveAndChangePasswordAbove128MiB) {
   EXPECT_EQ(cn::WalletSaveLevel::SAVE_ALL, saveLevelOf(data));
   ASSERT_GT(data.size(), extra.size());
   EXPECT_TRUE(std::equal(extra.begin(), extra.end(), data.end() - static_cast<std::ptrdiff_t>(extra.size())));
+}
+
+TEST_F(WalletGreenCache, SynchronizerStateAbove128MiBLoadsWithoutRescan) {
+  const uint32_t transactionCount = 2060; // just over 128 MiB at 64 KiB each
+  std::string address;
+  {
+    CacheTestWallet wallet(dispatcher, currency, node, logger);
+    wallet.initialize(path, "pass");
+    address = wallet.createAddress();
+    wallet.stopBlockchainSynchronizer();
+    {
+      std::string state = makeContainerState(transactionCount);
+      ASSERT_GT(state.size(), cn::BINARY_INPUT_MAX_SIZE);
+      std::stringstream stream(state);
+      std::string().swap(state);
+      wallet.getWalletRecord(address).container->load(stream);
+    }
+    wallet.save();
+    wallet.shutdown();
+  }
+  EXPECT_FALSE(logged("cache not saved"));
+
+  CacheTestWallet wallet(dispatcher, currency, node, logger);
+  wallet.load(path, "pass");
+  wallet.stopBlockchainSynchronizer();
+  EXPECT_TRUE(logged("Container cache loaded"));
+  EXPECT_FALSE(logged("Failed to load cache"));
+
+  ASSERT_EQ(address, wallet.getAddress(0));
+  const cn::ITransfersContainer& container = *wallet.getWalletRecord(address).container;
+  ASSERT_EQ(transactionCount, container.transactionsCount());
+  for (uint32_t i = 0; i < transactionCount; ++i) {
+    const cn::TransactionInformation expected = makeTransaction(i);
+    cn::TransactionInformation info;
+    ASSERT_TRUE(container.getTransactionInformation(expected.transactionHash, info));
+    ASSERT_EQ(expected.timestamp, info.timestamp);
+    ASSERT_EQ(expected.totalAmountOut, info.totalAmountOut);
+    ASSERT_TRUE(expected.extra == info.extra);
+  }
+  wallet.shutdown();
+}
+
+TEST_F(WalletGreenCache, InnerStringLargerThanCacheFallsBack) {
+  CacheTestWallet wallet(dispatcher, currency, node, logger);
+  wallet.initialize(path, "pass");
+  const std::string address = wallet.createAddress();
+  wallet.shutdown();
+  {
+    // A tiny cache whose synchronizer state claims 1 MiB.
+    std::string data;
+    common::StringOutputStream stream(data);
+    cn::BinaryOutputStreamSerializer s(stream);
+    uint8_t saveLevel = static_cast<uint8_t>(cn::WalletSaveLevel::SAVE_ALL);
+    uint64_t zero = 0;
+    uint64_t declaredSize = 1024 * 1024;
+    s(saveLevel, "saveLevel");
+    s(zero, "walletCount");
+    s(zero, "transactionCount");
+    s(zero, "transferCount");
+    s(zero, "depositCount");
+    s(declaredSize, "transfersSynchronizer");
+
+    cn::ContainerStorage storage;
+    openStorage(storage, path);
+    CacheTestWallet::encryptAndSaveContainerData(storage, makeKey("pass"), data.data(), data.size());
+  }
+
+  loadAndCheckAddress(path, address);
+  // This message comes from the size check, which runs before the string is allocated.
+  EXPECT_TRUE(logged("Failed to load cache: string size is too big"));
+}
+
+// The legacy wallet and the V1 wallet format call load(stream), which keeps the default limit.
+TEST_F(WalletGreenCache, SynchronizerLoadKeepsDefaultLimit) {
+  cn::BlockchainSynchronizer blockchainSynchronizer(node, currency.genesisBlockHash());
+  cn::TransfersSyncronizer synchronizer(currency, logger, blockchainSynchronizer, node);
+
+  std::stringstream header;
+  blockchainSynchronizer.save(header);
+  std::string state = header.str();
+  common::StringOutputStream stream(state);
+  cn::BinaryOutputStreamSerializer s(stream);
+  uint32_t version = 0;
+  size_t consumerCount = 1;
+  crypto::PublicKey viewKey = {};
+  uint64_t declaredSize = cn::BINARY_INPUT_MAX_SIZE + 1;
+  s(version, "version");
+  s.beginArray(consumerCount, "consumers");
+  s(viewKey, "view_key");
+  s(declaredSize, "state");
+
+  auto loadError = [](const std::function<void()>& load) -> std::string {
+    try {
+      load();
+    } catch (const std::runtime_error& e) {
+      return e.what();
+    }
+    return std::string();
+  };
+
+  std::stringstream defaultInput(state);
+  EXPECT_EQ("string size is too big", loadError([&] { synchronizer.load(defaultInput); }));
+
+  // With a higher limit, the same state passes the size check and fails on the missing data.
+  std::stringstream raisedInput(state);
+  EXPECT_EQ("Reading from IInputStream failed", loadError([&] { synchronizer.load(raisedInput, declaredSize); }));
 }
 
 } // namespace

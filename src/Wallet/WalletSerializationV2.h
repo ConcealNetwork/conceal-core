@@ -47,7 +47,8 @@ public:
     uint32_t transactionSoftLockTime
   );
 
-  void load(common::IInputStream& source, uint8_t version);
+  // maxStringSize is the size of the decrypted cache: no string inside it can be larger.
+  void load(common::IInputStream& source, uint8_t version, uint64_t maxStringSize);
   void save(common::IOutputStream& destination, WalletSaveLevel saveLevel);
 
   std::unordered_set<crypto::PublicKey>& addedKeys();

@@ -266,4 +266,39 @@ TEST(WalletCacheReader, GeneralSerializerLimitIsUnchanged) {
   EXPECT_EQ(128U * 1024 * 1024, size);
 }
 
+TEST(WalletCacheReader, RaisedStringLimitIsEnforced) {
+  auto expectError = [](const std::vector<uint8_t>& encoded, const std::string& reason) {
+    common::MemoryInputStream stream(encoded.data(), encoded.size());
+    cn::BinaryInputStreamSerializer serializer(stream, cn::WALLET_CACHE_MAX_BYTES);
+    std::string value;
+    EXPECT_THROW(
+        {
+          try {
+            serializer(value, "string");
+          } catch (const std::exception& e) {
+            EXPECT_EQ(reason, e.what());
+            throw;
+          }
+        },
+        std::runtime_error);
+    EXPECT_TRUE(value.empty());
+  };
+
+  std::vector<uint8_t> overLimit;
+  appendVarint(overLimit, cn::WALLET_CACHE_MAX_BYTES + 1);
+  expectError(overLimit, "string size is too big");
+
+  // Under the limit but longer than the data.
+  expectError({100, 1, 2, 3}, "Reading from IInputStream failed");
+}
+
+TEST(WalletCacheReader, RaisedStringLimitDoesNotApplyToArrays) {
+  std::vector<uint8_t> encoded;
+  appendVarint(encoded, cn::BINARY_INPUT_MAX_SIZE + 1);
+  common::MemoryInputStream stream(encoded.data(), encoded.size());
+  cn::BinaryInputStreamSerializer serializer(stream, cn::WALLET_CACHE_MAX_BYTES);
+  size_t size = 0;
+  EXPECT_THROW(serializer.beginArray(size, "array"), std::runtime_error);
+}
+
 } // namespace

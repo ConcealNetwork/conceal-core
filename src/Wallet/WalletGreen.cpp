@@ -1196,7 +1196,9 @@ namespace cn
         m_transactionSoftLockTime);
 
     common::MemoryInputStream containerStream(contanerData.data(), contanerData.size());
-    s.load(containerStream, reinterpret_cast<const ContainerStoragePrefix *>(m_containerStorage.prefix())->version);
+    // readWalletCacheBytes checked the cache against WALLET_CACHE_MAX_BYTES before allocating it. A string
+    // inside the cache cannot be larger than the cache, so its size is a safe limit in place of the default.
+    s.load(containerStream, reinterpret_cast<const ContainerStoragePrefix *>(m_containerStorage.prefix())->version, contanerData.size());
     addedKeys = std::move(s.addedKeys());
     deletedKeys = std::move(s.deletedKeys());
 

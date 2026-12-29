@@ -1202,12 +1202,15 @@ conceal-wallet only. No consensus, P2P, daemon RPC, or wallet file change. conce
 
 - `readWalletCacheBytes` in `src/Wallet/WalletCacheReader.h` reads the wallet cache, and nothing else. `WALLET_CACHE_MAX_BYTES` = 512 MiB, counted before the on-disk encoding, which uses one or two bytes per cache byte.
 - The general serializer limit, which also covers P2P and RPC data, stays at 128 MiB. The on-disk format is unchanged.
+- **Strings inside the cache:** the decrypted cache is read with a higher string limit, because the synchronizer state is stored in it as one string. `BinaryInputStreamSerializer` takes an optional `maxStringSize`. `WalletGreen::loadWalletCache` passes the size of the decrypted cache, which is never above `WALLET_CACHE_MAX_BYTES`, and `WalletSerializerV2::loadTransfersSynchronizer` passes the size of the synchronizer state to `TransfersSyncronizer::load`. Every other caller keeps the 128 MiB default, including the legacy wallet formats. Arrays keep the default everywhere.
 - **Save:** a cache above the limit is not written. The wallet logs a warning, saves at `SAVE_KEYS_ONLY` instead, and resyncs on the next start. If even that is too large, the suffix is left empty. The save does not throw.
 - **Load:** trailing bytes in the suffix are rejected, which is stricter than before. An invalid length, an invalid size, or trailing bytes throw `WalletCacheFormatError`. `WalletGreen::load` logs the reason and rescans.
 
 #### Rationale
 
 The cache is a local file, so it can have a larger limit than data received from other nodes. Checking the same constant on save avoids writing a file that can never be loaded. A normal save writes the suffix exactly, so extra bytes mean a padded or damaged file, and a rescan is safer than trusting it. `SAVE_KEYS_ONLY` is an existing save level that the loader already accepts, and it keeps the caller's `extra` field.
+
+A string inside the cache cannot be larger than the cache, whose size is checked before anything is allocated. Using that size as the string limit therefore lets no string allocate more than the outer check already allows. Arrays are different: they are resized to their declared item count, and one item can take many bytes, so a higher item limit would not be bounded by the cache size.
 
 #### Consequences
 
@@ -1222,14 +1225,15 @@ Wallet files stay readable in both directions. Binaries without this change, inc
 #### Evidence
 
 - `WalletCacheReader.*` and `WalletGreenCache.*` in `tests/UnitTests/`.
+- String limit inside the cache: `WalletGreenCache.SynchronizerStateAbove128MiBLoadsWithoutRescan`, `WalletGreenCache.InnerStringLargerThanCacheFallsBack`, `WalletGreenCache.SynchronizerLoadKeepsDefaultLimit`, `WalletCacheReader.RaisedStringLimitIsEnforced`, `WalletCacheReader.RaisedStringLimitDoesNotApplyToArrays`.
 
 #### Open questions
 
-- The synchronizer state inside the cache is read as one string by `WalletSerializerV2::loadTransfersSynchronizer`, and strings keep the general 128 MiB limit. A wallet whose synchronizer state alone is above 128 MiB still rescans, even when its whole cache is under 512 MiB.
+- Peak memory while loading a cache with a large synchronizer state has not been measured on its own. That state is copied more than once while it is read, so the peak may be above the figure under Consequences.
 
 #### Documentation impact
 
 - [progress-v9.md](progress-v9.md) — pointer to this entry.
-- This entry. Last updated 2026-12-29 because PR #373 gave the wallet cache its own limit.
+- This entry. Last updated 2026-12-29 because PR #373 gave the wallet cache its own limit, and a synchronizer state above 128 MiB inside the cache now loads.
 
 ---
