@@ -854,7 +854,7 @@ namespace cn
       const uint64_t mib = 1024 * 1024;
       // Round the size up so that one byte over the limit does not read as "512 MiB exceeds 512 MiB".
       m_logger(WARNING, BRIGHT_YELLOW) << "Wallet cache size " << (containerData.size() + mib - 1) / mib << " MiB exceeds "
-                                       << maxCacheBytes / mib << " MiB limit; cache not saved, the wallet will resync on next start";
+                                       << maxCacheBytes / mib << " MiB limit; cache not saved, the wallet cache will be rebuilt by a resync";
 
       if (saveLevel != WalletSaveLevel::SAVE_KEYS_ONLY)
       {
@@ -1150,21 +1150,31 @@ namespace cn
       throw WalletCacheFormatError("Wallet cache does not fit in memory on this platform");
     }
 
-    common::MemoryInputStream suffixStream(storage.suffix(), static_cast<size_t>(suffixSize));
-    BinaryInputStreamSerializer suffixSerializer(suffixStream);
-    crypto::chacha8_iv suffixIv;
-    BinaryArray encryptedContainer;
-    suffixSerializer(suffixIv, "suffixIv");
-
-    const uint64_t position = suffixStream.getPosition();
-    if (position > suffixSize)
+    if (suffixSize < sizeof(crypto::chacha8_iv))
     {
       throw WalletCacheFormatError("Wallet cache is shorter than its header");
     }
 
-    // Not above suffixSize, which was checked against size_t.
-    const uint64_t remainingSize = suffixSize - position;
-    readWalletCacheBytes(suffixStream, static_cast<size_t>(remainingSize), encryptedContainer);
+    common::MemoryInputStream suffixStream(storage.suffix(), static_cast<size_t>(suffixSize));
+    BinaryInputStreamSerializer suffixSerializer(suffixStream);
+    crypto::chacha8_iv suffixIv;
+    BinaryArray encryptedContainer;
+    try
+    {
+      suffixSerializer(suffixIv, "suffixIv");
+      // Not above suffixSize, which was checked against size_t.
+      const uint64_t remainingSize = suffixSize - suffixStream.getPosition();
+      readWalletCacheBytes(suffixStream, static_cast<size_t>(remainingSize), encryptedContainer);
+    }
+    catch (const WalletCacheFormatError &)
+    {
+      throw;
+    }
+    catch (const std::runtime_error &e)
+    {
+      // The stream and the varint decoder report a short read or a bad varint this way.
+      throw WalletCacheFormatError(std::string("Wallet cache cannot be decoded: ") + e.what());
+    }
 
     containerData.resize(encryptedContainer.size());
     chacha8(encryptedContainer.data(), encryptedContainer.size(), key, suffixIv, reinterpret_cast<char *>(containerData.data()));
@@ -1522,19 +1532,33 @@ namespace cn
     crypto::chacha8_key newKey;
     crypto::generate_chacha8_key(cnContext, newPassword, newKey);
 
-    m_containerStorage.atomicUpdate([this, newKey](ContainerStorage &newStorage)
+    std::string cacheError;
+    m_containerStorage.atomicUpdate([this, newKey, &cacheError](ContainerStorage &newStorage)
                                     {
     copyContainerStoragePrefix(m_containerStorage, m_key, newStorage, newKey);
     copyContainerStorageKeys(m_containerStorage, m_key, newStorage, newKey);
 
     if (m_containerStorage.suffixSize() > 0) {
       BinaryArray containerData;
-      loadAndDecryptContainerData(m_containerStorage, m_key, containerData);
+      try {
+        loadAndDecryptContainerData(m_containerStorage, m_key, containerData);
+      } catch (const WalletCacheFormatError &e) {
+        // The new storage starts with a suffix as large as the old one, so it must be emptied explicitly.
+        cacheError = e.what();
+        newStorage.resizeSuffix(0);
+        return;
+      }
       encryptAndSaveContainerData(newStorage, newKey, containerData.data(), containerData.size());
     } });
 
     m_key = newKey;
     m_password = newPassword;
+
+    if (!cacheError.empty())
+    {
+      m_logger(WARNING, BRIGHT_YELLOW) << "Unreadable wallet cache dropped while changing the password: " << cacheError
+                                       << "; the cache will be rebuilt by a resync";
+    }
 
     m_logger(INFO, BRIGHT_WHITE) << "Container password changed";
   }

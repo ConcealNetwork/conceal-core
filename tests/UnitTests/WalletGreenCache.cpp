@@ -11,6 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 
 #include <boost/filesystem.hpp>
 
@@ -27,6 +28,7 @@
 #include "TestBlockchainGenerator.h"
 #include "Transfers/BlockchainSynchronizer.h"
 #include "Transfers/TransfersSynchronizer.h"
+#include "Wallet/WalletErrors.h"
 #include "Wallet/WalletGreen.h"
 
 namespace cn {
@@ -84,14 +86,74 @@ protected:
   }
 
   // Loads the file in a new wallet, checks that the address survived, and returns extra.
-  std::string loadAndCheckAddress(const std::string& file, const std::string& address) {
+  std::string loadAndCheckAddress(const std::string& file, const std::string& address, const std::string& password = "pass") {
     CacheTestWallet wallet(dispatcher, currency, node, logger);
     std::string extra;
-    wallet.load(file, "pass", extra);
+    wallet.load(file, password, extra);
     EXPECT_EQ(1u, wallet.getAddressCount());
     EXPECT_EQ(address, wallet.getAddress(0));
     wallet.shutdown();
     return extra;
+  }
+
+  // Creates a wallet, damages its saved cache, and returns its address.
+  std::string createWalletWithDamagedCache(const std::function<void(cn::ContainerStorage&)>& damage) {
+    CacheTestWallet wallet(dispatcher, currency, node, logger);
+    wallet.initialize(path, "pass");
+    const std::string address = wallet.createAddress();
+    wallet.save();
+    wallet.shutdown();
+
+    cn::ContainerStorage storage;
+    openStorage(storage, path);
+    damage(storage);
+    return address;
+  }
+
+  // The saved cache has one extra byte.
+  std::string createWalletWithPaddedCache() {
+    return createWalletWithDamagedCache([](cn::ContainerStorage& storage) { storage.resizeSuffix(storage.suffixSize() + 1); });
+  }
+
+  // Loading falls back to a rescan, and changing the password drops the cache.
+  void checkUnreadableCacheIsDropped(const std::string& address, const std::string& reason) {
+    ASSERT_GT(suffixSizeOnDisk(), 0u);
+    {
+      CacheTestWallet wallet(dispatcher, currency, node, logger);
+      wallet.load(path, "pass");
+      EXPECT_EQ(address, wallet.getAddress(0));
+      EXPECT_TRUE(logged("Failed to load cache: " + reason));
+      ASSERT_NO_THROW(wallet.changePassword("pass", "pass2"));
+      wallet.shutdown();
+    }
+    EXPECT_TRUE(logged("Unreadable wallet cache dropped while changing the password: " + reason +
+                       "; the cache will be rebuilt by a resync"));
+    EXPECT_EQ(0u, suffixSizeOnDisk());
+    EXPECT_FALSE(boost::filesystem::exists(path + ".tmp"));
+    EXPECT_FALSE(boost::filesystem::exists(path + ".bak"));
+
+    EXPECT_EQ(make_error_code(cn::error::WRONG_PASSWORD), loadError("pass"));
+
+    log.str(std::string());
+    loadAndCheckAddress(path, address, "pass2");
+    EXPECT_FALSE(logged("Failed to load cache"));
+  }
+
+  std::error_code loadError(const std::string& password) {
+    CacheTestWallet wallet(dispatcher, currency, node, logger);
+    try {
+      wallet.load(path, password);
+      wallet.shutdown();
+    } catch (const std::system_error& e) {
+      return e.code();
+    }
+    return std::error_code();
+  }
+
+  uint64_t suffixSizeOnDisk() {
+    cn::ContainerStorage storage;
+    openStorage(storage, path);
+    return storage.suffixSize();
   }
 
   static cn::TransactionInformation makeTransaction(uint32_t index) {
@@ -171,7 +233,7 @@ TEST_F(WalletGreenCache, CacheOverLimitIsSavedAsKeysOnly) {
   }
   wallet.shutdown();
 
-  EXPECT_TRUE(logged("cache not saved, the wallet will resync on next start"));
+  EXPECT_TRUE(logged("cache not saved, the wallet cache will be rebuilt by a resync"));
   EXPECT_EQ("note", loadAndCheckAddress(exported, address));
   EXPECT_FALSE(logged("Failed to load cache"));
 }
@@ -197,19 +259,54 @@ TEST_F(WalletGreenCache, KeysOnlyDataOverLimitLeavesEmptySuffix) {
 }
 
 TEST_F(WalletGreenCache, PaddedSuffixFallsBackAndLogsReason) {
-  CacheTestWallet wallet(dispatcher, currency, node, logger);
-  wallet.initialize(path, "pass");
-  const std::string address = wallet.createAddress();
-  wallet.save();
-  wallet.shutdown();
-  {
-    cn::ContainerStorage storage;
-    openStorage(storage, path);
-    storage.resizeSuffix(storage.suffixSize() + 1);
-  }
-
+  const std::string address = createWalletWithPaddedCache();
   loadAndCheckAddress(path, address);
   EXPECT_TRUE(logged("Failed to load cache: Trailing wallet cache data"));
+}
+
+TEST_F(WalletGreenCache, ChangePasswordDropsUnreadableCache) {
+  checkUnreadableCacheIsDropped(createWalletWithPaddedCache(), "Trailing wallet cache data");
+}
+
+TEST_F(WalletGreenCache, ChangePasswordDropsCacheOneByteShort) {
+  const std::string address = createWalletWithDamagedCache(
+      [](cn::ContainerStorage& storage) { storage.resizeSuffix(storage.suffixSize() - 1); });
+  checkUnreadableCacheIsDropped(address, "Wallet cache cannot be decoded: Reading from IInputStream failed");
+}
+
+TEST_F(WalletGreenCache, ChangePasswordDropsCacheShorterThanIv) {
+  const std::string address = createWalletWithDamagedCache(
+      [](cn::ContainerStorage& storage) { storage.resizeSuffix(sizeof(crypto::chacha8_iv) - 1); });
+  checkUnreadableCacheIsDropped(address, "Wallet cache is shorter than its header");
+}
+
+TEST_F(WalletGreenCache, ChangePasswordDropsCacheWithBadVarint) {
+  const std::string address = createWalletWithDamagedCache([](cn::ContainerStorage& storage) {
+    // A length of zero written in two bytes, right after the IV.
+    uint8_t* length = storage.suffix() + sizeof(crypto::chacha8_iv);
+    length[0] = 0x80;
+    length[1] = 0x00;
+  });
+  checkUnreadableCacheIsDropped(address, "Wallet cache cannot be decoded: readVarint, unrepresentable value");
+}
+
+TEST_F(WalletGreenCache, WrongOldPasswordIsRejectedWithUnreadableCache) {
+  const std::string address = createWalletWithPaddedCache();
+  const uint64_t suffixSize = suffixSizeOnDisk();
+  {
+    CacheTestWallet wallet(dispatcher, currency, node, logger);
+    wallet.load(path, "pass");
+    try {
+      wallet.changePassword("wrong", "pass2");
+      ADD_FAILURE() << "changePassword accepted a wrong old password";
+    } catch (const std::system_error& e) {
+      EXPECT_EQ(make_error_code(cn::error::WRONG_PASSWORD), e.code());
+    }
+    wallet.shutdown();
+  }
+  EXPECT_FALSE(logged("Unreadable wallet cache dropped"));
+  EXPECT_EQ(suffixSize, suffixSizeOnDisk());
+  loadAndCheckAddress(path, address);
 }
 
 TEST_F(WalletGreenCache, SaveAndChangePasswordAbove128MiB) {
