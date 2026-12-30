@@ -79,28 +79,30 @@ void readIndex(const std::string& indexFileName, const std::string& itemFileName
   }
 
   uint64_t offset = 0;
-  size_t usable = 0;
-  for (size_t index = 0; index < entries.size(); ++index) {
-    const uint32_t itemSize = entries[index];
-    if (itemSize == 0) {
-      plan.dropSummaries.push_back("1: zero size entry at height " + std::to_string(index));
-      break;
-    }
-    if (offset + itemSize > plan.itemsFileSize) {
-      if (storedEntries >= count && index < count) {
-        report(itemFileName + " is shorter than " + indexFileName + " expects (" +
-               std::to_string(count) + " records listed, " + std::to_string(plan.itemsFileSize) +
-               " bytes in " + itemFileName + ")");
-      }
-      plan.dropSummaries.push_back("1: incomplete in " + itemFileName + " at height " +
-                                   std::to_string(index));
+  for (const uint32_t itemSize : entries) {
+    if (itemSize == 0 || offset + itemSize > plan.itemsFileSize) {
       break;
     }
     plan.sizes.push_back(itemSize);
     offset += itemSize;
-    usable = index + 1;
   }
   plan.end = offset;
+
+  const size_t index = plan.sizes.size();
+  if (index == entries.size()) {
+    return;
+  }
+  if (entries[index] == 0) {
+    plan.dropSummaries.push_back("1: zero size entry at height " + std::to_string(index));
+    return;
+  }
+  if (storedEntries >= count) {
+    report(itemFileName + " is shorter than " + indexFileName + " expects (" +
+           std::to_string(count) + " records listed, " + std::to_string(plan.itemsFileSize) +
+           " bytes in " + itemFileName + ")");
+  }
+  plan.dropSummaries.push_back("1: incomplete in " + itemFileName + " at height " +
+                               std::to_string(index));
 }
 
 bool isLastRecordValid(std::istream& items, const RepairPlan& plan, const RecordCheck& check) {
