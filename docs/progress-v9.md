@@ -365,3 +365,22 @@ Status: closed. No fork. [DEC-0020](DECISIONS.md#dec-0020-deposit-records-are-re
 The wallet cache gets its own 512 MiB limit on save and load, proposed for the next regular release: [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
 
 Update: a synchronizer state above 128 MiB inside the wallet cache now loads without a rescan. Strings read from the decrypted cache are limited by the size of the data that contains them (never above `WALLET_CACHE_MAX_BYTES`); arrays and every other caller keep the 128 MiB default. See [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load). Tests: `WalletGreenCache.SynchronizerStateAbove128MiBLoadsWithoutRescan` and related; full unit suite unchanged (same 204 pre-existing failures).
+
+## 2026-12-30 — Slice 5.07 — Recover corrupt local blockchain storage
+
+Automatic repair of classic `blocks.dat` / `blockindexes.dat` at `SwappedVector` open ([DEC-0021](DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open)). Owner validated six damage cases on a copied mainnet chain. Thirty-two recovery unit tests, including two V9-era cases. Windows verification pending before upstream contribution.
+
+### What changed
+
+- Repair in `SwappedVector.cpp`, cache hand-off in `Blockchain.cpp`, read-only `conceal-chain-audit`.
+- `tests/UnitTests/TestBlockchainStorageRecovery.cpp` (30 + 2 V9 tests).
+- `CoreTests`/`ChainAudit` no longer default to the operator data directory; Chaingen temp dirs removed on exit.
+
+### Checks
+
+- `UnitTests` 1217 and `CoreTests` through `ctest`.
+- Owner mainnet manual table in [slices/5.07/progress.md](slices/5.07/progress.md).
+
+### Next
+
+- Windows missing-index and read-only cases on CI artifact, then upstream merge.

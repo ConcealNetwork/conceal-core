@@ -176,6 +176,14 @@ bool core::init(const CoreConfig& config, const MinerConfig& minerConfig, bool l
   return load_state_data();
 }
 
+bool core::planStorageRepair(const std::string& configFolder, swapped_vector::RepairPlan& plan) {
+  return m_blockchain.planStorageRepair(configFolder, plan);
+}
+
+void core::setStorageReadOnly() {
+  m_blockchain.setStorageReadOnly();
+}
+
 bool core::set_genesis_block(const Block& b) {
   return m_blockchain.resetAndSetGenesisBlock(b);
 }

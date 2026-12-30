@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <boost/filesystem.hpp>
 #include <boost/program_options.hpp>
 #include <boost/serialization/variant.hpp>
 #include "CryptoNoteCore/CoreConfig.h"
@@ -25,6 +26,25 @@
 #include <Logging/LoggerGroup.h>
 #include <Logging/ConsoleLogger.h>
 
+namespace
+{
+  class CoreTestDataDirGuard
+  {
+  public:
+    explicit CoreTestDataDirGuard(boost::filesystem::path path) : m_path(std::move(path)) {}
+    CoreTestDataDirGuard(const CoreTestDataDirGuard &) = delete;
+    CoreTestDataDirGuard &operator=(const CoreTestDataDirGuard &) = delete;
+
+    ~CoreTestDataDirGuard()
+    {
+      boost::system::error_code ec;
+      boost::filesystem::remove_all(m_path, ec);
+    }
+
+  private:
+    boost::filesystem::path m_path;
+  };
+}
 
 namespace concolor
 {
@@ -402,6 +422,14 @@ inline bool do_replay_events(std::vector<test_event_entry>& events, t_test_class
   logging::ConsoleLogger logger;
   cn::CoreConfig coreConfig;
   coreConfig.init(vm);
+  boost::system::error_code tempEc;
+  const boost::filesystem::path coreTestDataDir =
+      boost::filesystem::temp_directory_path(tempEc) /
+      boost::filesystem::unique_path("ccx-coretests-%%%%-%%%%", tempEc);
+  boost::filesystem::create_directories(coreTestDataDir, tempEc);
+  coreConfig.configFolder = coreTestDataDir.string();
+  coreConfig.configFolderDefaulted = false;
+  CoreTestDataDirGuard dataDirGuard(coreTestDataDir);
   cn::MinerConfig emptyMinerConfig;
   cn::cryptonote_protocol_stub pr; //TODO: stub only for this kind of test, make real validation of relayed objects
   cn::core c(validator.currency(), &pr, logger);

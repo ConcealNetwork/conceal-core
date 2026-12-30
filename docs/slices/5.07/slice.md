@@ -1,8 +1,9 @@
 # Slice 5.07 — Recover corrupt local blockchain storage
 
-- **Status:** open. Opened 2026-12-29.
+- **Status:** done 2026-12-30. Opened 2026-12-29. Windows missing-index and read-only cases pending (owner run on the CI Windows artifact); upstream contribution waits for that run.
+- **Last updated:** 2026-12-30, because the slice closed in the roadmap and [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open) is accepted with Windows verification noted as gating upstream ([progress.md](progress.md)). Earlier the same day: V9-era unit tests replaced the copied-testnet Done-when item; owner mainnet validation; Chaingen temp-dir cleanup.
 - **Fork:** no. Recovery only reads and repairs the local `SwappedVector` files at startup. Block validity, consensus, P2P, and RPC are unchanged, and blocks dropped by recovery come back through the normal sync path.
-- **Decision:** none yet. The scope below is agreed; the policy choices under [Open questions](#open-questions) are not. A `DEC-XXXX` entry is added once they are settled.
+- **Decision:** [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open) (accepted). Policy detail: [Decisions](#decisions) below.
 
 ## Goal
 
@@ -30,31 +31,36 @@ None among other slices. Slice 5.06 is unrelated.
 
 - Slice 5.1 starts only after V9 activates on mainnet and ships opt-in first, so the classic files stay in use for some time. Absorbing this work into 5.1 would tie the fix to that schedule.
 - The file format does not change, so this fix does not carry the rollback concern that deferred 5.1.
-- On the MDBX port branch, `src/Tools/MigrationTool.cpp:71` opens the classic files with the same `SwappedVector::open`. A repaired classic chain can therefore be migrated later.
+- On the MDBX port branch, `src/Tools/MigrationTool.cpp` opens the classic files with the same `SwappedVector::open`. Repair lives in that open path ([DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open)) so migration can run on a cleaned classic store.
 - Slice 5.1 does not gain a hard dependency on this slice. If 5.1 lands first, this slice applies only to the classic store and to the migration tool's reader.
 
 ## Scope
 
-1. **Tail repair.**
-   - If the index holds fewer size entries than its count, keep the complete entries.
-   - Drop entries whose bytes run past the end of `blocks.dat`, and stop at a zero-size entry.
-   - Check the last records and drop them from the end until the tail is consistent.
-2. **Index rebuild.** If `blockindexes.dat` is missing or shorter than its 8-byte header while `blocks.dat` has data, scan `blocks.dat` from the start, stop at the first inconsistent record, and write a new index.
-3. **Record checks** used by both paths. Candidates: the record parses and fills exactly its indexed size; `previousBlockHash` matches the previous block; the coinbase height matches the position; the stored transactions match the block. The final set is an open question.
-4. **Protection of existing data.**
-   - An existing file that cannot be opened read-write fails startup and leaves both files unchanged.
-   - The genesis block is checked before anything is written. A chain from another network is left unchanged.
-   - Bytes after the end of a valid index are never adopted.
-   - A fresh, empty data directory behaves as today. `load_existing == false` skips recovery.
-5. **Logging.** Report which file failed and why, and after recovery how many blocks were kept and dropped.
-6. **Hand-off.** Recovery finishes before the cache is loaded. The existing code then loads a matching cache or calls `rebuildCache()`.
+1. **Placement.** Repair runs inside the shared `SwappedVector` open/load path when `load_existing` is true ([DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open)). `Blockchain::init` still loads cache afterward; keep consensus-sensitive logic out of `init` itself.
+2. **Tail repair.**
+   - If the index holds fewer size entries than its count, keep the complete entries and drop a partial one.
+   - The usable entries end at a zero size, at an entry whose bytes run past the end of `blocks.dat`, or before an entry that fails the record checks.
+   - **Forward scan** from the end of the last good entry: add one size per block that passes all four record checks. Stop at the first failure, or at the block count in the index header (the cap).
+   - The header count is used when it is plausible: `count <= size of blocks.dat / 60`. 60 bytes is the smallest stored block that can pass the checks (`Blockchain::minimumStoredBlockSize`, `src/CryptoNoteCore/Blockchain.cpp:697`).
+   - On a **healthy** store, O(1) only: count versus summed sizes versus `blocks.dat` length, plus last record parses and links to its predecessor. **Backward scan** only when that fails: drop entries from the end until the checks pass, then scan forward as above.
+3. **Index rebuild.** If `blockindexes.dat` is missing, is shorter than its 8-byte header, or has an implausible count, while `blocks.dat` has data, scan `blocks.dat` from the start, stop at the first failed record check, write a new index via a temp file and replace, and rename a replaced index to `blockindexes.dat.corrupt-<timestamp>`. This scan has no cap, so a WARNING says that blocks removed by an earlier rollback may be in use again, and gives the kept height.
+4. **Where the scan stops.** Keep the blocks up to there. Move all later bytes to `blocks.dat.tail-<timestamp>`, including blocks past the cap that would pass the checks; do not overwrite them. Resync forward from the prefix height.
+5. **Record checks** (all four required; no PoW or signature re-validation): parse consumes exactly the indexed size; `previousBlockHash` matches the previous block; coinbase height matches position; stored transactions match the block. Verified on a copied mainnet chain (owner, 2026-12-30; [progress.md](progress.md)). V9 blocks: unit tests `BlockchainStorageRecoveryV9.V9BlocksSurviveMissingIndex` and `BlockchainStorageRecoveryV9.V9BlocksSurviveTruncatedIndex`.
+6. **Protection of existing data.**
+   - Automatic recovery, no flag ([DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open)).
+   - A file that cannot be opened read-write fails startup with both files unchanged.
+   - Genesis is checked before any write. A chain from another network is left unchanged.
+   - Bytes after a valid index are never adopted without passing the record checks, and never past the cap when there is one. A healthy store is not scanned, so its later bytes stay unused.
+   - Fresh empty data directory and `load_existing == false` behave as today.
+7. **Logging.** Name `blocks.dat` when it is shorter than the index expects; log forward-scan recovery (`Recovered K records from blocks.dat past the index`); give per-drop reasons (`dropped N: incomplete in blocks.dat`); emit per-100k `Rebuilding the index` at INFO; keep detection, summary, and rollback re-adoption lines at WARNING.
+8. **Hand-off.** After a consistent swapped store is open, load cache: try `blockscache.dat.bkp` only if height and top block hash match the repaired chain; otherwise `rebuildCache()`.
 
 ## Out of scope
 
 - Any change to the `blocks.dat`, `blockindexes.dat`, or cache file formats.
 - The MDBX port and its migration tool (slice 5.1).
 - Salvaging blocks after damage in the middle of the chain, or rejoining a chain whose start was overwritten.
-- Durability work on the write path (`fsync`, atomic cache writes) and a lock against two processes sharing one data directory.
+- Durability work on the write path (`fsync`, atomic cache writes) and a lock against two processes sharing one data directory. More frequent autosave would not fix torn `blocks.dat` / `blockindexes.dat` writes on sleep; see [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open).
 - The GUI dialog in conceal-desktop, such as offering a remote node.
 - Re-validating proof of work or signatures of stored blocks.
 - `SwappedMap`, which has no user in `src/`.
@@ -155,15 +161,19 @@ copied from a testnet chain. The storage code in that build matches `4c3141e6`.
 3. Cases:
    - Healthy store: both files are byte-identical after opening, and a matching cache is reused.
    - Empty data directory: genesis is created as today.
-   - Index truncated mid-entry, and a count far larger than the file: the complete prefix is kept.
-   - `blocks.dat` truncated, a zero-size entry, and a damaged last record: the damaged tail is dropped.
+   - Index truncated, zero-size entry, oversized entry, or a count far larger than the file, with `blocks.dat` intact: all blocks are kept.
+   - The same index damage with a damaged block further on: the blocks before it are kept.
+   - `blocks.dat` truncated, and a damaged last record: the damaged tail is dropped.
+   - Rollback followed by index damage: the rolled-back blocks move to the tail file. With a missing index they are used again, with a WARNING.
+   - Read-only storage: the plan is reported and no file changes.
    - Missing index and short header: the rebuilt index equals the original.
    - Leftover bytes after a `pop_back` with a valid index: not adopted.
    - Read-only index or blocks file, and a wrong genesis with a damaged or missing index: startup fails and both files are unchanged.
    - After recovery, new blocks can be appended and the store reopens cleanly.
+   - Missing and truncated index on a chain with V9-era blocks (height-only upgrade, major version 8): all blocks are kept.
 4. Run `UnitTests` and `CoreTests`.
 5. Repeat the manual cases above on a copy of a real chain, and record the time taken by the index rebuild and `rebuildCache`.
-6. TODO: repeat the missing-index and read-only cases on Windows.
+6. TODO (upstream gate, not slice gate): repeat the missing-index and read-only cases on Windows on the CI Windows artifact before upstream contribution.
 
 ```text
 cmake -S . -B build -DBUILD_TESTS=ON
@@ -171,42 +181,59 @@ cmake --build build --target UnitTests CoreTests ConcealDaemon -j$(nproc --ignor
 ctest --test-dir build -R '^(UnitTests|CoreTests)$' --output-on-failure
 ```
 
-## Open questions
+## Decisions
 
-- Does recovery run automatically, or behind an opt-in flag? An embedded node has no convenient place for a flag.
-- Which record checks are safe on historical mainnet data? `cumulative_difficulty`, `already_generated_coins`, and the global output indexes are not covered by the block hash. TODO: confirm on real mainnet and testnet chains that each chosen check accepts every healthy record.
-- How many tail records are checked on a healthy start, and is there a limit on how many may be dropped before startup fails instead?
-- If a rebuild stops early in the chain, should it proceed or fail? Proceeding lets the next blocks overwrite the rest.
-- Should the damaged index be kept as a backup copy?
-- A rebuild cannot tell rolled-back blocks from current ones. Is adopting them acceptable, given that the checkpoint check and normal sync follow?
-- Should `conceal-chain-audit` refuse to repair its input?
-- Which release carries this?
+Owner decisions (2026-12-29) — full text: [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open).
+
+| Topic | Decision |
+| --- | --- |
+| Automatic vs flag | Automatic at `SwappedVector` open when `load_existing`; no flag (desktop uses `core(..., false, false)` in `conceal-desktop/src/CryptoNoteWrapper.cpp`). |
+| Record checks | All four required; mainnet proof and V9 unit tests are recorded in [Done when](#done-when). |
+| Healthy startup | O(1) tail check only; backward scan on failure. |
+| Mid-chain rebuild | Keep prefix; move suffix to `blocks.dat.tail-<timestamp>`; resync; do not overwrite bad tail. |
+| Index present but wrong (2026-12-30) | Forward scan from the last good entry, not past a plausible header count (Option A). |
+| No usable count (2026-12-30) | Scan without a cap, and log a WARNING about blocks from an earlier rollback. |
+| `conceal-chain-audit` (2026-12-30) | Never writes. Reports kept, recoverable, and dropped counts, then exits with status 2. No repair flag. |
+| Post-recovery cache | Use `.bkp` only if height and top hash match repaired chain; else `rebuildCache()`. |
+
+**Still open:** which release ships this slice; whether to auto-prune old `blockindexes.dat.corrupt-*` and `blocks.dat.tail-*` (repair logs each path as safe to delete after a successful start; no automatic pruning in 5.07).
+
+**Operator data directory:** `CoreTests` (`tests/CoreTests/Chaingen.h`) previously used `CoreConfig`'s default folder (`~/.conceal` on Linux) and wrote a test genesis chain there. `gen_simple_chain_split_1` reaches main-chain height 23 with that genesis — matches a reported incident (23-block store, genesis mismatch on daemon start). Fixed: isolated temp dir per replay; `conceal-chain-audit` requires `--data-dir`.
 
 ## Pitfalls
 
-- Slice 5.0 lists `Blockchain::init` as consensus code. Keep the change in a separate helper and call it once.
+- Slice 5.0 lists `Blockchain::init` as consensus code. Implement repair in `SwappedVector::open` (helpers OK); `init` only sees an already-consistent store.
 - Check genesis before writing. The existing check comes too late for that.
 - Do not rely on `BlockEntry::height` (`Blockchain.cpp:750`).
 - Parsing is not validation. Zeroed bytes parsed successfully in the reproduction.
 - Garbage can declare huge arrays. Bound each read and catch allocation failures.
 - After a failed read the stream must be cleared before reuse, and open handles must be closed before `replace_file` on Windows.
 - Write a rebuilt index to a temporary file and replace it, so an interruption does not leave a partial index in place.
-- A `.bkp` cache shares `transactionsmap.dat` and `spentkeys.dat` with the newer cache. Hypothesis: if recovery lands exactly on the `.bkp` block, mismatched maps could load. TODO: check, and force a rebuild after recovery if needed.
+- A `.bkp` cache shares `transactionsmap.dat` and `spentkeys.dat` with the newer cache. Load `.bkp` only when height and top hash match ([DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open)); otherwise `rebuildCache()`.
 - `CoreTests` sets a custom genesis after init (`tests/CoreTests/Chaingen.h:368`).
 - The read-only test does not work when run as root.
 
 ## Done so far
 
 - 2026-12-29: slice opened. Storage code investigated and six damage cases reproduced on a temporary copy ([progress.md](progress.md)). No code yet.
+- 2026-12-30: owner policy recorded in [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open); [Decisions](#decisions) replaces open questions ([progress.md](progress.md)).
+- 2026-12-30: repair implemented with 18 unit tests, and checked with the daemon on synthetic stores ([progress.md](progress.md)). The `file:line` references under **Affected code** describe the code before this change.
+- 2026-12-30: forward scan with cap, WARNING for uncapped scans, and a read-only `conceal-chain-audit`; 30 recovery tests ([progress.md](progress.md)).
+- 2026-12-30: two unit tests over a chain that crosses the V9 height, in place of the copied-testnet run ([progress.md](progress.md)).
+- 2026-12-30: slice closed. 32 recovery unit tests; Chaingen temp-dir cleanup ([progress.md](progress.md)).
 
 ## Done when
 
-- [ ] The open questions are answered and recorded in a `DEC-XXXX` entry.
-- [ ] Reproducing tests fail before the fix and pass after it.
-- [ ] A truncated index, truncated `blocks.dat`, or damaged tail keeps the intact prefix.
-- [ ] A missing or headerless index is rebuilt from `blocks.dat`.
-- [ ] A healthy store, an inaccessible file, and a chain from another network are not modified.
-- [ ] The file format is unchanged, and a recovered store opens in a daemon built before this change.
-- [ ] The chosen record checks accept every record of a real mainnet and testnet chain.
-- [ ] `UnitTests` and `CoreTests` results and the manual recovery run are recorded in [progress.md](progress.md).
-- [ ] The roadmap Status row is ticked.
+- [x] Policy choices are recorded in [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open).
+- [x] Reproducing tests fail before the fix and pass after it.
+- [x] A truncated index, truncated `blocks.dat`, or damaged tail keeps the intact prefix.
+- [x] A wrong or truncated index beside an intact `blocks.dat` keeps every block it counts, and no rolled-back block.
+- [x] A missing or headerless index is rebuilt from `blocks.dat`.
+- [x] A healthy store, an inaccessible file, and a chain from another network are not modified.
+- [x] The file format is unchanged, and a recovered store opens in a daemon built before this change.
+- [x] The four record checks accept every record on a copied **mainnet** chain (owner manual run, 2026-12-30; [progress.md](progress.md)).
+- [x] The four record checks accept **V9-era blocks** (height-only upgrade, major version 8): unit tests `BlockchainStorageRecoveryV9.V9BlocksSurviveMissingIndex` and `BlockchainStorageRecoveryV9.V9BlocksSurviveTruncatedIndex`. Replaces the copied-testnet item (owner, 2026-12-30; [progress.md](progress.md)).
+- [ ] **Upstream gate:** the missing-index, truncated-index, and read-only cases pass in a manual run on **Windows** (pending; does not block slice close).
+- [x] **Lint and format:** clang-format and clang-tidy are clean on every new and changed line in this slice (run on touched files only for tidy).
+- [x] `UnitTests` and `CoreTests` results and the manual mainnet recovery run are recorded in [progress.md](progress.md).
+- [x] The roadmap Status row is ticked.

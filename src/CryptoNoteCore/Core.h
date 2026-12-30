@@ -54,6 +54,9 @@ namespace cn {
      Miner& get_miner() { return *m_miner; }
      static void init_options(boost::program_options::options_description& desc);
      bool init(const CoreConfig& config, const MinerConfig& minerConfig, bool load_existing);
+     // See Blockchain.
+     bool planStorageRepair(const std::string& configFolder, swapped_vector::RepairPlan& plan);
+     void setStorageReadOnly();
      bool set_genesis_block(const Block& b);
      bool deinit();
 

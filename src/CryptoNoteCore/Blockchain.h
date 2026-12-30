@@ -68,6 +68,12 @@ namespace cn
 
     bool init() { return init(tools::getDefaultDataDirectory(), true, m_testnet); }
     bool init(const std::string &config_folder, bool load_existing, bool testnet);
+    // Finds what the storage repair at init would keep, without writing.
+    bool planStorageRepair(const std::string& configFolder, swapped_vector::RepairPlan& plan);
+    // Call before init, which then loads existing storage only when it needs no repair. The stored
+    // chain is never changed. The caller must not add blocks, and must not call deinit, which saves
+    // the caches.
+    void setStorageReadOnly() { m_isStorageReadOnly = true; }
     bool deinit();
 
     bool getLowerBound(uint64_t timestamp, uint64_t startOffset, uint32_t &height);
@@ -330,6 +336,7 @@ namespace cn
 
     bool m_blockchainIndexesEnabled;
     bool m_blockchainAutosaveEnabled;
+    bool m_isStorageReadOnly = false;
     PaymentIdIndex m_paymentIdIndex;
     TimestampBlocksIndex m_timestampIndex;
     GeneratedTransactionsIndex m_generatedTransactionsIndex;
@@ -378,6 +385,14 @@ namespace cn
     bool validateInput(const MultisignatureInput &input, const crypto::Hash &transactionHash, const crypto::Hash &transactionPrefixHash, const std::vector<crypto::Signature> &transactionSignatures);
     bool removeLastBlock();
     bool checkCheckpoints(uint32_t &lastValidCheckpointHeight);
+    bool openBlocks(bool loadExisting);
+    Blocks::ItemCheck storedBlockCheck() const;
+    swapped_vector::Report storageReport();
+    static uint64_t minimumStoredBlockSize();
+    bool isStoredBlockValid(const BlockEntry* previous, const BlockEntry& entry,
+                            uint64_t index) const;
+    void clearCache();
+    bool isBackupCacheUsable();
     bool storeBlockchainIndices();
     bool loadBlockchainIndices();
 
