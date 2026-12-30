@@ -18,6 +18,7 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 
 #include "../TestGenerator/TestGenerator.h"
+#include "../UnitTests/SecureTempDirectory.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 
 #include "BoostSerializationHelper.h"
@@ -422,11 +423,17 @@ inline bool do_replay_events(std::vector<test_event_entry>& events, t_test_class
   logging::ConsoleLogger logger;
   cn::CoreConfig coreConfig;
   coreConfig.init(vm);
-  boost::system::error_code tempEc;
-  const boost::filesystem::path coreTestDataDir =
-      boost::filesystem::temp_directory_path(tempEc) /
-      boost::filesystem::unique_path("ccx-coretests-%%%%-%%%%", tempEc);
-  boost::filesystem::create_directories(coreTestDataDir, tempEc);
+  boost::filesystem::path coreTestDataDir;
+  try
+  {
+    coreTestDataDir = unit_test::createSecureTempDirectory("ccx-coretests-");
+  }
+  catch (const std::exception& e)
+  {
+    std::cout << concolor::magenta << "Failed to create CoreTests data directory: " << e.what()
+              << concolor::normal << std::endl;
+    return false;
+  }
   coreConfig.configFolder = coreTestDataDir.string();
   coreConfig.configFolderDefaulted = false;
   CoreTestDataDirGuard dataDirGuard(coreTestDataDir);
