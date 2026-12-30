@@ -34,8 +34,8 @@ std::vector<uint8_t> encodeCache(const std::vector<uint8_t>& values) {
   std::vector<uint8_t> encoded;
   encoded.reserve(values.size() + 10);
   appendVarint(encoded, static_cast<uint64_t>(values.size()));
-  for (size_t i = 0; i < values.size(); ++i) {
-    appendVarint(encoded, values[i]);
+  for (uint8_t value : values) {
+    appendVarint(encoded, value);
   }
   return encoded;
 }
@@ -134,7 +134,7 @@ TEST(WalletCacheReader, RejectsMalformedAndOversizedCaches) {
 }
 
 TEST(WalletCacheReader, DecodesCacheAbove128MiB) {
-  const size_t count = static_cast<size_t>(128ULL * 1024 * 1024 + 1);
+  const auto count = static_cast<size_t>(128ULL * 1024 * 1024 + 1);
   std::vector<uint8_t> encoded;
   appendVarint(encoded, static_cast<uint64_t>(count));
   const size_t prefixSize = encoded.size();
@@ -173,7 +173,9 @@ TEST(WalletCacheReader, AcceptsCountAtLimit) {
 
   // calloc instead of a vector: pages that are only read normally stay unbacked, so
   // the encoded side adds almost no memory to the 512 MiB output.
-  std::unique_ptr<uint8_t, decltype(&std::free)> encoded(static_cast<uint8_t*>(std::calloc(encodedSize, 1)), &std::free);
+  auto freeBuffer = [](uint8_t* buffer) { std::free(buffer); };      // NOSONAR pairs with calloc
+  auto* zeroed = static_cast<uint8_t*>(std::calloc(encodedSize, 1)); // NOSONAR see above
+  std::unique_ptr<uint8_t, decltype(freeBuffer)> encoded(zeroed, freeBuffer);
   ASSERT_NE(nullptr, encoded.get());
   std::copy(prefix.begin(), prefix.end(), encoded.get());
 

@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -38,6 +37,22 @@ void serialize(TransactionInformation& ti, ISerializer& s);
 
 namespace {
 
+// Throwaway passwords for wallets created in a temporary directory by these tests. They protect no
+// real data.
+const char* const TEST_WALLET_PASSWORD = "pass";      // NOSONAR test-only value
+const char* const TEST_WALLET_NEW_PASSWORD = "pass2"; // NOSONAR test-only value
+
+// Runs load and returns the message of the std::runtime_error it throws, or an empty string.
+template <class Load> std::string runtimeErrorMessage(const Load& load) {
+  try {
+    load();
+  } catch (const std::runtime_error& e) { // NOSONAR the serializer throws plain std::runtime_error;
+                                          // the message is what is checked
+    return e.what();
+  }
+  return std::string();
+}
+
 class CacheTestWallet : public cn::WalletGreen {
 public:
   using cn::WalletGreen::WalletGreen;
@@ -53,9 +68,8 @@ public:
 class WalletGreenCache : public ::testing::Test {
 public:
   WalletGreenCache()
-      : logger(log), currency(cn::CurrencyBuilder(logger).currency()), generator(currency), node(generator),
-        dir(unit_test::createSecureTempDirectory("wallet-cache-")), path((dir / "wallet").string()) {
-  }
+      : logger(log), currency(cn::CurrencyBuilder(logger).currency()), generator(currency),
+        node(generator) {}
 
   ~WalletGreenCache() override {
     boost::system::error_code ignore;
@@ -63,7 +77,7 @@ public:
   }
 
 protected:
-  void openStorage(cn::ContainerStorage& storage, const std::string& file) {
+  static void openStorage(cn::ContainerStorage& storage, const std::string& file) {
     storage.open(file, common::FileMappedVectorOpenMode::OPEN, static_cast<uint64_t>(CacheTestWallet::PREFIX_SIZE));
   }
 
@@ -86,7 +100,8 @@ protected:
   }
 
   // Loads the file in a new wallet, checks that the address survived, and returns extra.
-  std::string loadAndCheckAddress(const std::string& file, const std::string& address, const std::string& password = "pass") {
+  std::string loadAndCheckAddress(const std::string& file, const std::string& address,
+                                  const std::string& password = TEST_WALLET_PASSWORD) {
     CacheTestWallet wallet(dispatcher, currency, node, logger);
     std::string extra;
     wallet.load(file, password, extra);
@@ -97,9 +112,9 @@ protected:
   }
 
   // Creates a wallet, damages its saved cache, and returns its address.
-  std::string createWalletWithDamagedCache(const std::function<void(cn::ContainerStorage&)>& damage) {
+  template <class Damage> std::string createWalletWithDamagedCache(const Damage& damage) {
     CacheTestWallet wallet(dispatcher, currency, node, logger);
-    wallet.initialize(path, "pass");
+    wallet.initialize(path, TEST_WALLET_PASSWORD);
     const std::string address = wallet.createAddress();
     wallet.save();
     wallet.shutdown();
@@ -120,10 +135,10 @@ protected:
     ASSERT_GT(suffixSizeOnDisk(), 0u);
     {
       CacheTestWallet wallet(dispatcher, currency, node, logger);
-      wallet.load(path, "pass");
+      wallet.load(path, TEST_WALLET_PASSWORD);
       EXPECT_EQ(address, wallet.getAddress(0));
       EXPECT_TRUE(logged("Failed to load cache: " + reason));
-      ASSERT_NO_THROW(wallet.changePassword("pass", "pass2"));
+      ASSERT_NO_THROW(wallet.changePassword(TEST_WALLET_PASSWORD, TEST_WALLET_NEW_PASSWORD));
       wallet.shutdown();
     }
     EXPECT_TRUE(logged("Unreadable wallet cache dropped while changing the password: " + reason +
@@ -132,10 +147,10 @@ protected:
     EXPECT_FALSE(boost::filesystem::exists(path + ".tmp"));
     EXPECT_FALSE(boost::filesystem::exists(path + ".bak"));
 
-    EXPECT_EQ(make_error_code(cn::error::WRONG_PASSWORD), loadError("pass"));
+    EXPECT_EQ(make_error_code(cn::error::WRONG_PASSWORD), loadError(TEST_WALLET_PASSWORD));
 
     log.str(std::string());
-    loadAndCheckAddress(path, address, "pass2");
+    loadAndCheckAddress(path, address, TEST_WALLET_NEW_PASSWORD);
     EXPECT_FALSE(logged("Failed to load cache"));
   }
 
@@ -201,19 +216,19 @@ protected:
   cn::Currency currency;
   TestBlockchainGenerator generator;
   INodeTrivialRefreshStub node;
-  boost::filesystem::path dir;
-  std::string path;
+  boost::filesystem::path dir = unit_test::createSecureTempDirectory("wallet-cache-");
+  std::string path = (dir / "wallet").string();
 };
 
 TEST_F(WalletGreenCache, CacheOverLimitIsSavedAsKeysOnly) {
   const std::string exported = (dir / "exported").string();
   CacheTestWallet wallet(dispatcher, currency, node, logger);
-  wallet.initialize(path, "pass");
+  wallet.initialize(path, TEST_WALLET_PASSWORD);
   const std::string address = wallet.createAddress();
   wallet.exportWallet(exported, cn::WalletSaveLevel::SAVE_ALL, true, "note");
   wallet.stopBlockchainSynchronizer(); // save() does this before it writes the cache
 
-  const crypto::chacha8_key key = makeKey("pass");
+  const crypto::chacha8_key key = makeKey(TEST_WALLET_PASSWORD);
   {
     cn::ContainerStorage storage;
     openStorage(storage, exported);
@@ -241,7 +256,7 @@ TEST_F(WalletGreenCache, CacheOverLimitIsSavedAsKeysOnly) {
 TEST_F(WalletGreenCache, KeysOnlyDataOverLimitLeavesEmptySuffix) {
   const std::string exported = (dir / "exported").string();
   CacheTestWallet wallet(dispatcher, currency, node, logger);
-  wallet.initialize(path, "pass");
+  wallet.initialize(path, TEST_WALLET_PASSWORD);
   const std::string address = wallet.createAddress();
   wallet.exportWallet(exported, cn::WalletSaveLevel::SAVE_ALL);
   wallet.stopBlockchainSynchronizer(); // save() does this before it writes the cache
@@ -249,7 +264,8 @@ TEST_F(WalletGreenCache, KeysOnlyDataOverLimitLeavesEmptySuffix) {
     cn::ContainerStorage storage;
     openStorage(storage, exported);
     ASSERT_GT(storage.suffixSize(), 0u);
-    EXPECT_NO_THROW(wallet.saveWalletCache(storage, makeKey("pass"), cn::WalletSaveLevel::SAVE_ALL, "", 1));
+    EXPECT_NO_THROW(wallet.saveWalletCache(storage, makeKey(TEST_WALLET_PASSWORD),
+                                           cn::WalletSaveLevel::SAVE_ALL, "", 1));
     EXPECT_EQ(0u, storage.suffixSize());
   }
   wallet.shutdown();
@@ -295,9 +311,9 @@ TEST_F(WalletGreenCache, WrongOldPasswordIsRejectedWithUnreadableCache) {
   const uint64_t suffixSize = suffixSizeOnDisk();
   {
     CacheTestWallet wallet(dispatcher, currency, node, logger);
-    wallet.load(path, "pass");
+    wallet.load(path, TEST_WALLET_PASSWORD);
     try {
-      wallet.changePassword("wrong", "pass2");
+      wallet.changePassword("wrong", TEST_WALLET_NEW_PASSWORD);
       ADD_FAILURE() << "changePassword accepted a wrong old password";
     } catch (const std::system_error& e) {
       EXPECT_EQ(make_error_code(cn::error::WRONG_PASSWORD), e.code());
@@ -314,16 +330,16 @@ TEST_F(WalletGreenCache, SaveAndChangePasswordAbove128MiB) {
   const std::string extra(static_cast<size_t>(128ULL * 1024 * 1024 + 1), 'x');
   {
     CacheTestWallet wallet(dispatcher, currency, node, logger);
-    wallet.initialize(path, "pass");
+    wallet.initialize(path, TEST_WALLET_PASSWORD);
     wallet.createAddress();
     wallet.save(cn::WalletSaveLevel::SAVE_ALL, extra);
-    ASSERT_NO_THROW(wallet.changePassword("pass", "pass2"));
+    ASSERT_NO_THROW(wallet.changePassword(TEST_WALLET_PASSWORD, TEST_WALLET_NEW_PASSWORD));
     wallet.shutdown();
   }
 
   cn::ContainerStorage storage;
   openStorage(storage, path);
-  const cn::BinaryArray data = readCache(storage, makeKey("pass2"));
+  const cn::BinaryArray data = readCache(storage, makeKey(TEST_WALLET_NEW_PASSWORD));
   EXPECT_EQ(cn::WalletSaveLevel::SAVE_ALL, saveLevelOf(data));
   ASSERT_GT(data.size(), extra.size());
   EXPECT_TRUE(std::equal(extra.begin(), extra.end(), data.end() - static_cast<std::ptrdiff_t>(extra.size())));
@@ -334,7 +350,7 @@ TEST_F(WalletGreenCache, SynchronizerStateAbove128MiBLoadsWithoutRescan) {
   std::string address;
   {
     CacheTestWallet wallet(dispatcher, currency, node, logger);
-    wallet.initialize(path, "pass");
+    wallet.initialize(path, TEST_WALLET_PASSWORD);
     address = wallet.createAddress();
     wallet.stopBlockchainSynchronizer();
     {
@@ -350,7 +366,7 @@ TEST_F(WalletGreenCache, SynchronizerStateAbove128MiBLoadsWithoutRescan) {
   EXPECT_FALSE(logged("cache not saved"));
 
   CacheTestWallet wallet(dispatcher, currency, node, logger);
-  wallet.load(path, "pass");
+  wallet.load(path, TEST_WALLET_PASSWORD);
   wallet.stopBlockchainSynchronizer();
   EXPECT_TRUE(logged("Container cache loaded"));
   EXPECT_FALSE(logged("Failed to load cache"));
@@ -371,7 +387,7 @@ TEST_F(WalletGreenCache, SynchronizerStateAbove128MiBLoadsWithoutRescan) {
 
 TEST_F(WalletGreenCache, InnerStringLargerThanCacheFallsBack) {
   CacheTestWallet wallet(dispatcher, currency, node, logger);
-  wallet.initialize(path, "pass");
+  wallet.initialize(path, TEST_WALLET_PASSWORD);
   const std::string address = wallet.createAddress();
   wallet.shutdown();
   {
@@ -379,7 +395,7 @@ TEST_F(WalletGreenCache, InnerStringLargerThanCacheFallsBack) {
     std::string data;
     common::StringOutputStream stream(data);
     cn::BinaryOutputStreamSerializer s(stream);
-    uint8_t saveLevel = static_cast<uint8_t>(cn::WalletSaveLevel::SAVE_ALL);
+    auto saveLevel = static_cast<uint8_t>(cn::WalletSaveLevel::SAVE_ALL);
     uint64_t zero = 0;
     uint64_t declaredSize = 1024 * 1024;
     s(saveLevel, "saveLevel");
@@ -391,7 +407,8 @@ TEST_F(WalletGreenCache, InnerStringLargerThanCacheFallsBack) {
 
     cn::ContainerStorage storage;
     openStorage(storage, path);
-    CacheTestWallet::encryptAndSaveContainerData(storage, makeKey("pass"), data.data(), data.size());
+    CacheTestWallet::encryptAndSaveContainerData(storage, makeKey(TEST_WALLET_PASSWORD),
+                                                 data.data(), data.size());
   }
 
   loadAndCheckAddress(path, address);
@@ -418,21 +435,14 @@ TEST_F(WalletGreenCache, SynchronizerLoadKeepsDefaultLimit) {
   s(viewKey, "view_key");
   s(declaredSize, "state");
 
-  auto loadError = [](const std::function<void()>& load) -> std::string {
-    try {
-      load();
-    } catch (const std::runtime_error& e) {
-      return e.what();
-    }
-    return std::string();
-  };
-
   std::stringstream defaultInput(state);
-  EXPECT_EQ("string size is too big", loadError([&] { synchronizer.load(defaultInput); }));
+  EXPECT_EQ("string size is too big",
+            runtimeErrorMessage([&] { synchronizer.load(defaultInput); }));
 
   // With a higher limit, the same state passes the size check and fails on the missing data.
   std::stringstream raisedInput(state);
-  EXPECT_EQ("Reading from IInputStream failed", loadError([&] { synchronizer.load(raisedInput, declaredSize); }));
+  EXPECT_EQ("Reading from IInputStream failed",
+            runtimeErrorMessage([&] { synchronizer.load(raisedInput, declaredSize); }));
 }
 
 } // namespace

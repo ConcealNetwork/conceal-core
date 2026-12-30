@@ -23,8 +23,9 @@ public:
   // Raise maxStringSize only for local data whose total size is already bounded: a string is
   // allocated at its declared size before it is read. Arrays keep the default, because they are
   // resized to their declared item count and one item can take many bytes.
-  BinaryInputStreamSerializer(common::IInputStream& strm, uint64_t maxStringSize = BINARY_INPUT_MAX_SIZE)
-    : stream(strm), m_maxStringSize(maxStringSize) {}
+  explicit BinaryInputStreamSerializer(common::IInputStream& strm,
+                                       uint64_t maxStringSize = BINARY_INPUT_MAX_SIZE)
+      : stream(strm), m_maxStringSize(maxStringSize) {}
   virtual ~BinaryInputStreamSerializer() {}
 
   virtual ISerializer::SerializerType type() const override;
