@@ -1252,7 +1252,7 @@ Wallet files stay readable in both directions. Binaries without this change, inc
 ### DEC-0020: Deposit records are reconciled by identity, not by index, after a rescan or a transaction drop
 
 - Date: 2026-12-29
-- Status: Proposed. Roadmap [slice 5.06](slices/5.06/slice.md). Follow-up after PR #373. Not decided, not released.
+- Status: Accepted — implemented for [slice 5.06](slices/5.06/slice.md) (closed 2026-12-30). Follow-up after PR #373. Not released until shipped in a release build.
 - Owners: Conceal contributors
 - Related work: [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load), where the problem was found while evaluating a save fallback. Slice: [slices/5.06/slice.md](slices/5.06/slice.md).
 - Supersedes: none
@@ -1274,10 +1274,9 @@ Impact: no funds are lost, and the deposit balances stay correct. The withdrawal
 
 #### Decision
 
-None yet. Proposed direction, not final:
-
 - When a rescan finds a deposit that the wallet already has, reuse its existing ID and refresh its `creatingTransactionId`.
-- When transactions are dropped on save, keep the `creatingTransactionId` and `spendingTransactionId` of the remaining deposits consistent with the new numbering.
+- When transactions are dropped on save, keep the `creatingTransactionId` and `spendingTransactionId` of the remaining deposits consistent with the new numbering in the serialized cache. The open wallet's deposit list is unchanged; dropped creating transactions are saved as `WALLET_INVALID_TRANSACTION_ID`.
+- Load-time repair of wallets already saved with wrong indexes is **not** included. Keys-only reset remains the recovery path for such a wallet.
 
 #### Rationale
 
@@ -1285,27 +1284,28 @@ A transaction hash identifies a deposit in the wallet's own index and does not c
 
 #### Consequences
 
-- Once this is fixed in [slice 5.06](slices/5.06/slice.md), `SAVE_KEYS_AND_TRANSACTIONS` can be reconsidered as a save fallback in [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
-- Until then, a wallet with a blocked withdrawal needs a reset, which loses the details that a rescan cannot recover, such as the destination addresses of sent transfers.
+- `SAVE_KEYS_AND_TRANSACTIONS` can be reconsidered as a save fallback in [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load); that fallback is not enabled by this decision alone.
+- Wallets saved before this fix with wrong indexes are not repaired on load; a keys-only reset remains the recovery path and loses details a rescan cannot recover, such as destination addresses of sent transfers.
 
 #### Compatibility impact
 
-None expected: the proposed direction changes no file format, consensus, P2P, or RPC field. To be confirmed in the follow-up PR.
+None: no file format, consensus, P2P, or RPC field name or type change. walletd copies the same fields; values match a correct cache after upgrade.
 
 #### Evidence
 
 - Reproduced on 2026-12-29 with a temporary test that is not in the tree: `createAddressList` with `reset`, `exportWallet` at `SAVE_KEYS_AND_TRANSACTIONS`, and `SAVE_ALL` after `deleteAddress`. The follow-up PR should add regression tests for all three.
 - From code reading only: the values that walletd returns over RPC.
-- A `SAVE_KEYS_ONLY` export followed by a rescan rebuilt the deposit correctly after an unsent transaction. The same recovery after `deleteAddress` was not tested.
+- A `SAVE_KEYS_ONLY` export followed by a rescan rebuilt the deposit correctly after an unsent transaction. The same recovery after `deleteAddress` was not tested. Slice 5.06 did not test it either, so a keys-only reset after `deleteAddress` is still not verified as a recovery.
+- Regression tests for all three paths, added in [slice 5.06](slices/5.06/progress.md) on 2026-12-29: `WalletGreenDepositIdentity.*` in `tests/UnitTests/WalletGreenDepositIdentity.cpp`. They fail without the fix and pass with it.
 
 #### Open questions
 
-- Should loading repair wallets that were already saved with a wrong `creatingTransactionId`, so that they do not need a reset?
+- Deferred: should loading repair wallets that were already saved with a wrong `creatingTransactionId`? Slice 5.06 left this out; no report of such a wallet in the wild.
 
 #### Documentation impact
 
 - [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load) links here.
 - [slices/5.06/slice.md](slices/5.06/slice.md), [slices/5.06/progress.md](slices/5.06/progress.md), [roadmap.md](roadmap.md).
-- This entry. Last updated 2026-12-29 because the deposit problem found during PR #373 is recorded for a separate fix. Last updated later the same day because that fix is roadmap slice 5.06.
+- This entry. Last updated 2026-12-29 because the deposit problem found during PR #373 is recorded for a separate fix. Last updated later the same day because that fix is roadmap slice 5.06. Last updated again the same day because slice 5.06 added regression tests, and to state that keys-only recovery after `deleteAddress` is still untested. Last updated 2026-12-30 because slice 5.06 closed and this decision is accepted.
 
 ---

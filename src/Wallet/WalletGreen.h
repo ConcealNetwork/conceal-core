@@ -382,7 +382,9 @@ protected:
   crypto::Hash getBlockHashByIndex(uint32_t blockIndex) const;
 
   std::vector<WalletTransfer> getTransactionTransfers(const WalletTransaction &transaction) const;
-  void filterOutTransactions(WalletTransactions &transactions, WalletTransfers &transfers, std::function<bool(const WalletTransaction &)> &&pred) const;
+  // Copies the transactions that pred does not match, with their transfers, and all deposits with their transaction IDs renumbered to match.
+  void filterOutTransactions(WalletTransactions &transactions, WalletTransfers &transfers, WalletDeposits &deposits,
+                             std::function<bool(const WalletTransaction &)> &&pred) const;
   void initBlockchain(const crypto::PublicKey& viewPublicKey);
   cn::AccountPublicAddress getChangeDestination(const std::string &changeDestinationAddress, const std::vector<std::string> &sourceAddresses) const;
   bool isMyAddress(const std::string &address) const;

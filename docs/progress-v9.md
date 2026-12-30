@@ -334,6 +334,32 @@ Status: test fix only. Consensus rules are unchanged.
 
 - Rebuild `CoreTests` and rerun `core_tests`.
 
+## 2026-12-30 — Slice 5.06 (deposit records reconciled by identity)
+
+Status: closed. No fork. [DEC-0020](DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) accepted. Detail in [slices/5.06/slice.md](slices/5.06/slice.md) and [slices/5.06/progress.md](slices/5.06/progress.md).
+
+### What changed
+
+- `WalletGreen::insertDeposit` reuses the existing deposit ID when the rescan sees the same deposit transaction hash, and refreshes `creatingTransactionId`.
+- `WalletGreen::filterOutTransactions` builds a deposit copy with `creatingTransactionId` and `spendingTransactionId` renumbered to match filtered transactions; `saveWalletCache` serializes that copy.
+- conceal-wallet deposit export, `list_deposits`, and `deposit_info` use `depositCreationHeight` so a deposit with no creating transaction in the list does not abort the whole listing.
+- Regression tests: `WalletGreenDepositIdentity.*` in `tests/UnitTests/WalletGreenDepositIdentity.cpp`.
+
+### Out of scope (recorded)
+
+- Load-time repair of wallets already saved with wrong deposit indexes.
+- `SAVE_KEYS_ONLY` recovery after `deleteAddress` (not tested).
+- `WalletService` RPC tests.
+
+### Checks
+
+- `WalletGreenDepositIdentity.*` and `WalletGreenCache.*`: 17 of 17 passed.
+- Filtered `UnitTests` per `tests/CMakeLists.txt`: 1185 of 1185 passed (5 new tests).
+
+### Next
+
+- Reconsider `SAVE_KEYS_AND_TRANSACTIONS` as a wallet-cache save fallback under [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load) if desired.
+
 ## 2026-12-29 — Wallet cache limit (no slice)
 
 The wallet cache gets its own 512 MiB limit on save and load, proposed for the next regular release: [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).

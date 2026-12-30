@@ -807,9 +807,10 @@ namespace cn
 
     WalletTransactions transactions;
     WalletTransfers transfers;
+    WalletDeposits deposits;
     if (saveLevel == WalletSaveLevel::SAVE_KEYS_AND_TRANSACTIONS)
     {
-      filterOutTransactions(transactions, transfers, [](const WalletTransaction &tx) {
+      filterOutTransactions(transactions, transfers, deposits, [](const WalletTransaction &tx) {
         return tx.state == WalletTransactionState::CREATED || tx.state == WalletTransactionState::DELETED;
       });
 
@@ -823,7 +824,7 @@ namespace cn
     }
     else if (saveLevel == WalletSaveLevel::SAVE_ALL)
     {
-      filterOutTransactions(transactions, transfers, [](const WalletTransaction &tx) {
+      filterOutTransactions(transactions, transfers, deposits, [](const WalletTransaction &tx) {
         return tx.state == WalletTransactionState::DELETED;
       });
     }
@@ -843,7 +844,7 @@ namespace cn
         m_unlockTransactionsJob,
         transactions,
         transfers,
-        m_deposits,
+        deposits,
         m_uncommitedTransactions,
         const_cast<std::string &>(extra),
         m_transactionSoftLockTime);
@@ -3663,6 +3664,18 @@ namespace cn
     walletTransaction.transaction = *it;
     walletTransaction.transfers = getTransactionTransfers(*it);
 
+    /* A rescan finds deposits that were loaded from the cache. Keep the known deposit and its ID,
+       only its position in the transaction list may have changed. */
+    const DepositId knownId = getDepositId(transactionHash);
+    if (knownId != WALLET_INVALID_DEPOSIT_ID)
+    {
+      auto &depositsIndex = m_deposits.get<RandomAccessIndex>();
+      depositsIndex.modify(std::next(depositsIndex.begin(), knownId), [&deposit](Deposit &known) {
+        known.creatingTransactionId = deposit.creatingTransactionId;
+      });
+      return knownId;
+    }
+
     DepositId id = m_deposits.size();
     m_deposits.push_back(std::move(info));
 
@@ -4754,9 +4767,12 @@ namespace cn
     return result;
   }
 
-  void WalletGreen::filterOutTransactions(WalletTransactions &transactions, WalletTransfers &transfers, std::function<bool(const WalletTransaction &)> &&pred) const
+  void WalletGreen::filterOutTransactions(WalletTransactions &transactions, WalletTransfers &transfers, WalletDeposits &deposits,
+                                          std::function<bool(const WalletTransaction &)> &&pred) const
   {
     size_t cancelledTransactions = 0;
+    // Position in the filtered list for each current position; dropped transactions stay invalid.
+    std::vector<TransactionId> newTransactionIds(m_transactions.size(), WALLET_INVALID_TRANSACTION_ID);
 
     transactions.reserve(m_transactions.size());
     transfers.reserve(m_transfers.size());
@@ -4778,14 +4794,31 @@ namespace cn
       }
       else
       {
+        newTransactionIds[i] = i - cancelledTransactions;
         transactions.emplace_back(transaction);
 
         while (transferIdx < m_transfers.size() && m_transfers[transferIdx].first == i)
         {
-          transfers.emplace_back(i - cancelledTransactions, m_transfers[transferIdx].second);
+          transfers.emplace_back(newTransactionIds[i], m_transfers[transferIdx].second);
           ++transferIdx;
         }
       }
+    }
+
+    // An ID outside the list, such as the one of a deposit that is not spent, is kept as it is.
+    const auto renumber = [&newTransactionIds](TransactionId &id) {
+      if (id < newTransactionIds.size())
+      {
+        id = newTransactionIds[id];
+      }
+    };
+
+    deposits.reserve(m_deposits.size());
+    for (Deposit deposit : m_deposits.get<RandomAccessIndex>())
+    {
+      renumber(deposit.creatingTransactionId);
+      renumber(deposit.spendingTransactionId);
+      deposits.push_back(std::move(deposit));
     }
   }
 

@@ -1,8 +1,8 @@
 # Slice 5.06 — Deposit records reconciled by identity
 
-- **Status:** open. Opened 2026-12-29 for the remaining deposit issue in [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop).
+- **Status:** done, closed 2026-12-30. Opened 2026-12-29 for the remaining deposit issue in [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop).
 - **Fork:** no. Wallet cache bookkeeping only. Block validity, daemon RPC, and P2P are unchanged.
-- **Decision:** [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) (proposed direction). Related: [DEC-0019](../../DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
+- **Decision:** [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) (accepted). Related: [DEC-0019](../../DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
 
 ## Goal
 
@@ -83,9 +83,9 @@ Reproducing tests first, then the fix. No measurement is recorded here.
 2. Record the failing assertions in [progress.md](progress.md). Do not invent counts or timings.
 3. Apply the fix: reuse the existing deposit ID on a duplicate rescan insert, and rewrite remaining deposit transaction indexes after `filterOutTransactions`.
 4. The same tests pass. Existing `WalletGreenCache.*` tests still pass. Full `UnitTests` is run; any pre-existing failures are recorded as they stand.
-5. TODO: whether loading should repair a wallet that was already saved with a wrong `creatingTransactionId` ([DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) open question).
-6. TODO: `SAVE_KEYS_ONLY` recovery after `deleteAddress` was not tested when [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) was written.
-7. TODO: walletd RPC values (`firstDepositId`, `getDeposit`) were recorded from code reading only. Whether this slice adds a `WalletService` test is still open.
+5. Out of this slice (2026-12-29): repair on load of a wallet that was already saved with a wrong `creatingTransactionId`. It stays an open question in [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop).
+6. Out of this slice (2026-12-29): `SAVE_KEYS_ONLY` recovery after `deleteAddress`. It has not been tested.
+7. Out of this slice (2026-12-29): a `WalletService` test. The values walletd returns over RPC (`firstDepositId`, `getDeposit`) are known from code reading only.
 
 Suggested commands, for the operator to run:
 
@@ -95,7 +95,11 @@ cmake --build build --target UnitTests -j$(nproc --ignore=2)
 ctest --test-dir build -R '^UnitTests$' --output-on-failure
 ```
 
-The reproducing filter is TODO until the new tests have names.
+The new tests are in `tests/UnitTests/WalletGreenDepositIdentity.cpp`:
+
+```text
+./build/tests/unit_tests --gtest_filter='WalletGreenDepositIdentity.*'
+```
 
 ## Pitfalls
 
@@ -109,14 +113,16 @@ The reproducing filter is TODO until the new tests have names.
 ## Done so far
 
 - 2026-12-29: slice opened. Goal, scope, current line numbers, and test plan recorded ([progress.md](progress.md)). [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) linked here. No code yet.
+- 2026-12-29: `WalletGreenDepositIdentity.*` added and seen failing, then `insertDeposit` and `filterOutTransactions` fixed. The new tests, `WalletGreenCache.*`, and the filtered `UnitTests` pass ([progress.md](progress.md)). The line numbers above are from before the fix.
+- 2026-12-29: conceal-wallet deposit listing (`export`, `list_deposits`, `deposit_info`) no longer throws on a deposit with no creating transaction; it falls back to `Deposit::height` ([progress.md](progress.md)).
 
 ## Done when
 
-- [ ] Reproducing tests for the three [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) paths fail on the tree before the fix, and the failures are recorded in [progress.md](progress.md).
-- [ ] After a rescan that finds a deposit the wallet already has, that deposit keeps its existing ID, the creating transaction keeps the matching `firstDepositId`, and `creatingTransactionId` names the creating transaction in the current list.
-- [ ] After `filterOutTransactions` drops a transaction, remaining deposits keep `creatingTransactionId` and `spendingTransactionId` consistent with the new numbering.
-- [ ] `withdrawDeposit` succeeds for a matured deposit after each of the three paths, when it would have succeeded before the rescan or the drop.
-- [ ] Deposit amounts, interest, lock state, and wallet balances are unchanged by the fix.
-- [ ] Wallet file format, walletd RPC field names, and the `saveWalletCache` fallback are unchanged.
-- [ ] The reproducing tests pass. `WalletGreenCache.*` still passes. Full `UnitTests` is recorded.
-- [ ] [progress.md](progress.md) has a dated entry for each verified step; the roadmap Status row is ticked; [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) status is updated.
+- [x] Reproducing tests for the three [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) paths fail on the tree before the fix, and the failures are recorded in [progress.md](progress.md).
+- [x] After a rescan that finds a deposit the wallet already has, that deposit keeps its existing ID, the creating transaction keeps the matching `firstDepositId`, and `creatingTransactionId` names the creating transaction in the current list.
+- [x] After `filterOutTransactions` drops a transaction, remaining deposits keep `creatingTransactionId` and `spendingTransactionId` consistent with the new numbering.
+- [x] `withdrawDeposit` succeeds for a matured deposit after each of the three paths, when it would have succeeded before the rescan or the drop.
+- [x] Deposit amounts, interest, lock state, and wallet balances are unchanged by the fix.
+- [x] Wallet file format, walletd RPC field names, and the `saveWalletCache` fallback are unchanged.
+- [x] The reproducing tests pass. `WalletGreenCache.*` still passes. Full `UnitTests` is recorded.
+- [x] [progress.md](progress.md) has a dated entry for each verified step; the roadmap Status row is ticked; [DEC-0020](../../DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) status is updated.
