@@ -1,7 +1,7 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2016-2022, The Karbo developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -142,17 +142,17 @@ int main(int argc, char* argv[])
         std::cout << desc_options;
         return false;
       }
-      else if (command_line::get_arg(vm, command_line::arg_version))
+      if (command_line::get_arg(vm, command_line::arg_version))
       {
         std::cout << CCX_RELEASE_VERSION << std::endl;
         return false;
       }
-      else if (command_line::get_arg(vm, arg_os_version))
+      if (command_line::get_arg(vm, arg_os_version))
       {
         std::cout << "OS " << tools::get_os_version_string() << std::endl;
         return false;
       }
-      else if (command_line::get_arg(vm, arg_print_genesis_tx))
+      if (command_line::get_arg(vm, arg_print_genesis_tx))
       {
         print_genesis_tx_hex();
         return false;
@@ -264,10 +264,7 @@ int main(int argc, char* argv[])
       logger(ERROR, BRIGHT_RED) << "Failed to initialize p2p server.";
       return 1;
     }
-    else
-    {
-      logger(INFO) << "P2p server initialized OK";
-    }
+    logger(INFO) << "P2p server initialized OK";
 
     // initialize core here
     logger(INFO) << "Initializing core...";
@@ -276,10 +273,7 @@ int main(int argc, char* argv[])
       logger(ERROR, BRIGHT_RED) << "Failed to initialize core";
       return 1;
     }
-    else
-    {
-      logger(INFO) << "Core initialized OK";
-    }
+    logger(INFO) << "Core initialized OK";
 
     // start components
     if (!command_line::has_arg(vm, arg_console))

@@ -1,4 +1,5 @@
 // Copyright (c) 2012-2016, The CryptoNote developers, The Bytecoin developers
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // This file is part of Bytecoin.
 //
@@ -60,6 +61,53 @@ static_assert(Dispatcher::SIZEOF_PTHREAD_MUTEX_T == sizeof(pthread_mutex_t), "in
 
 //const size_t STACK_SIZE = 64 * 1024;
 const size_t STACK_SIZE = 512 * 1024;
+
+// Unlinks the context from its group. Returns true if it was the last one in the group.
+bool removeFromGroup(NativeContext& context) {
+  if (context.groupPrev != nullptr) {
+    assert(context.groupPrev->groupNext == &context);
+    context.groupPrev->groupNext = context.groupNext;
+    if (context.groupNext != nullptr) {
+      assert(context.groupNext->groupPrev == &context);
+      context.groupNext->groupPrev = context.groupPrev;
+    } else {
+      assert(context.group->lastContext == &context);
+      context.group->lastContext = context.groupPrev;
+    }
+
+    return false;
+  }
+
+  assert(context.group->firstContext == &context);
+  context.group->firstContext = context.groupNext;
+  if (context.groupNext != nullptr) {
+    assert(context.groupNext->groupPrev == &context);
+    context.groupNext->groupPrev = nullptr;
+    return false;
+  }
+
+  assert(context.group->lastContext == &context);
+  return true;
+}
+
+// Returns the events that select the context to wake. An error without EPOLLIN or EPOLLOUT wakes a
+// waiting write, else a waiting read. With no waiting context it wakes nobody, and the next read or
+// write on the socket reports it. contextPair is null for a socket that nobody waits on.
+uint32_t getWakeEvents(const ContextPair* contextPair, uint32_t events) {
+  if ((events & (EPOLLIN | EPOLLOUT)) != 0) {
+    return events;
+  }
+
+  if ((events & (EPOLLERR | EPOLLHUP)) == 0 || contextPair == nullptr) {
+    return 0;
+  }
+
+  if (contextPair->writeContext != nullptr && contextPair->writeContext->isWaiting()) {
+    return EPOLLOUT;
+  }
+
+  return contextPair->readContext != nullptr && contextPair->readContext->isWaiting() ? EPOLLIN : 0;
+}
 
 };
 
@@ -200,10 +248,11 @@ void Dispatcher::dispatch() {
         continue;
       }
 
-      if ((event.events & EPOLLOUT) != 0) {
+      const uint32_t wakeEvents = getWakeEvents(contextPair, event.events);
+      if ((wakeEvents & EPOLLOUT) != 0) {
         context = contextPair->writeContext->context;
         contextPair->writeContext->events = event.events;
-      } else if ((event.events & EPOLLIN) != 0) {
+      } else if ((wakeEvents & EPOLLIN) != 0) {
         context = contextPair->readContext->context;
         contextPair->readContext->events = event.events;
       } else {
@@ -324,54 +373,51 @@ void Dispatcher::yield() {
       break;
     }
 
-    if(count > 0) {
-      for(int i = 0; i < count; ++i) {
-        ContextPair *contextPair = static_cast<ContextPair*>(events[i].data.ptr);
-        if(((events[i].events & (EPOLLIN | EPOLLOUT)) != 0) && contextPair->readContext == nullptr && contextPair->writeContext == nullptr) {
-          uint64_t buf;
-          auto transferred = read(remoteSpawnEvent, &buf, sizeof buf);
-          // The remoteSpawnEvent is a level-triggered, O_NONBLOCK eventfd drained from both
-          // dispatch() and yield(); a concurrent drain can make this read() return EAGAIN/EWOULDBLOCK
-          // (errno 11). That is benign (queued procedures are still drained under the mutex below), so
-          // treat it as "already drained" instead of aborting the process.
-          if(transferred == -1 && errno != EAGAIN && errno != EWOULDBLOCK) {
-            throw std::runtime_error("Dispatcher::yield, read(remoteSpawnEvent) failed, " + lastErrorMessage());
-          }
-
-          MutextGuard guard(*reinterpret_cast<pthread_mutex_t*>(this->mutex));
-          while (!remoteSpawningProcedures.empty()) {
-            spawn(std::move(remoteSpawningProcedures.front()));
-            remoteSpawningProcedures.pop();
-          }
-
-          continue;
-        }
-
-        if ((events[i].events & EPOLLOUT) != 0) {
-          if(contextPair->writeContext != nullptr) {
-            if(contextPair->writeContext->context != nullptr) {
-              contextPair->writeContext->context->interruptProcedure = nullptr;
-            }
-          }
-          pushContext(contextPair->writeContext->context);
-          contextPair->writeContext->events = events[i].events;
-        } else if ((events[i].events & EPOLLIN) != 0) {
-          if(contextPair->readContext != nullptr) {
-            if(contextPair->readContext->context != nullptr) {
-              contextPair->readContext->context->interruptProcedure = nullptr;
-            }
-          }
-          pushContext(contextPair->readContext->context);
-          contextPair->readContext->events = events[i].events;
-        } else if ((events[i].events & (EPOLLERR | EPOLLHUP)) != 0) {
-          throw std::runtime_error("Dispatcher::dispatch, events & (EPOLLERR | EPOLLHUP) != 0");
-        } else {
-          continue;
-        }
-      }
-    } else {
+    if (count < 0) {
       if (errno != EINTR) {
         throw std::runtime_error("Dispatcher::dispatch, epoll_wait failed, " + lastErrorMessage());
+      }
+
+      continue;
+    }
+
+    for(int i = 0; i < count; ++i) {
+      ContextPair *contextPair = static_cast<ContextPair*>(events[i].data.ptr);
+      if(((events[i].events & (EPOLLIN | EPOLLOUT)) != 0) && contextPair->readContext == nullptr && contextPair->writeContext == nullptr) {
+        uint64_t buf;
+        auto transferred = read(remoteSpawnEvent, &buf, sizeof buf);
+        // The remoteSpawnEvent is a level-triggered, O_NONBLOCK eventfd drained from both
+        // dispatch() and yield(); a concurrent drain can make this read() return EAGAIN/EWOULDBLOCK
+        // (errno 11). That is benign (queued procedures are still drained under the mutex below), so
+        // treat it as "already drained" instead of aborting the process.
+        if(transferred == -1 && errno != EAGAIN && errno != EWOULDBLOCK) {
+          throw std::runtime_error("Dispatcher::yield, read(remoteSpawnEvent) failed, " + lastErrorMessage());
+        }
+
+        MutextGuard guard(*reinterpret_cast<pthread_mutex_t*>(this->mutex));
+        while (!remoteSpawningProcedures.empty()) {
+          spawn(std::move(remoteSpawningProcedures.front()));
+          remoteSpawningProcedures.pop();
+        }
+
+        continue;
+      }
+
+      const uint32_t wakeEvents = getWakeEvents(contextPair, events[i].events);
+      if ((wakeEvents & EPOLLOUT) != 0) {
+        assert(contextPair->writeContext != nullptr);
+        if(contextPair->writeContext->context != nullptr) {
+          contextPair->writeContext->context->interruptProcedure = nullptr;
+        }
+        pushContext(contextPair->writeContext->context);
+        contextPair->writeContext->events = events[i].events;
+      } else if ((wakeEvents & EPOLLIN) != 0) {
+        assert(contextPair->readContext != nullptr);
+        if(contextPair->readContext->context != nullptr) {
+          contextPair->readContext->context->interruptProcedure = nullptr;
+        }
+        pushContext(contextPair->readContext->context);
+        contextPair->readContext->events = events[i].events;
       }
     }
   }
@@ -466,36 +512,16 @@ void Dispatcher::contextProcedure(void* ucontext) {
     context.interruptProcedure = nullptr;
 
     if (context.group != nullptr) {
-      if (context.groupPrev != nullptr) {
-        assert(context.groupPrev->groupNext == &context);
-        context.groupPrev->groupNext = context.groupNext;
-        if (context.groupNext != nullptr) {
-          assert(context.groupNext->groupPrev == &context);
-          context.groupNext->groupPrev = context.groupPrev;
+      if (removeFromGroup(context) && context.group->firstWaiter != nullptr) {
+        if (firstResumingContext != nullptr) {
+          assert(lastResumingContext->next == nullptr);
+          lastResumingContext->next = context.group->firstWaiter;
         } else {
-          assert(context.group->lastContext == &context);
-          context.group->lastContext = context.groupPrev;
+          firstResumingContext = context.group->firstWaiter;
         }
-      } else {
-        assert(context.group->firstContext == &context);
-        context.group->firstContext = context.groupNext;
-        if (context.groupNext != nullptr) {
-          assert(context.groupNext->groupPrev == &context);
-          context.groupNext->groupPrev = nullptr;
-        } else {
-          assert(context.group->lastContext == &context);
-          if (context.group->firstWaiter != nullptr) {
-            if (firstResumingContext != nullptr) {
-              assert(lastResumingContext->next == nullptr);
-              lastResumingContext->next = context.group->firstWaiter;
-            } else {
-              firstResumingContext = context.group->firstWaiter;
-            }
 
-            lastResumingContext = context.group->lastWaiter;
-            context.group->firstWaiter = nullptr;
-          }
-        }
+        lastResumingContext = context.group->lastWaiter;
+        context.group->firstWaiter = nullptr;
       }
 
       pushReusableContext(context);

@@ -489,8 +489,7 @@ namespace cn
 
       m_config_folder = config_folder;
 
-      if (!m_blocks.open(appendPath(config_folder, m_currency.blocksFileName()), 
-                        appendPath(config_folder, m_currency.blockIndexesFileName()), 1024))
+      if (!openBlocks(load_existing))
       {
         logger(ERROR, BRIGHT_RED) << "Failed to open blockchain storage files";
         return false;
@@ -509,9 +508,10 @@ namespace cn
           if (!loader.loaded())
           {
             std::string blockCacheBkpFileName = blocksCacheFileName + ".bkp";
+            clearCache();
             loader.load(appendPath(config_folder, blockCacheBkpFileName));
-            
-            if (!loader.loaded())
+
+            if (!loader.loaded() || !isBackupCacheUsable())
             {
               logger(WARNING, BRIGHT_YELLOW) << " No actual blockchain cache found, rebuilding internal structures";
               if (!rebuildCache())
@@ -657,6 +657,135 @@ namespace cn
     }
   }
 
+  bool Blockchain::openBlocks(bool loadExisting)
+  {
+    const std::string blocksFileName = appendPath(m_config_folder, m_currency.blocksFileName());
+    const std::string indexesFileName =
+        appendPath(m_config_folder, m_currency.blockIndexesFileName());
+    const size_t poolSize = 1024;
+    if (!loadExisting)
+    {
+      return m_blocks.open(blocksFileName, indexesFileName, poolSize);
+    }
+
+    if (m_isStorageReadOnly)
+    {
+      swapped_vector::RepairPlan plan;
+      return planStorageRepair(m_config_folder, plan) && !plan.isDamaged && !plan.sizes.empty() &&
+             m_blocks.open(blocksFileName, indexesFileName, poolSize);
+    }
+
+    return m_blocks.open(blocksFileName, indexesFileName, poolSize, storedBlockCheck(),
+                         minimumStoredBlockSize(), storageReport());
+  }
+
+  bool Blockchain::planStorageRepair(const std::string &configFolder,
+                                     swapped_vector::RepairPlan &plan)
+  {
+    return Blocks::planRepair(appendPath(configFolder, m_currency.blocksFileName()),
+                              appendPath(configFolder, m_currency.blockIndexesFileName()),
+                              storedBlockCheck(), minimumStoredBlockSize(), storageReport(), plan);
+  }
+
+  Blockchain::Blocks::ItemCheck Blockchain::storedBlockCheck() const
+  {
+    return [this](const BlockEntry *previous, const BlockEntry &entry, uint64_t index) {
+      return isStoredBlockValid(previous, entry, index);
+    };
+  }
+
+  swapped_vector::Report Blockchain::storageReport()
+  {
+    return [this](const std::string &message) {
+      if (message.compare(0, 22, "Rebuilding the index:") == 0)
+      {
+        logger(INFO) << message;
+      }
+      else
+      {
+        logger(WARNING, BRIGHT_YELLOW) << message;
+      }
+    };
+  }
+
+  // Size of a block with every number 0, no transactions, and a coinbase with one input and nothing
+  // else. Numbers are stored as varints, so any block that passes isStoredBlockValid needs at least
+  // as many bytes.
+  uint64_t Blockchain::minimumStoredBlockSize()
+  {
+    BlockEntry entry = boost::value_initialized<BlockEntry>();
+    entry.bl.baseTransaction.inputs.push_back(BaseInput{0});
+    entry.transactions.resize(1);
+    entry.transactions[0].tx = entry.bl.baseTransaction;
+    return getObjectBinarySize(entry);
+  }
+
+  // Tells a stored block from damaged bytes. Proof of work and signatures were checked when the
+  // block was added. BlockEntry::height is not used, because some stored values are 0.
+  bool Blockchain::isStoredBlockValid(const BlockEntry *previous, const BlockEntry &entry,
+                                      uint64_t index) const
+  {
+    if (previous == nullptr)
+    {
+      if (get_block_hash(entry.bl) != m_currency.genesisBlockHash())
+      {
+        return false;
+      }
+    }
+    else if (entry.bl.previousBlockHash != get_block_hash(previous->bl) ||
+             get_block_height(entry.bl) != index)
+    {
+      return false;
+    }
+
+    const std::vector<crypto::Hash> &hashes = entry.bl.transactionHashes;
+    if (entry.transactions.size() != hashes.size() + 1 ||
+        getObjectHash(entry.transactions[0].tx) != getObjectHash(entry.bl.baseTransaction))
+    {
+      return false;
+    }
+    for (size_t i = 0; i < hashes.size(); ++i)
+    {
+      if (getObjectHash(entry.transactions[i + 1].tx) != hashes[i])
+      {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void Blockchain::clearCache()
+  {
+    m_blockIndex.clear();
+    m_transactionMap.clear();
+    m_spent_keys.clear();
+    m_outputs.clear();
+    m_multisignatureOutputs.clear();
+    m_depositIndex = DepositIndex();
+  }
+
+  // The backup shares transactionsmap.dat and spentkeys.dat with the newer cache, so a matching
+  // top block does not prove that those two files describe the same chain.
+  bool Blockchain::isBackupCacheUsable()
+  {
+    if (m_blockIndex.size() != m_blocks.size())
+    {
+      return false;
+    }
+
+    const uint32_t topHeight = static_cast<uint32_t>(m_blocks.size() - 1);
+    const auto top = m_transactionMap.find(getObjectHash(m_blocks.back().bl.baseTransaction));
+    return top != m_transactionMap.end() && top->second.block == topHeight &&
+           std::none_of(m_transactionMap.begin(), m_transactionMap.end(),
+                        [topHeight](const TransactionMap::value_type &entry) {
+                          return entry.second.block > topHeight;
+                        }) &&
+           std::none_of(m_spent_keys.begin(), m_spent_keys.end(),
+                        [topHeight](const key_images_container::value_type &entry) {
+                          return entry.second > topHeight;
+                        });
+  }
+
   bool Blockchain::checkCheckpoints(uint32_t &lastValidCheckpointHeight)
   {
     std::vector<uint32_t> checkpointHeights = m_checkpoints.getCheckpointHeights();
@@ -688,11 +817,7 @@ namespace cn
     std::chrono::steady_clock::time_point timePoint = std::chrono::steady_clock::now();
     try 
     {
-      m_blockIndex.clear();
-      m_transactionMap.clear();
-      m_spent_keys.clear();
-      m_outputs.clear();
-      m_multisignatureOutputs.clear();
+      clearCache();
       const Currency::DepositHeightLookup depositHeight = depositHeightLookup();
       for (uint32_t b = 0; b < m_blocks.size(); ++b)
       {
@@ -772,6 +897,12 @@ namespace cn
 
   bool Blockchain::rebuildBlocks()
   {
+    if (m_isStorageReadOnly)
+    {
+      logger(ERROR, BRIGHT_RED) << "Stored blocks need a rebuild, but the storage is read-only";
+      return false;
+    }
+
     logger(INFO, BRIGHT_WHITE) << "Rebuilding cache";
 
     try
@@ -3443,6 +3574,12 @@ namespace cn
 
   bool Blockchain::rollbackBlockchainTo(uint32_t height)
   {
+    if (m_isStorageReadOnly)
+    {
+      logger(ERROR, BRIGHT_RED) << "Cannot roll back, because the storage is read-only";
+      return false;
+    }
+
     try
     {
       std::lock_guard<decltype(m_blockchain_lock)> lk(m_blockchain_lock);

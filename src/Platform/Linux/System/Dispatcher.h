@@ -1,4 +1,5 @@
 // Copyright (c) 2012-2016, The CryptoNote developers, The Bytecoin developers
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // This file is part of Bytecoin.
 //
@@ -54,7 +55,10 @@ struct NativeContextGroup {
 struct OperationContext {
   NativeContext *context;
   bool interrupted;
-  uint32_t events;
+  uint32_t events = 0;
+
+  // False once the context was woken or interrupted, even if it has not resumed yet.
+  bool isWaiting() const { return !interrupted && events == 0; }
 };
 
 struct ContextPair {

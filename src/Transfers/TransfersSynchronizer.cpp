@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -210,6 +210,36 @@ void setObjectState(IStreamSerializable& obj, const std::string& state) {
   obj.load(stream);
 }
 
+// Loads each known subscription and records its previous state in prevStates for rollback.
+// A null consumer is not registered: its subscriptions are read and dropped, so that the next
+// consumer is read from the right position.
+void loadSubscriptions(cn::BinaryInputStreamSerializer& s, TransfersConsumer* consumer,
+                       std::vector<std::pair<AccountPublicAddress, std::string>>& prevStates) {
+  size_t subCount = 0;
+  s.beginArray(subCount, "subscriptions");
+
+  while (subCount--) {
+    s.beginObject("");
+
+    AccountPublicAddress acc;
+    std::string state;
+
+    s(acc, "address");
+    s(state, "state");
+
+    auto sub = consumer != nullptr ? consumer->getSubscription(acc) : nullptr;
+
+    if (sub != nullptr) {
+      auto prevState = getObjectState(sub->getContainer());
+      setObjectState(sub->getContainer(), state);
+      prevStates.push_back(std::make_pair(acc, prevState));
+    }
+
+    s.endObject();
+  }
+  s.endArray();
+}
+
 }
 
 void TransfersSyncronizer::load(std::istream& is) {
@@ -251,46 +281,26 @@ void TransfersSyncronizer::load(std::istream& is, uint64_t maxStringSize) {
       s(blob, "state");
 
       auto subIter = m_consumers.find(viewKey);
-      if (subIter != m_consumers.end()) {
-        auto consumerState = m_sync.getConsumerState(subIter->second.get());
-        assert(consumerState);
-
-        {
-          // store previous state
-          auto prevConsumerState = getObjectState(*consumerState);
-          // load consumer state
-          setObjectState(*consumerState, blob);
-          updatedStates.push_back(ConsumerState{ viewKey, std::move(prevConsumerState) });
-        }
-
-        // load subscriptions
-        size_t subCount = 0;
-        s.beginArray(subCount, "subscriptions");
-
-        while (subCount--) {
-          s.beginObject("");
-
-          AccountPublicAddress acc;
-          std::string state;
-
-          s(acc, "address");
-          s(state, "state");
-
-          auto sub = subIter->second->getSubscription(acc);
-
-          if (sub != nullptr) {
-            auto prevState = getObjectState(sub->getContainer());
-            setObjectState(sub->getContainer(), state);
-            updatedStates.back().subscriptionStates.push_back(std::make_pair(acc, prevState));
-          }
-
-          s.endObject();
-        }
-        s.endArray();
+      if (subIter == m_consumers.end()) {
+        std::vector<std::pair<AccountPublicAddress, std::string>> unused;
+        loadSubscriptions(s, nullptr, unused);
+        s.endObject();
+        continue;
       }
+
+      auto consumerState = m_sync.getConsumerState(subIter->second.get());
+      assert(consumerState);
+
+      // store previous state
+      auto prevConsumerState = getObjectState(*consumerState);
+      // load consumer state
+      setObjectState(*consumerState, blob);
+      updatedStates.push_back(ConsumerState{ viewKey, std::move(prevConsumerState) });
+
+      loadSubscriptions(s, subIter->second.get(), updatedStates.back().subscriptionStates);
+      s.endObject();
     }
 
-    s.endObject();
     s.endArray();
 
   } catch (...) {

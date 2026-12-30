@@ -1,3 +1,13 @@
+conceal-core (6.8.1-1) unstable; urgency=medium
+
+  * Conceal Core command-line binaries.
+    New Feature: Automatic repair of damaged classic blockchain storage at startup
+    (blocks.dat / blockindexes.dat). See docs/slices/5.07/ and DEC-0021.
+    The packaging workflow replaces the version and distribution above with
+    <version>-<0 or 1>~<codename>1 (jammy, noble, resolute). See docs/packaging.md.
+
+ -- Conceal Network <ccx@conceal.network>  Tue, 30 Dec 2026 18:00:00 -0500
+
 conceal-core (6.8.0-1) unstable; urgency=medium
 
   * Conceal Core command-line binaries.

@@ -34,6 +34,7 @@ namespace
     std::string outFile;
     bool testnet = false;
     bool includeInfo = false;
+    bool dataDirExplicit = false;
     uint32_t startHeight = 0;
     uint32_t endHeight = 0;
   };
@@ -44,7 +45,10 @@ namespace
         << "conceal-chain-audit --data-dir <path> [--start N] [--end N] [--testnet] [--include-info] [--out file]\n"
         << "\n"
         << "Read-only monetary scanner for local Conceal chain data.\n"
-        << "Classic SwappedVector data dirs only; refuses --data-dir that contains mdbx_blocks.\n";
+        << "Never writes to the data dir. For damaged storage it only reports what the\n"
+        << "repair at node startup would do, and exits with status 2.\n"
+        << "Classic SwappedVector data dirs only; refuses --data-dir that contains mdbx_blocks.\n"
+        << "--data-dir is required; the default user data directory is never used.\n";
   }
 
   bool parseUint32(const std::string &value, uint32_t &out)
@@ -61,7 +65,6 @@ namespace
   Config parseArgs(int argc, char **argv)
   {
     Config cfg;
-    cfg.dataDir = tools::getDefaultDataDirectory(false);
 
     for (int i = 1; i < argc; ++i)
     {
@@ -74,10 +77,6 @@ namespace
       else if (arg == "--testnet")
       {
         cfg.testnet = true;
-        if (cfg.dataDir == tools::getDefaultDataDirectory(false))
-        {
-          cfg.dataDir = tools::getDefaultDataDirectory(true);
-        }
       }
       else if (arg == "--include-info")
       {
@@ -92,6 +91,7 @@ namespace
       else if (arg == "--data-dir")
       {
         cfg.dataDir = argv[++i];
+        cfg.dataDirExplicit = true;
       }
       else if (arg == "--out")
       {
@@ -117,7 +117,47 @@ namespace
       }
     }
 
+    if (!cfg.dataDirExplicit || cfg.dataDir.empty())
+    {
+      throw std::runtime_error("--data-dir is required; refusing the default user data directory");
+    }
+
     return cfg;
+  }
+
+  // False when the storage cannot be audited as it is.
+  bool checkStorage(cn::core &core, const std::string &dataDir)
+  {
+    swapped_vector::RepairPlan plan;
+    if (!core.planStorageRepair(dataDir, plan))
+    {
+      std::cerr << "cannot read or repair the chain storage at " << dataDir
+                << "; nothing was written" << std::endl;
+      return false;
+    }
+    if (plan.isDamaged)
+    {
+      std::cerr << "chain storage at " << dataDir
+                << " is damaged; nothing was written. A node start would repair it:\n"
+                << "  kept: " << plan.sizes.size() << " blocks\n"
+                << "  recoverable: " << plan.sizes.size() - plan.indexedCount
+                << " of the kept blocks, found by scanning past the usable index entries\n"
+                << "  dropped: " << plan.droppedCount() << " blocks that the index lists\n"
+                << "  moved aside: " << plan.itemsFileSize - plan.end << " bytes of block data\n";
+      if (!plan.hasListedCount)
+      {
+        std::cerr << "  the index has no usable block count, so blocks removed by an earlier "
+                     "rollback may be among the kept blocks\n";
+      }
+      std::cerr << std::flush;
+      return false;
+    }
+    if (plan.sizes.empty())
+    {
+      std::cerr << "chain is empty at " << dataDir << std::endl;
+      return false;
+    }
+    return true;
   }
 
   std::string jsonEscape(const std::string &input)
@@ -278,6 +318,12 @@ int main(int argc, char **argv)
             << std::endl;
         return 2;
       }
+    }
+
+    core.setStorageReadOnly();
+    if (!checkStorage(core, cfg.dataDir))
+    {
+      return 2;
     }
 
     cn::MinerConfig minerConfig;
@@ -475,7 +521,7 @@ int main(int argc, char **argv)
       std::cout << report.str();
     }
 
-    core.deinit();
+    // No core.deinit(): it saves the pool and the caches to the data dir.
     return actionableEmitted == 0 ? 0 : 1;
   }
   catch (const std::exception &e)

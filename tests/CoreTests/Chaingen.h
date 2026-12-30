@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <boost/filesystem.hpp>
 #include <boost/program_options.hpp>
 #include <boost/serialization/variant.hpp>
 #include "CryptoNoteCore/CoreConfig.h"
@@ -17,6 +18,7 @@
 #include "CryptoNoteCore/TransactionExtra.h"
 
 #include "../TestGenerator/TestGenerator.h"
+#include "../UnitTests/SecureTempDirectory.h"
 #include "CryptoNoteCore/CryptoNoteTools.h"
 
 #include "BoostSerializationHelper.h"
@@ -25,6 +27,25 @@
 #include <Logging/LoggerGroup.h>
 #include <Logging/ConsoleLogger.h>
 
+namespace
+{
+  class CoreTestDataDirGuard
+  {
+  public:
+    explicit CoreTestDataDirGuard(boost::filesystem::path path) : m_path(std::move(path)) {}
+    CoreTestDataDirGuard(const CoreTestDataDirGuard &) = delete;
+    CoreTestDataDirGuard &operator=(const CoreTestDataDirGuard &) = delete;
+
+    ~CoreTestDataDirGuard()
+    {
+      boost::system::error_code ec;
+      boost::filesystem::remove_all(m_path, ec);
+    }
+
+  private:
+    boost::filesystem::path m_path;
+  };
+}
 
 namespace concolor
 {
@@ -402,6 +423,20 @@ inline bool do_replay_events(std::vector<test_event_entry>& events, t_test_class
   logging::ConsoleLogger logger;
   cn::CoreConfig coreConfig;
   coreConfig.init(vm);
+  boost::filesystem::path coreTestDataDir;
+  try
+  {
+    coreTestDataDir = unit_test::createSecureTempDirectory("ccx-coretests-");
+  }
+  catch (const std::exception& e)
+  {
+    std::cout << concolor::magenta << "Failed to create CoreTests data directory: " << e.what()
+              << concolor::normal << std::endl;
+    return false;
+  }
+  coreConfig.configFolder = coreTestDataDir.string();
+  coreConfig.configFolderDefaulted = false;
+  CoreTestDataDirGuard dataDirGuard(coreTestDataDir);
   cn::MinerConfig emptyMinerConfig;
   cn::cryptonote_protocol_stub pr; //TODO: stub only for this kind of test, make real validation of relayed objects
   cn::core c(validator.currency(), &pr, logger);

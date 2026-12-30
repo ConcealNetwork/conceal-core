@@ -1,6 +1,6 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -23,6 +23,46 @@
 
 namespace platform_system {
 
+namespace {
+
+// Returns an empty string on success, otherwise the error message. Never closes the socket.
+std::string startListening(int listener, Dispatcher& dispatcher, const Ipv4Address& addr,
+                           uint16_t port) {
+  int flags = fcntl(listener, F_GETFL, 0);
+  if (flags == -1 || fcntl(listener, F_SETFL, flags | O_NONBLOCK) == -1) {
+    return "fcntl failed, " + lastErrorMessage();
+  }
+
+  int on = 1;
+  if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) == -1) {
+    return "setsockopt failed, " + lastErrorMessage();
+  }
+
+  sockaddr_in address;
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  address.sin_addr.s_addr = htonl( addr.getValue());
+  if (bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0) {
+    return "bind failed, " + lastErrorMessage();
+  }
+
+  if (listen(listener, SOMAXCONN) != 0) {
+    return "listen failed, " + lastErrorMessage();
+  }
+
+  epoll_event listenEvent;
+  listenEvent.events = 0;
+  listenEvent.data.ptr = nullptr;
+
+  if (epoll_ctl(dispatcher.getEpoll(), EPOLL_CTL_ADD, listener, &listenEvent) == -1) {
+    return "epoll_ctl failed, " + lastErrorMessage();
+  }
+
+  return std::string();
+}
+
+} // namespace
+
 TcpListener::TcpListener() : dispatcher(nullptr) {
 }
 
@@ -32,35 +72,10 @@ TcpListener::TcpListener(Dispatcher& dispatcher, const Ipv4Address& addr, uint16
   if (listener == -1) {
     message = "socket failed, " + lastErrorMessage();
   } else {
-    int flags = fcntl(listener, F_GETFL, 0);
-    if (flags == -1 || fcntl(listener, F_SETFL, flags | O_NONBLOCK) == -1) {
-      message = "fcntl failed, " + lastErrorMessage();
-    } else {
-      int on = 1;
-      if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on) == -1) {
-        message = "setsockopt failed, " + lastErrorMessage();
-      } else {
-        sockaddr_in address;
-        address.sin_family = AF_INET;
-        address.sin_port = htons(port);
-        address.sin_addr.s_addr = htonl( addr.getValue());
-        if (bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof address) != 0) {
-          message = "bind failed, " + lastErrorMessage();
-        } else if (listen(listener, SOMAXCONN) != 0) {
-          message = "listen failed, " + lastErrorMessage();
-        } else {
-          epoll_event listenEvent;
-          listenEvent.events = 0;
-          listenEvent.data.ptr = nullptr;
-
-          if (epoll_ctl(dispatcher.getEpoll(), EPOLL_CTL_ADD, listener, &listenEvent) == -1) {
-            message = "epoll_ctl failed, " + lastErrorMessage();
-          } else {
-            context = nullptr;
-            return;
-          }
-        }
-      }
+    message = startListening(listener, dispatcher, addr, port);
+    if (message.empty()) {
+      context = nullptr;
+      return;
     }
 
     int result = close(listener);
