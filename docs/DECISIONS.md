@@ -1184,3 +1184,126 @@ conceal-wallet only. No consensus, P2P, daemon RPC, or wallet file change. conce
 - This entry.
 
 ---
+
+### DEC-0019: The wallet cache has its own 512 MiB limit, checked on save and load
+
+- Date: 2026-12-29
+- Status: Proposed for the next regular release, not a 6.8.1 hotfix. Not released.
+- Owners: Conceal contributors
+- Related work: [PR #373](https://github.com/concealnetwork/conceal-core/pull/373) by MoneroOcean, plus follow-up commits on the same branch. Not part of a roadmap slice. Related: [DEC-0020](#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop).
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`WalletGreen` stores its cache in the wallet file suffix. The suffix was written with no size limit, but read through `BinaryInputStreamSerializer`, which refuses arrays above 128 MiB. A wallet with a larger cache therefore rescanned on every restart, and `changePassword` failed on it.
+
+#### Decision
+
+- `readWalletCacheBytes` in `src/Wallet/WalletCacheReader.h` reads the wallet cache, and nothing else. `WALLET_CACHE_MAX_BYTES` = 512 MiB, counted before the on-disk encoding, which uses one or two bytes per cache byte.
+- The general serializer limit, which also covers P2P and RPC data, stays at 128 MiB. The on-disk format is unchanged.
+- **Strings inside the cache:** the decrypted cache is read with a higher string limit, because the synchronizer state is stored in it as one string. `BinaryInputStreamSerializer` takes an optional `maxStringSize`. `WalletGreen::loadWalletCache` passes the size of the decrypted cache, which is never above `WALLET_CACHE_MAX_BYTES`, and `WalletSerializerV2::loadTransfersSynchronizer` passes the size of the synchronizer state to `TransfersSyncronizer::load`. Every other caller keeps the 128 MiB default, including the legacy wallet formats. Arrays keep the default everywhere.
+- **Save:** a cache above the limit is not written. The wallet logs a warning and saves at `SAVE_KEYS_ONLY` instead, and a resync rebuilds the cache. If even that is too large, the suffix is left empty. The save does not throw.
+- **Load:** trailing bytes in the suffix are rejected, which is stricter than before. `WalletGreen::loadAndDecryptContainerData` checks that the suffix is at least as long as the IV before reading it. Every failure to decode the suffix throws `WalletCacheFormatError`: a missing IV, an invalid length or size, trailing bytes, a short read, or a bad varint. For the last two, the message includes the original stream error. `WalletGreen::load` logs the reason and rescans.
+- **Password change:** `WalletGreen::changePassword` works on any unreadable cache. When reading the old cache throws `WalletCacheFormatError`, it drops the cache instead of failing: the new file gets an empty suffix, the password changes, and the wallet logs a warning. A resync rebuilds the cache. The old password is still checked first, and the file is still replaced through `FileMappedVector::atomicUpdate`. Any other exception, such as running out of memory, still aborts the change and leaves the file as it was.
+
+#### Rationale
+
+The cache is a local file, so it can have a larger limit than data received from other nodes. Checking the same constant on save avoids writing a file that can never be loaded. A normal save writes the suffix exactly, so extra bytes mean a padded or damaged file, and a rescan is safer than trusting it. `SAVE_KEYS_ONLY` is an existing save level that the loader already accepts, and it keeps the caller's `extra` field.
+
+A string inside the cache cannot be larger than the cache, whose size is checked before anything is allocated. Using that size as the string limit therefore lets no string allocate more than the outer check already allows. Arrays are different: they are resized to their declared item count, and one item can take many bytes, so a higher item limit would not be bounded by the cache size.
+
+`SAVE_KEYS_AND_TRANSACTIONS` would keep the transaction history, but it is not used as a fallback because it leaves deposit records inconsistent after a rescan. In a test on 2026-12-29, balances, transactions, and transfers came back correctly, but:
+
+- `firstDepositId` was wrong on the transaction that created a deposit. The rescan finds a deposit that the wallet already has, and `WalletGreen::insertDeposit` returns a new ID for it.
+- If an unsent transaction came before the deposit, `creatingTransactionId` was wrong too, and `withdrawDeposit` failed once the deposit had matured. `WalletGreen::filterOutTransactions` drops such transactions on save and shifts the later ones, but the deposits keep the old index.
+
+`SAVE_KEYS_ONLY` saves no deposits, so the rescan rebuilds them correctly.
+
+#### Consequences
+
+- Loading a cache near the limit briefly holds about twice its size in memory: the encrypted copy and the decrypted copy.
+- After an oversized save, transaction details that a rescan cannot recover, such as the destination addresses of sent transfers, are lost. The same happened before, when the oversized cache was rejected on load. A safe intermediate level that keeps the history would first need correct deposit reconciliation after a rescan.
+
+#### Compatibility impact
+
+Wallet files stay readable in both directions. Binaries without this change, including 6.8.0, still rescan a cache above 128 MiB. No consensus, P2P, or RPC change.
+
+#### Evidence
+
+- `WalletCacheReader.*` and `WalletGreenCache.*` in `tests/UnitTests/`.
+- String limit inside the cache: `WalletGreenCache.SynchronizerStateAbove128MiBLoadsWithoutRescan`, `WalletGreenCache.InnerStringLargerThanCacheFallsBack`, `WalletGreenCache.SynchronizerLoadKeepsDefaultLimit`, `WalletCacheReader.RaisedStringLimitIsEnforced`, `WalletCacheReader.RaisedStringLimitDoesNotApplyToArrays`.
+- Password change with an unreadable cache: `WalletGreenCache.ChangePasswordDropsUnreadableCache`, `WalletGreenCache.ChangePasswordDropsCacheOneByteShort`, `WalletGreenCache.ChangePasswordDropsCacheShorterThanIv`, `WalletGreenCache.ChangePasswordDropsCacheWithBadVarint`, `WalletGreenCache.WrongOldPasswordIsRejectedWithUnreadableCache`.
+
+#### Open questions
+
+- Peak memory while loading a cache with a large synchronizer state has not been measured on its own. That state is copied more than once while it is read, so the peak may be above the figure under Consequences.
+- `SAVE_KEYS_AND_TRANSACTIONS` leaves deposit records inconsistent after a rescan; to be fixed separately before it can serve as a fallback. This is older than PR #373 and affects an existing caller: `WalletGreen::createAddressList` with `reset`, which walletd exposes over RPC, saves at this level and reloads.
+- A normal `SAVE_ALL` has the same index problem, also older than PR #373: after `deleteAddress` drops a transaction that came before a deposit, the reloaded deposit has a wrong `creatingTransactionId` and cannot be withdrawn. No rescan follows, so nothing corrects it. To be fixed together with the item above.
+
+#### Documentation impact
+
+- [progress-v9.md](progress-v9.md) — pointer to this entry.
+- This entry. Last updated 2026-12-29 because PR #373 gave the wallet cache its own limit, a synchronizer state above 128 MiB inside the cache now loads, `SAVE_KEYS_AND_TRANSACTIONS` was evaluated and rejected as a save fallback, and `changePassword` now drops any unreadable cache instead of failing, including one that is truncated or shorter than its IV.
+
+---
+
+### DEC-0020: Deposit records are reconciled by identity, not by index, after a rescan or a transaction drop
+
+- Date: 2026-12-29
+- Status: Proposed. Follow-up PR on a separate branch after PR #373. Not part of a roadmap slice. Not decided, not released.
+- Owners: Conceal contributors
+- Related work: [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load), where the problem was found while evaluating a save fallback.
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`WalletGreen` links deposits and transactions by position: `Deposit::creatingTransactionId` is an index into the transaction list, and `WalletTransaction::firstDepositId` is an index into the deposit list. Two code paths leave these indexes wrong. Both are older than PR #373. Line numbers are from the PR #373 branch on 2026-12-29.
+
+- **Wrong `firstDepositId`.** A rescan calls `insertNewDeposit` for a deposit that the wallet already has (`src/Wallet/WalletGreen.cpp:3908`). `insertDeposit` takes the next free ID (`:3666`), the deposit index rejects the duplicate transaction hash (`:3667`, `src/Wallet/WalletIndices.h:112`), and the unused ID is returned anyway (`:3675`). It is then stored on the transaction (`:2423`), and walletd returns it over RPC (`src/PaymentGate/WalletService.cpp:1948`).
+- **Wrong `creatingTransactionId`.** On save, `filterOutTransactions` (`src/Wallet/WalletGreen.cpp:4757`) drops some transactions and renumbers the later ones and their transfers. The deposits are saved unchanged (`:846`) and keep the old index. `withdrawDeposit` looks up the address through that index (`:300`) and fails with "Invalid argument" when it is out of range. walletd's `getDeposit` uses the same index (`src/PaymentGate/WalletService.cpp:1009`).
+
+Affected paths:
+
+- `createAddressList` with `reset`, which saves at `SAVE_KEYS_AND_TRANSACTIONS` and reloads (`src/Wallet/WalletGreen.cpp:1726`). `firstDepositId` is wrong for every deposit found again by the rescan. `creatingTransactionId` is wrong if an unsent or deleted transaction came before the deposit. `exportWallet` at the same level gives the same result.
+- `SAVE_ALL` after `deleteAddress`, if a transaction of the deleted address came before the deposit. Only `creatingTransactionId` is wrong. No rescan follows, so nothing corrects it.
+
+Impact: no funds are lost, and the deposit balances stay correct. The withdrawal can be blocked and walletd can return wrong data until the wallet is reset. A reset saves only the keys, so the rescan rebuilds the deposits.
+
+#### Decision
+
+None yet. Proposed direction, not final:
+
+- When a rescan finds a deposit that the wallet already has, reuse its existing ID and refresh its `creatingTransactionId`.
+- When transactions are dropped on save, keep the `creatingTransactionId` and `spendingTransactionId` of the remaining deposits consistent with the new numbering.
+
+#### Rationale
+
+A transaction hash identifies a deposit in the wallet's own index and does not change when lists are renumbered, so it is a safer key than a position. The second point is needed on its own, because a `SAVE_ALL` cache is not followed by a rescan.
+
+#### Consequences
+
+- Once this is fixed, `SAVE_KEYS_AND_TRANSACTIONS` can be reconsidered as a save fallback in [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
+- Until then, a wallet with a blocked withdrawal needs a reset, which loses the details that a rescan cannot recover, such as the destination addresses of sent transfers.
+
+#### Compatibility impact
+
+None expected: the proposed direction changes no file format, consensus, P2P, or RPC field. To be confirmed in the follow-up PR.
+
+#### Evidence
+
+- Reproduced on 2026-12-29 with a temporary test that is not in the tree: `createAddressList` with `reset`, `exportWallet` at `SAVE_KEYS_AND_TRANSACTIONS`, and `SAVE_ALL` after `deleteAddress`. The follow-up PR should add regression tests for all three.
+- From code reading only: the values that walletd returns over RPC.
+- A `SAVE_KEYS_ONLY` export followed by a rescan rebuilt the deposit correctly after an unsent transaction. The same recovery after `deleteAddress` was not tested.
+
+#### Open questions
+
+- Should loading repair wallets that were already saved with a wrong `creatingTransactionId`, so that they do not need a reset?
+
+#### Documentation impact
+
+- [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load) links here.
+- This entry. Last updated 2026-12-29 because the deposit problem found during PR #373 is recorded for a separate fix.
+
+---

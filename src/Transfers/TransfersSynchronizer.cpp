@@ -213,10 +213,14 @@ void setObjectState(IStreamSerializable& obj, const std::string& state) {
 }
 
 void TransfersSyncronizer::load(std::istream& is) {
+  load(is, BINARY_INPUT_MAX_SIZE);
+}
+
+void TransfersSyncronizer::load(std::istream& is, uint64_t maxStringSize) {
   m_sync.load(is);
 
   StdInputStream inputStream(is);
-  cn::BinaryInputStreamSerializer s(inputStream);
+  cn::BinaryInputStreamSerializer s(inputStream, maxStringSize);
   uint32_t version = 0;
 
   s(version, "version");

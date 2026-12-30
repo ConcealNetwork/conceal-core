@@ -333,3 +333,9 @@ Status: test fix only. Consensus rules are unchanged.
 ### Next
 
 - Rebuild `CoreTests` and rerun `core_tests`.
+
+## 2026-12-29 — Wallet cache limit (no slice)
+
+The wallet cache gets its own 512 MiB limit on save and load, proposed for the next regular release: [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
+
+Update: a synchronizer state above 128 MiB inside the wallet cache now loads without a rescan. Strings read from the decrypted cache are limited by the size of the data that contains them (never above `WALLET_CACHE_MAX_BYTES`); arrays and every other caller keep the 128 MiB default. See [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load). Tests: `WalletGreenCache.SynchronizerStateAbove128MiBLoadsWithoutRescan` and related; full unit suite unchanged (same 204 pre-existing failures).

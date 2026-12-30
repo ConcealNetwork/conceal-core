@@ -801,7 +801,7 @@ namespace cn
     }
   }
 
-  void WalletGreen::saveWalletCache(ContainerStorage &storage, const crypto::chacha8_key &key, WalletSaveLevel saveLevel, const std::string &extra)
+  void WalletGreen::saveWalletCache(ContainerStorage &storage, const crypto::chacha8_key &key, WalletSaveLevel saveLevel, const std::string &extra, uint64_t maxCacheBytes)
   {
     m_logger(INFO) << "Saving cache...";
 
@@ -848,7 +848,29 @@ namespace cn
         const_cast<std::string &>(extra),
         m_transactionSoftLockTime);
     s.save(containerStream, saveLevel);
-    encryptAndSaveContainerData(storage, key, containerData.data(), containerData.size());
+
+    if (containerData.size() > maxCacheBytes)
+    {
+      const uint64_t mib = 1024 * 1024;
+      // Round the size up so that one byte over the limit does not read as "512 MiB exceeds 512 MiB".
+      m_logger(WARNING, BRIGHT_YELLOW) << "Wallet cache size " << (containerData.size() + mib - 1) / mib << " MiB exceeds "
+                                       << maxCacheBytes / mib << " MiB limit; cache not saved, the wallet cache will be rebuilt by a resync";
+
+      if (saveLevel != WalletSaveLevel::SAVE_KEYS_ONLY)
+      {
+        std::string().swap(containerData); // free the oversized cache first
+        saveWalletCache(storage, key, WalletSaveLevel::SAVE_KEYS_ONLY, extra, maxCacheBytes);
+        return;
+      }
+
+      // Even the key list and extra are too large. The keys are also in the container itself, so drop the suffix.
+      storage.resizeSuffix(0);
+    }
+    else
+    {
+      encryptAndSaveContainerData(storage, key, containerData.data(), containerData.size());
+    }
+
     storage.flush();
 
     m_extra = extra;
@@ -1121,12 +1143,38 @@ namespace cn
 
   void WalletGreen::loadAndDecryptContainerData(ContainerStorage &storage, const crypto::chacha8_key &key, BinaryArray &containerData)
   {
-    common::MemoryInputStream suffixStream(storage.suffix(), storage.suffixSize());
+    // The storage reports 64-bit sizes; the stream and the reader take size_t.
+    const uint64_t suffixSize = storage.suffixSize();
+    if (suffixSize != static_cast<size_t>(suffixSize))
+    {
+      throw WalletCacheFormatError("Wallet cache does not fit in memory on this platform");
+    }
+
+    if (suffixSize < sizeof(crypto::chacha8_iv))
+    {
+      throw WalletCacheFormatError("Wallet cache is shorter than its header");
+    }
+
+    common::MemoryInputStream suffixStream(storage.suffix(), static_cast<size_t>(suffixSize));
     BinaryInputStreamSerializer suffixSerializer(suffixStream);
     crypto::chacha8_iv suffixIv;
     BinaryArray encryptedContainer;
-    suffixSerializer(suffixIv, "suffixIv");
-    suffixSerializer(encryptedContainer, "encryptedContainer");
+    try
+    {
+      suffixSerializer(suffixIv, "suffixIv");
+      // Not above suffixSize, which was checked against size_t.
+      const uint64_t remainingSize = suffixSize - suffixStream.getPosition();
+      readWalletCacheBytes(suffixStream, static_cast<size_t>(remainingSize), encryptedContainer);
+    }
+    catch (const WalletCacheFormatError &)
+    {
+      throw;
+    }
+    catch (const std::runtime_error &e)
+    {
+      // The stream and the varint decoder report a short read or a bad varint this way.
+      throw WalletCacheFormatError(std::string("Wallet cache cannot be decoded: ") + e.what());
+    }
 
     containerData.resize(encryptedContainer.size());
     chacha8(encryptedContainer.data(), encryptedContainer.size(), key, suffixIv, reinterpret_cast<char *>(containerData.data()));
@@ -1158,7 +1206,9 @@ namespace cn
         m_transactionSoftLockTime);
 
     common::MemoryInputStream containerStream(contanerData.data(), contanerData.size());
-    s.load(containerStream, reinterpret_cast<const ContainerStoragePrefix *>(m_containerStorage.prefix())->version);
+    // readWalletCacheBytes checked the cache against WALLET_CACHE_MAX_BYTES before allocating it. A string
+    // inside the cache cannot be larger than the cache, so its size is a safe limit in place of the default.
+    s.load(containerStream, reinterpret_cast<const ContainerStoragePrefix *>(m_containerStorage.prefix())->version, contanerData.size());
     addedKeys = std::move(s.addedKeys());
     deletedKeys = std::move(s.deletedKeys());
 
@@ -1482,19 +1532,33 @@ namespace cn
     crypto::chacha8_key newKey;
     crypto::generate_chacha8_key(cnContext, newPassword, newKey);
 
-    m_containerStorage.atomicUpdate([this, newKey](ContainerStorage &newStorage)
+    std::string cacheError;
+    m_containerStorage.atomicUpdate([this, newKey, &cacheError](ContainerStorage &newStorage)
                                     {
     copyContainerStoragePrefix(m_containerStorage, m_key, newStorage, newKey);
     copyContainerStorageKeys(m_containerStorage, m_key, newStorage, newKey);
 
     if (m_containerStorage.suffixSize() > 0) {
       BinaryArray containerData;
-      loadAndDecryptContainerData(m_containerStorage, m_key, containerData);
+      try {
+        loadAndDecryptContainerData(m_containerStorage, m_key, containerData);
+      } catch (const WalletCacheFormatError &e) {
+        // The new storage starts with a suffix as large as the old one, so it must be emptied explicitly.
+        cacheError = e.what();
+        newStorage.resizeSuffix(0);
+        return;
+      }
       encryptAndSaveContainerData(newStorage, newKey, containerData.data(), containerData.size());
     } });
 
     m_key = newKey;
     m_password = newPassword;
+
+    if (!cacheError.empty())
+    {
+      m_logger(WARNING, BRIGHT_YELLOW) << "Unreadable wallet cache dropped while changing the password: " << cacheError
+                                       << "; the cache will be rebuilt by a resync";
+    }
 
     m_logger(INFO, BRIGHT_WHITE) << "Container password changed";
   }
