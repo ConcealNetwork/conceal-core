@@ -14,17 +14,115 @@
 #include <iostream>
 #include <list>
 #include <map>
+#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 #include <cstdio>
+#include <functional>
 #include "Common/StdInputStream.h"
 #include "Common/StdOutputStream.h"
 #include "Serialization/BinaryInputStreamSerializer.h"
 #include "Serialization/BinaryOutputStreamSerializer.h"
 
+// Repair of the items and indexes files, used by the recovering SwappedVector::open.
+namespace swapped_vector {
+// Upper bound for one record while its bytes are not trusted, several times the largest valid
+// block.
+constexpr uint64_t MAX_RECORD_SIZE = 16 * 1024 * 1024;
+
+using Report = std::function<void(const std::string&)>;
+
+struct RecordPosition {
+  uint64_t index = 0;
+  uint64_t previousOffset = 0;
+  uint64_t offset = 0;
+  // Bytes from offset that the record may use.
+  uint64_t limit = 0;
+};
+
+// Returns the size of the record at the position, or 0 when it is damaged.
+using RecordCheck = std::function<uint64_t(std::istream&, const RecordPosition&)>;
+
+// Ends after limit bytes, so a damaged record cannot read into the next one.
+class RecordStream : public common::IInputStream {
+public:
+  RecordStream(std::istream& in, uint64_t limit);
+  size_t readSome(void* data, size_t size) override;
+  uint64_t remaining() const;
+
+private:
+  std::istream& m_in;
+  uint64_t m_remaining;
+};
+
+// Refuses an array with more items than the record has bytes left. Arrays are allocated at their
+// declared size before they are read, so garbage could otherwise exhaust the memory.
+class RecordSerializer : public cn::BinaryInputStreamSerializer {
+public:
+  explicit RecordSerializer(RecordStream& stream);
+  bool beginArray(size_t& size, common::StringView name) override;
+
+private:
+  RecordStream& m_stream;
+};
+
+// Returns the number of bytes parsed into item, or 0 when they are not a record.
+template <class T>
+uint64_t readRecord(std::istream& file, uint64_t offset, uint64_t limit, T& item) {
+  limit = std::min(limit, MAX_RECORD_SIZE);
+  file.clear();
+  file.seekg(static_cast<std::streamoff>(offset));
+  RecordStream stream(file, limit);
+  RecordSerializer archive(stream);
+  try {
+    T parsed;
+    serialize(parsed, archive);
+    std::swap(item, parsed);
+  } catch (const std::exception&) {
+    return 0;
+  }
+  return limit - stream.remaining();
+}
+
+// The records that a repair keeps.
+struct RepairPlan {
+  bool isDamaged = false;
+  bool indexExists = false;
+  // False when the index has no usable record count. The scan then has no upper limit.
+  bool hasListedCount = false;
+  uint64_t listedCount = 0;
+  // Leading records of sizes that come from the index. The scan found the others.
+  uint64_t indexedCount = 0;
+  std::vector<uint32_t> sizes;
+  // Sum of sizes.
+  uint64_t end = 0;
+  uint64_t itemsFileSize = 0;
+  uint64_t recoveredPastIndex = 0;
+  std::vector<std::string> dropSummaries;
+
+  uint64_t droppedCount() const;
+};
+
+// Finds the longest usable run of records from the start. Never writes. Records after the usable
+// index entries must pass the check, and a plausible record count in the index limits them.
+// minimumRecordSize must not be 0. False when the files cannot be used.
+bool planRepair(const std::string& itemFileName, const std::string& indexFileName,
+                const RecordCheck& check, uint64_t minimumRecordSize, const Report& report,
+                RepairPlan& plan);
+
+// Leaves healthy files alone. Otherwise writes the planned index and moves the bytes after the kept
+// records aside. When it fails the files are unchanged, unless only shortening the items file
+// failed.
+bool applyRepair(const std::string& itemFileName, const std::string& indexFileName,
+                 const RepairPlan& plan, const Report& report);
+} // namespace swapped_vector
+
 template<class T> class SwappedVector {
 public:
   using value_type = T;
+  // Decides whether an item that parsed belongs at the index. previous is null for the first item.
+  using ItemCheck = std::function<bool(const T* previous, const T& item, uint64_t index)>;
 
   class const_iterator {
   public:
@@ -138,6 +236,14 @@ public:
   SwappedVector& operator=(const SwappedVector&) = delete;
 
   bool open(const std::string& itemFileName, const std::string& indexFileName, size_t poolSize);
+  // Repairs damaged files before opening them. No item may be smaller than minimumItemSize.
+  bool open(const std::string& itemFileName, const std::string& indexFileName, size_t poolSize,
+            const ItemCheck& isValid, uint64_t minimumItemSize,
+            const swapped_vector::Report& report);
+  // Finds what that open would keep, without writing.
+  static bool planRepair(const std::string& itemFileName, const std::string& indexFileName,
+                         const ItemCheck& isValid, uint64_t minimumItemSize,
+                         const swapped_vector::Report& report, swapped_vector::RepairPlan& plan);
   void close();
 
   bool empty() const;
@@ -174,8 +280,8 @@ private:
   uint64_t m_itemsFileSize;
   std::map<uint64_t, ItemEntry> m_items;
   std::list<CacheEntry> m_cache;
-  uint64_t m_cacheHits;
-  uint64_t m_cacheMisses;
+  uint64_t m_cacheHits = 0;
+  uint64_t m_cacheMisses = 0;
 
   T* prepare(uint64_t index);
 };
@@ -238,6 +344,55 @@ template<class T> bool SwappedVector<T>::open(const std::string& itemFileName, c
   m_cacheHits = 0;
   m_cacheMisses = 0;
   return true;
+}
+
+template<class T> bool SwappedVector<T>::open(const std::string& itemFileName, const std::string& indexFileName,
+                                                size_t poolSize, const ItemCheck& isValid,
+                                                uint64_t minimumItemSize,
+                                                const swapped_vector::Report& report) {
+  swapped_vector::RepairPlan plan;
+  return planRepair(itemFileName, indexFileName, isValid, minimumItemSize, report, plan) &&
+         swapped_vector::applyRepair(itemFileName, indexFileName, plan, report) &&
+         open(itemFileName, indexFileName, poolSize);
+}
+
+template<class T> bool SwappedVector<T>::planRepair(const std::string& itemFileName,
+                                                    const std::string& indexFileName,
+                                                    const ItemCheck& isValid,
+                                                    uint64_t minimumItemSize,
+                                                    const swapped_vector::Report& report,
+                                                    swapped_vector::RepairPlan& plan) {
+  // The item before the checked one. A forward scan finds it here instead of reading it again.
+  T previous;
+  uint64_t previousOffset = 0;
+  bool hasPrevious = false;
+
+  const auto check = [&](std::istream& file,
+                         const swapped_vector::RecordPosition& position) -> uint64_t {
+    if (position.index != 0 && !(hasPrevious && previousOffset == position.previousOffset)) {
+      const uint64_t previousSize = position.offset - position.previousOffset;
+      hasPrevious = swapped_vector::readRecord(file, position.previousOffset, previousSize,
+                                               previous) == previousSize;
+      previousOffset = position.previousOffset;
+      if (!hasPrevious) {
+        return 0;
+      }
+    }
+
+    T item;
+    const uint64_t size = swapped_vector::readRecord(file, position.offset, position.limit, item);
+    if (size == 0 || !isValid(position.index == 0 ? nullptr : &previous, item, position.index)) {
+      return 0;
+    }
+
+    std::swap(previous, item);
+    previousOffset = position.offset;
+    hasPrevious = true;
+    return size;
+  };
+
+  return swapped_vector::planRepair(itemFileName, indexFileName, check, minimumItemSize, report,
+                                    plan);
 }
 
 template<class T> void SwappedVector<T>::close() {

@@ -333,3 +333,84 @@ Status: test fix only. Consensus rules are unchanged.
 ### Next
 
 - Rebuild `CoreTests` and rerun `core_tests`.
+
+## 2026-12-30 — Slice 5.06 (deposit records reconciled by identity)
+
+Status: closed. No fork. [DEC-0020](DECISIONS.md#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop) accepted. Detail in [slices/5.06/slice.md](slices/5.06/slice.md) and [slices/5.06/progress.md](slices/5.06/progress.md).
+
+### What changed
+
+- `WalletGreen::insertDeposit` reuses the existing deposit ID when the rescan sees the same deposit transaction hash, and refreshes `creatingTransactionId`.
+- `WalletGreen::filterOutTransactions` builds a deposit copy with `creatingTransactionId` and `spendingTransactionId` renumbered to match filtered transactions; `saveWalletCache` serializes that copy.
+- conceal-wallet deposit export, `list_deposits`, and `deposit_info` use `depositCreationHeight` so a deposit with no creating transaction in the list does not abort the whole listing.
+- Regression tests: `WalletGreenDepositIdentity.*` in `tests/UnitTests/WalletGreenDepositIdentity.cpp`.
+
+### Out of scope (recorded)
+
+- Load-time repair of wallets already saved with wrong deposit indexes.
+- `SAVE_KEYS_ONLY` recovery after `deleteAddress` (not tested).
+- `WalletService` RPC tests.
+
+### Checks
+
+- `WalletGreenDepositIdentity.*` and `WalletGreenCache.*`: 17 of 17 passed.
+- Filtered `UnitTests` per `tests/CMakeLists.txt`: 1185 of 1185 passed (5 new tests).
+
+### Next
+
+- Reconsider `SAVE_KEYS_AND_TRANSACTIONS` as a wallet-cache save fallback under [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load) if desired.
+
+## 2026-12-29 — Wallet cache limit (no slice)
+
+The wallet cache gets its own 512 MiB limit on save and load, proposed for the next regular release: [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
+
+Update: a synchronizer state above 128 MiB inside the wallet cache now loads without a rescan. Strings read from the decrypted cache are limited by the size of the data that contains them (never above `WALLET_CACHE_MAX_BYTES`); arrays and every other caller keep the 128 MiB default. See [DEC-0019](DECISIONS.md#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load). Tests: `WalletGreenCache.SynchronizerStateAbove128MiBLoadsWithoutRescan` and related; full unit suite unchanged (same 204 pre-existing failures).
+
+## 2026-12-30 — Slice 5.07 — Recover corrupt local blockchain storage
+
+Automatic repair of classic `blocks.dat` / `blockindexes.dat` at `SwappedVector` open ([DEC-0021](DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open)). Owner validated six damage cases on a copied mainnet chain. Thirty-two recovery unit tests, including two V9-era cases. Windows verification pending before upstream contribution.
+
+### What changed
+
+- Repair in `SwappedVector.cpp`, cache hand-off in `Blockchain.cpp`, read-only `conceal-chain-audit`.
+- `tests/UnitTests/TestBlockchainStorageRecovery.cpp` (30 + 2 V9 tests).
+- `CoreTests`/`ChainAudit` no longer default to the operator data directory; Chaingen temp dirs removed on exit.
+
+### Checks
+
+- `UnitTests` 1217 and `CoreTests` through `ctest`.
+- Owner mainnet manual table in [slices/5.07/progress.md](slices/5.07/progress.md).
+
+### Next
+
+- Upstream PR after owner Windows run (2026-12-30; [slices/5.07/progress.md](slices/5.07/progress.md)).
+
+## 2026-12-30 — Prepare 6.8.1 (classic storage repair patch)
+
+Patch release after slice 5.07. `VERSION_BUILD_NO` stays `Bandua` (CMake codename unchanged from 6.8.0).
+
+### Version catalog (6.8.0 → 6.8.1)
+
+| Path | Change |
+| --- | --- |
+| `CMakeLists.txt` | `set(VERSION "6.8.1")` — source of truth for binaries and CI packaging |
+| `src/version.h.in` | (generated) `PROJECT_VERSION` from CMake |
+| `SECURITY.md` | Supported Versions: add `6.8.1` row; keep `6.8.0` supported |
+| `package/arch/PKGBUILD` | `pkgver=6.8.1` |
+| `package/arch/README.md` | Example `pkgver`, tag, and commit messages |
+| `package/deb/changelog` | New top entry `conceal-core (6.8.1-1)`; prior `6.8.0-1` kept |
+| `docs/packaging.md` | Version examples in tables and PPA notes |
+| `docs/README.md` | RPC doc version string |
+| `docs/rpc/openapi/*.yaml` | 20 files: `info.version` |
+| `docs/rpc/*.html` | 20 files: Redoc embedded `version` (must match YAML) |
+
+Not bumped (historical / unrelated): slice progress notes that cite a `6.8.0` test binary, `docs/progress-v9.md` section “Prepare 6.8.0”, `DECISIONS.md` wallet-cache sentence referencing 6.8.0. CI workflows read `VERSION` from `CMakeLists.txt` at build time.
+
+### Checks
+
+- Rebuild and confirm `conceal-daemon --version` shows `6.8.1` after reconfigure.
+- Tag `6.8.1` or `v6.8.1` must match CMake `VERSION` for packaging revision `1` ([packaging.md](packaging.md)).
+
+### Next
+
+- Commit version bump, tag when ready, push and run release packaging workflows.

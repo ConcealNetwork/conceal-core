@@ -1,5 +1,5 @@
 // Copyright (c) 2012-2017 The Cryptonote developers
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -379,6 +379,50 @@ TEST_F(TransfersApi, state) {
 
   // check again
   ASSERT_TRUE(compareStates(m_transfersSync, sync2));
+}
+
+TEST_F(TransfersApi, loadSkipsUnknownConsumer) {
+  // Two consumers with two subscriptions each: accounts that share a view key share a consumer.
+  addPaymentAccounts(2);
+  addPaymentAccounts(2);
+  subscribeAccounts();
+  for (size_t i = 0; i < m_accounts.size(); ++i) {
+    generateMoneyForAccount(i);
+  }
+
+  generator.generateEmptyBlocks(20);
+  startSync();
+  m_sync.stop();
+
+  std::stringstream memstm;
+  m_transfersSync.save(memstm);
+
+  // getSubscriptions and save use the same order, so the consumer that is not registered below is
+  // the first one in the saved data.
+  std::vector<AccountPublicAddress> saved;
+  m_transfersSync.getSubscriptions(saved);
+  ASSERT_EQ(4, saved.size());
+  const crypto::PublicKey knownViewKey = saved.back().viewPublicKey;
+  ASSERT_NE(knownViewKey, saved.front().viewPublicKey);
+
+  BlockchainSynchronizer bsync2(m_node, m_currency.genesisBlockHash());
+  TransfersSyncronizer sync2(m_currency, m_logger, bsync2, m_node);
+  std::vector<ITransfersSubscription*> loaded;
+  for (size_t i = 0; i < m_accounts.size(); ++i) {
+    if (m_accounts[i].address.viewPublicKey == knownViewKey) {
+      loaded.push_back(&sync2.addSubscription(createSubscription(i)));
+    }
+  }
+
+  ASSERT_EQ(2, loaded.size());
+  ASSERT_NO_THROW(sync2.load(memstm));
+
+  EXPECT_EQ(m_transfersSync.getViewKeyKnownBlocks(knownViewKey),
+            sync2.getViewKeyKnownBlocks(knownViewKey));
+  EXPECT_TRUE(compareStates(sync2, m_transfersSync));
+  for (ITransfersSubscription* subscription : loaded) {
+    EXPECT_NE(0, subscription->getContainer().balance(ITransfersContainer::IncludeAll));
+  }
 }
 
 TEST_F(TransfersApi, sameTrackingKey) {

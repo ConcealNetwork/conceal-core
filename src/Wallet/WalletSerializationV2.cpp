@@ -200,8 +200,8 @@ WalletSerializerV2::WalletSerializerV2(
 {
 }
 
-void WalletSerializerV2::load(common::IInputStream& source, uint8_t version) {
-  cn::BinaryInputStreamSerializer s(source);
+void WalletSerializerV2::load(common::IInputStream& source, uint8_t version, uint64_t maxStringSize) {
+  cn::BinaryInputStreamSerializer s(source, maxStringSize);
 
   uint8_t saveLevelValue;
   s(saveLevelValue, "saveLevel");
@@ -441,7 +441,8 @@ void WalletSerializerV2::loadTransfersSynchronizer(cn::ISerializer& serializer) 
   serializer(transfersSynchronizerData, "transfersSynchronizer");
 
   std::stringstream stream(transfersSynchronizerData);
-  m_synchronizer.load(stream);
+  // The strings in this state are part of it, so its size is their limit.
+  m_synchronizer.load(stream, transfersSynchronizerData.size());
 }
 
 void WalletSerializerV2::saveTransfersSynchronizer(cn::ISerializer& serializer) {

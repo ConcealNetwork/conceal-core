@@ -1184,3 +1184,214 @@ conceal-wallet only. No consensus, P2P, daemon RPC, or wallet file change. conce
 - This entry.
 
 ---
+
+### DEC-0019: The wallet cache has its own 512 MiB limit, checked on save and load
+
+- Date: 2026-12-29
+- Status: Proposed for the next regular release, not a 6.8.1 hotfix. Not released.
+- Owners: Conceal contributors
+- Related work: [PR #373](https://github.com/concealnetwork/conceal-core/pull/373) by MoneroOcean, plus follow-up commits on the same branch. Not part of a roadmap slice. Related: [DEC-0020](#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop), [slice 5.06](slices/5.06/slice.md).
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`WalletGreen` stores its cache in the wallet file suffix. The suffix was written with no size limit, but read through `BinaryInputStreamSerializer`, which refuses arrays above 128 MiB. A wallet with a larger cache therefore rescanned on every restart, and `changePassword` failed on it.
+
+#### Decision
+
+- `readWalletCacheBytes` in `src/Wallet/WalletCacheReader.h` reads the wallet cache, and nothing else. `WALLET_CACHE_MAX_BYTES` = 512 MiB, counted before the on-disk encoding, which uses one or two bytes per cache byte.
+- The general serializer limit, which also covers P2P and RPC data, stays at 128 MiB. The on-disk format is unchanged.
+- **Strings inside the cache:** the decrypted cache is read with a higher string limit, because the synchronizer state is stored in it as one string. `BinaryInputStreamSerializer` takes an optional `maxStringSize`. `WalletGreen::loadWalletCache` passes the size of the decrypted cache, which is never above `WALLET_CACHE_MAX_BYTES`, and `WalletSerializerV2::loadTransfersSynchronizer` passes the size of the synchronizer state to `TransfersSyncronizer::load`. Every other caller keeps the 128 MiB default, including the legacy wallet formats. Arrays keep the default everywhere.
+- **Save:** a cache above the limit is not written. The wallet logs a warning and saves at `SAVE_KEYS_ONLY` instead, and a resync rebuilds the cache. If even that is too large, the suffix is left empty. The save does not throw.
+- **Load:** trailing bytes in the suffix are rejected, which is stricter than before. `WalletGreen::loadAndDecryptContainerData` checks that the suffix is at least as long as the IV before reading it. Every failure to decode the suffix throws `WalletCacheFormatError`: a missing IV, an invalid length or size, trailing bytes, a short read, or a bad varint. For the last two, the message includes the original stream error. `WalletGreen::load` logs the reason and rescans.
+- **Password change:** `WalletGreen::changePassword` works on any unreadable cache. When reading the old cache throws `WalletCacheFormatError`, it drops the cache instead of failing: the new file gets an empty suffix, the password changes, and the wallet logs a warning. A resync rebuilds the cache. The old password is still checked first, and the file is still replaced through `FileMappedVector::atomicUpdate`. Any other exception, such as running out of memory, still aborts the change and leaves the file as it was.
+
+#### Rationale
+
+The cache is a local file, so it can have a larger limit than data received from other nodes. Checking the same constant on save avoids writing a file that can never be loaded. A normal save writes the suffix exactly, so extra bytes mean a padded or damaged file, and a rescan is safer than trusting it. `SAVE_KEYS_ONLY` is an existing save level that the loader already accepts, and it keeps the caller's `extra` field.
+
+A string inside the cache cannot be larger than the cache, whose size is checked before anything is allocated. Using that size as the string limit therefore lets no string allocate more than the outer check already allows. Arrays are different: they are resized to their declared item count, and one item can take many bytes, so a higher item limit would not be bounded by the cache size.
+
+`SAVE_KEYS_AND_TRANSACTIONS` would keep the transaction history, but it is not used as a fallback because it leaves deposit records inconsistent after a rescan. In a test on 2026-12-29, balances, transactions, and transfers came back correctly, but:
+
+- `firstDepositId` was wrong on the transaction that created a deposit. The rescan finds a deposit that the wallet already has, and `WalletGreen::insertDeposit` returns a new ID for it.
+- If an unsent transaction came before the deposit, `creatingTransactionId` was wrong too, and `withdrawDeposit` failed once the deposit had matured. `WalletGreen::filterOutTransactions` drops such transactions on save and shifts the later ones, but the deposits keep the old index.
+
+`SAVE_KEYS_ONLY` saves no deposits, so the rescan rebuilds them correctly.
+
+#### Consequences
+
+- Loading a cache near the limit briefly holds about twice its size in memory: the encrypted copy and the decrypted copy.
+- After an oversized save, transaction details that a rescan cannot recover, such as the destination addresses of sent transfers, are lost. The same happened before, when the oversized cache was rejected on load. A safe intermediate level that keeps the history would first need correct deposit reconciliation after a rescan.
+
+#### Compatibility impact
+
+Wallet files stay readable in both directions. Binaries without this change, including 6.8.0, still rescan a cache above 128 MiB. No consensus, P2P, or RPC change.
+
+#### Evidence
+
+- `WalletCacheReader.*` and `WalletGreenCache.*` in `tests/UnitTests/`.
+- String limit inside the cache: `WalletGreenCache.SynchronizerStateAbove128MiBLoadsWithoutRescan`, `WalletGreenCache.InnerStringLargerThanCacheFallsBack`, `WalletGreenCache.SynchronizerLoadKeepsDefaultLimit`, `WalletCacheReader.RaisedStringLimitIsEnforced`, `WalletCacheReader.RaisedStringLimitDoesNotApplyToArrays`.
+- Password change with an unreadable cache: `WalletGreenCache.ChangePasswordDropsUnreadableCache`, `WalletGreenCache.ChangePasswordDropsCacheOneByteShort`, `WalletGreenCache.ChangePasswordDropsCacheShorterThanIv`, `WalletGreenCache.ChangePasswordDropsCacheWithBadVarint`, `WalletGreenCache.WrongOldPasswordIsRejectedWithUnreadableCache`.
+
+#### Open questions
+
+- Peak memory while loading a cache with a large synchronizer state has not been measured on its own. That state is copied more than once while it is read, so the peak may be above the figure under Consequences.
+- `SAVE_KEYS_AND_TRANSACTIONS` leaves deposit records inconsistent after a rescan; to be fixed in [slice 5.06](slices/5.06/slice.md) ([DEC-0020](#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop)) before it can serve as a fallback. This is older than PR #373 and affects an existing caller: `WalletGreen::createAddressList` with `reset`, which walletd exposes over RPC, saves at this level and reloads.
+- A normal `SAVE_ALL` has the same index problem, also older than PR #373: after `deleteAddress` drops a transaction that came before a deposit, the reloaded deposit has a wrong `creatingTransactionId` and cannot be withdrawn. No rescan follows, so nothing corrects it. To be fixed together with the item above, in [slice 5.06](slices/5.06/slice.md).
+
+#### Documentation impact
+
+- [progress-v9.md](progress-v9.md) — pointer to this entry.
+- [slices/5.06/slice.md](slices/5.06/slice.md) — deposit follow-up.
+- This entry. Last updated 2026-12-29 because PR #373 gave the wallet cache its own limit, a synchronizer state above 128 MiB inside the cache now loads, `SAVE_KEYS_AND_TRANSACTIONS` was evaluated and rejected as a save fallback, and `changePassword` now drops any unreadable cache instead of failing, including one that is truncated or shorter than its IV. Last updated later the same day because the deposit follow-up is slice 5.06.
+
+---
+
+### DEC-0020: Deposit records are reconciled by identity, not by index, after a rescan or a transaction drop
+
+- Date: 2026-12-29
+- Status: Accepted — implemented for [slice 5.06](slices/5.06/slice.md) (closed 2026-12-30). Follow-up after PR #373. Not released until shipped in a release build.
+- Owners: Conceal contributors
+- Related work: [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load), where the problem was found while evaluating a save fallback. Slice: [slices/5.06/slice.md](slices/5.06/slice.md).
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+`WalletGreen` links deposits and transactions by position: `Deposit::creatingTransactionId` is an index into the transaction list, and `WalletTransaction::firstDepositId` is an index into the deposit list. Two code paths leave these indexes wrong. Both are older than PR #373. Line numbers are from the PR #373 branch on 2026-12-29.
+
+- **Wrong `firstDepositId`.** A rescan calls `insertNewDeposit` for a deposit that the wallet already has (`src/Wallet/WalletGreen.cpp:3908`). `insertDeposit` takes the next free ID (`:3666`), the deposit index rejects the duplicate transaction hash (`:3667`, `src/Wallet/WalletIndices.h:112`), and the unused ID is returned anyway (`:3675`). It is then stored on the transaction (`:2423`), and walletd returns it over RPC (`src/PaymentGate/WalletService.cpp:1948`).
+- **Wrong `creatingTransactionId`.** On save, `filterOutTransactions` (`src/Wallet/WalletGreen.cpp:4757`) drops some transactions and renumbers the later ones and their transfers. The deposits are saved unchanged (`:846`) and keep the old index. `withdrawDeposit` looks up the address through that index (`:300`) and fails with "Invalid argument" when it is out of range. walletd's `getDeposit` uses the same index (`src/PaymentGate/WalletService.cpp:1009`).
+
+Affected paths:
+
+- `createAddressList` with `reset`, which saves at `SAVE_KEYS_AND_TRANSACTIONS` and reloads (`src/Wallet/WalletGreen.cpp:1726`). `firstDepositId` is wrong for every deposit found again by the rescan. `creatingTransactionId` is wrong if an unsent or deleted transaction came before the deposit. `exportWallet` at the same level gives the same result.
+- `SAVE_ALL` after `deleteAddress`, if a transaction of the deleted address came before the deposit. Only `creatingTransactionId` is wrong. No rescan follows, so nothing corrects it.
+
+Impact: no funds are lost, and the deposit balances stay correct. The withdrawal can be blocked and walletd can return wrong data until the wallet is reset. A reset saves only the keys, so the rescan rebuilds the deposits.
+
+#### Decision
+
+- When a rescan finds a deposit that the wallet already has, reuse its existing ID and refresh its `creatingTransactionId`.
+- When transactions are dropped on save, keep the `creatingTransactionId` and `spendingTransactionId` of the remaining deposits consistent with the new numbering in the serialized cache. The open wallet's deposit list is unchanged; dropped creating transactions are saved as `WALLET_INVALID_TRANSACTION_ID`.
+- Load-time repair of wallets already saved with wrong indexes is **not** included. Keys-only reset remains the recovery path for such a wallet.
+
+#### Rationale
+
+A transaction hash identifies a deposit in the wallet's own index and does not change when lists are renumbered, so it is a safer key than a position. The second point is needed on its own, because a `SAVE_ALL` cache is not followed by a rescan.
+
+#### Consequences
+
+- `SAVE_KEYS_AND_TRANSACTIONS` can be reconsidered as a save fallback in [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load); that fallback is not enabled by this decision alone.
+- Wallets saved before this fix with wrong indexes are not repaired on load; a keys-only reset remains the recovery path and loses details a rescan cannot recover, such as destination addresses of sent transfers.
+
+#### Compatibility impact
+
+None: no file format, consensus, P2P, or RPC field name or type change. walletd copies the same fields; values match a correct cache after upgrade.
+
+#### Evidence
+
+- Reproduced on 2026-12-29 with a temporary test that is not in the tree: `createAddressList` with `reset`, `exportWallet` at `SAVE_KEYS_AND_TRANSACTIONS`, and `SAVE_ALL` after `deleteAddress`. The follow-up PR should add regression tests for all three.
+- From code reading only: the values that walletd returns over RPC.
+- A `SAVE_KEYS_ONLY` export followed by a rescan rebuilt the deposit correctly after an unsent transaction. The same recovery after `deleteAddress` was not tested. Slice 5.06 did not test it either, so a keys-only reset after `deleteAddress` is still not verified as a recovery.
+- Regression tests for all three paths, added in [slice 5.06](slices/5.06/progress.md) on 2026-12-29: `WalletGreenDepositIdentity.*` in `tests/UnitTests/WalletGreenDepositIdentity.cpp`. They fail without the fix and pass with it.
+
+#### Open questions
+
+- Deferred: should loading repair wallets that were already saved with a wrong `creatingTransactionId`? Slice 5.06 left this out; no report of such a wallet in the wild.
+
+#### Documentation impact
+
+- [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load) links here.
+- [slices/5.06/slice.md](slices/5.06/slice.md), [slices/5.06/progress.md](slices/5.06/progress.md), [roadmap.md](roadmap.md).
+- This entry. Last updated 2026-12-29 because the deposit problem found during PR #373 is recorded for a separate fix. Last updated later the same day because that fix is roadmap slice 5.06. Last updated again the same day because slice 5.06 added regression tests, and to state that keys-only recovery after `deleteAddress` is still untested. Last updated 2026-12-30 because slice 5.06 closed and this decision is accepted.
+
+---
+
+### DEC-0021: Classic blockchain storage is repaired automatically at `SwappedVector` open
+
+- Date: 2026-12-29
+- Status: Accepted — implemented and slice [5.07](slices/5.07/slice.md) closed 2026-12-30. Owner verified truncated `blocks.dat` and truncated `blockindexes.dat` repair on Windows 10 Home (CI artifact 6.8.1 affbf707, 2026-12-30; [progress.md](slices/5.07/progress.md)). Missing-index and read-only audit on Windows were not run; owner accepted truncated cases for upstream.
+- Owners: Conceal contributors
+- Related work: [slice 5.07](slices/5.07/slice.md), [slice 5.1](roadmap.md) (MDBX migration reads the same classic files). Desktop embed: `conceal-desktop/src/CryptoNoteWrapper.cpp` constructs `cn::core` with explorer indexes and autosave both off (`false`, `false`), same pattern as walletd.
+- Supersedes: none
+- Superseded by: none
+
+#### Context
+
+Local chain data uses `blocks.dat` plus `blockindexes.dat` (`SwappedVector`). Damage at the tail, a truncated index, or a missing index either prevents startup or resets the visible chain to genesis while old bytes remain in `blocks.dat`. There is no backup of `blockindexes.dat`. Daemon `--enable-autosave` (default off) saves only `blockscache.dat` every 720 blocks (~daily under normal use); it does not snapshot the swapped files and does not prevent torn writes on sleep or power loss. Write-path durability stays out of scope for this slice.
+
+#### Decision
+
+- **When:** Recovery runs **automatically** at open when `load_existing` is true. **No CLI flag.** Guards: genesis is checked before any write; a file that cannot be opened read-write fails startup with both files unchanged; bytes after a valid index are never adopted without passing the record checks, and never past the cap when there is one (amended 2026-12-30, below); `load_existing == false` skips recovery.
+- **Where:** Implement repair in the shared **`SwappedVector` open/load path** (not classic-only code in `Blockchain::init` alone), so `conceal-daemon`, walletd, conceal-desktop's in-process node, `conceal-chain-audit`, and the classic reader on the MDBX port branch (`MigrationTool` via the same `SwappedVector::open`) all share one behavior.
+- **Record checks** (required for tail repair and index rebuild; no PoW or signature re-validation):
+  1. The record parses and consumes exactly its indexed size.
+  2. `previousBlockHash` matches the previous block.
+  3. Coinbase height matches the position.
+  4. Stored transactions match the block.
+- **Healthy startup:** If the O(1) checks pass — index entry count consistent with summed sizes and `blocks.dat` length, and the last record parses and links to its predecessor — **do nothing**. Scan backward from the tail only when that check fails.
+- **Tail disagreement:** Best-effort keep the longest valid prefix; drop inconsistent tail entries from the index; resync the rest over P2P. Do **not** overwrite bytes after the valid prefix.
+- **Mid-chain rebuild stop:** Keep the valid prefix and resync forward. Move the suffix aside (e.g. `blocks.dat.tail-<timestamp>`) so data is not lost if a check was wrong. Salvaging blocks past a mid-chain break remains out of scope.
+- **Damaged index file:** When rewriting `blockindexes.dat`, write via a temporary file and replace; rename the prior index to `blockindexes.dat.corrupt-<timestamp>` when one existed.
+- **Cache after repair:** Try `blockscache.dat.bkp` only if its recorded height and top block hash match the repaired chain; otherwise call `rebuildCache()`.
+- **Rolled-back blocks** (superseded on 2026-12-30 by the amendment below, except when the index has no usable count): A forward scan cannot distinguish rolled-back from current blocks; adopting the longest parsable prefix is acceptable because checkpoint checks and normal sync follow.
+- **`conceal-chain-audit`** (2026-12-30): amends **Where** above. The tool never writes to its data directory. For damaged storage it reports how many blocks a repair would keep, recover, and drop, and exits with status 2. There is no repair flag.
+- **Evidence (slice Done when):** All four checks passed on every record of a copied mainnet chain (owner, 2026-12-30). The real testnet chain was dropped from this item on 2026-12-30: the local copy is below the V9 height, so it holds no V9 blocks. Unit tests `BlockchainStorageRecoveryV9.V9BlocksSurviveMissingIndex` and `BlockchainStorageRecoveryV9.V9BlocksSurviveTruncatedIndex` cover V9 blocks instead.
+
+#### Amendment (2026-12-30): forward scan and cap
+
+**Finding.** `pop_back` only lowers the count in `blockindexes.dat`. After a rollback, the removed blocks and their old sizes stay in both files, and those blocks still pass all four record checks. A scan that stops only at the first failure would put them back.
+
+**Decision (Option A).**
+
+- When the index is present but short or wrong, keep the entries before the damage and scan `blocks.dat` forward from there under the four checks. Stop at the first failure or at the count in the index header (the cap). Bytes after the last kept block move to `blocks.dat.tail-<timestamp>`, even if they hold valid blocks.
+- The header count is **plausible** when `count <= size of blocks.dat / minimum stored block size`. The minimum is **60 bytes**, defined by `Blockchain::minimumStoredBlockSize` (`src/CryptoNoteCore/Blockchain.cpp:697`). The function serializes the smallest block that passes the checks, a coinbase with one input and every number in one byte, so it follows the format.
+- An implausible count is treated like a missing header: the scan starts at genesis and has no cap.
+- A scan without a cap logs a WARNING that blocks removed by an earlier rollback may be in use again, with the kept height.
+
+**Why A over B.** Option B was the forward scan without a cap, relying on checkpoints and sync to correct the result. Both options keep all blocks when only the index entries are damaged, but under B index damage after a rollback could quietly undo that rollback. After a reorganization the stale blocks fail the hash link instead, so a plain rollback is the case that matters. The header count is the only record of where the chain ended, and it can survive damage to the entries. The cost of A is that a wrong count which is still plausible is believed: too low, and valid blocks move to the tail file and are synced again; too high, and the scan can pass a rollback without the WARNING.
+
+#### Rationale
+
+Desktop users cannot pass daemon-style flags; automatic repair with strict pre-write guards matches the incident (corrupt or missing index, intact `blocks.dat`). Centralizing repair in `SwappedVector::open` keeps migration and audit tools aligned with the node. More frequent autosave would reduce cache staleness but would not fix torn `blocks.dat` / `blockindexes.dat` writes without fsync and atomic replacement (deferred).
+
+#### Consequences
+
+- `Blockchain::init` still orchestrates cache load after a consistent swapped store; cache policy follows the `.bkp` match rule above.
+- Implementation may add helpers called from `SwappedVector::open`; avoid embedding repair logic in consensus-heavy `Blockchain::init` beyond wiring.
+- Slice 5.07 adds unit tests and records manual recovery timing before close.
+
+#### Compatibility impact
+
+None on disk format, consensus, P2P, or RPC. A store repaired by a new binary must still open in a binary built before this change.
+
+#### Evidence
+
+- Six damage cases reproduced on 2026-12-29 ([slices/5.07/slice.md](slices/5.07/slice.md), [slices/5.07/progress.md](slices/5.07/progress.md)).
+- `conceal-desktop/src/CryptoNoteWrapper.cpp`: in-process `m_core(..., false, false)` (py-indexer read, conceal-desktop index current at documentation time).
+
+#### Open questions
+
+- Which release ships slice 5.07?
+- Answered 2026-12-30: an index that is present but wrong triggers the forward scan, with the cap. See the amendment above.
+- Answered 2026-12-30: `conceal-chain-audit` never repairs its input directory.
+
+#### Implementation notes (2026-12-30)
+
+Code and tests are in place; slice closed 2026-12-30 after owner mainnet validation and 32 recovery unit tests (including two V9-era cases). Details the decision did not state:
+
+- If no indexed record survives, `blocks.dat` is scanned from the start. The cap still applies when the header count is plausible.
+- If the first record is damaged or has another genesis, startup fails and both files are unchanged.
+- Bytes after the kept prefix are always copied to `blocks.dat.tail-<timestamp>` before `blocks.dat` is shortened, for tail damage as well as for a mid-chain stop. This needs free disk space for the copy.
+- For the audit tool, `Blockchain::setStorageReadOnly` refuses damaged or empty storage, rollback, and `rebuildBlocks`. The tool also skips `core.deinit`, which saves the pool and the caches, so a rebuilt cache is not kept between runs. It still needs read and write permission on both files.
+- A `.bkp` cache is also refused when the shared `transactionsmap.dat` or `spentkeys.dat` describe another top block.
+
+#### Documentation impact
+
+- [slices/5.07/slice.md](slices/5.07/slice.md), [slices/5.07/progress.md](slices/5.07/progress.md), [roadmap.md](roadmap.md).
+- This entry. Last updated 2026-12-30 because the owner chose the forward scan with a cap (Option A) and a read-only `conceal-chain-audit`.
+
+---

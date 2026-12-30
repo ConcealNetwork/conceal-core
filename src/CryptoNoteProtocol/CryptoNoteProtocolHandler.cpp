@@ -2,7 +2,7 @@
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
 // Copyright (c) 2018-2019 The TurtleCoin developers
 // Copyright (c) 2016-2020 The Karbo developers
-// Copyright (c) 2018-2026 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -87,9 +87,13 @@ size_t CryptoNoteProtocolHandler::getPeerCount() const
 void CryptoNoteProtocolHandler::set_p2p_endpoint(IP2pEndpoint *p2p)
 {
   if (p2p)
+  {
     m_p2p = p2p;
+  }
   else
+  {
     m_p2p = &m_p2p_stub;
+  }
 }
 
 void CryptoNoteProtocolHandler::onConnectionOpened(CryptoNoteConnectionContext &context)
@@ -700,11 +704,13 @@ int CryptoNoteProtocolHandler::processObjects(CryptoNoteConnectionContext& conte
       logger(DEBUGGING) << context << "Block verification failed, dropping connection";
       context.m_state = CryptoNoteConnectionContext::stateShutdown;
       return 1;
-    } else if (bvc.m_marked_as_orphaned) {
+    }
+    if (bvc.m_marked_as_orphaned) {
       logger(logging::INFO) << context << "Block received at sync phase was marked as orphaned, dropping connection";
       context.m_state = CryptoNoteConnectionContext::stateShutdown;
       return 1;
-    } else if (bvc.m_already_exists) {
+    }
+    if (bvc.m_already_exists) {
       logger(DEBUGGING) << context << "Block already exists, switching to idle state";
       context.m_state = CryptoNoteConnectionContext::stateIdle;
       context.m_neededObjects.clear();
@@ -934,12 +940,9 @@ int CryptoNoteProtocolHandler::handle_notify_missing_txs(int command, NOTIFY_MIS
     context.m_state = CryptoNoteConnectionContext::stateShutdown;
     return 1;
   }
-  else
+  for (auto& tx : txs)
   {
-    for (auto &tx : txs)
-    {
-      req.txs.push_back(asString(toBinaryArray(tx)));
-    }
+    req.txs.push_back(asString(toBinaryArray(tx)));
   }
 
   logger(logging::DEBUGGING) << "--> NOTIFY_RESPONSE_MISSING_TXS: "

@@ -1,7 +1,7 @@
 // Copyright (c) 2011-2017 The Cryptonote developers
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -447,18 +447,20 @@ std::error_code createTransfers(
 	    
 		  for (const auto& key : out.keys) {
         std::unordered_set<crypto::Hash>::iterator it = transactions_hash_seen.find(txHash);
-        if (it == transactions_hash_seen.end()) {
-          std::unordered_set<crypto::PublicKey>::iterator key_it = public_keys_seen.find(key);
-          if (key_it != public_keys_seen.end()) {
-			 // m_logger(ERROR, BRIGHT_RED) << "Failed to process transaction " << common::podToHex(txHash) << ": duplicate multisignature output key is found";
-            return std::error_code();
-          }
-          if (std::find(temp_keys.begin(), temp_keys.end(), key) != temp_keys.end()) {
-          //  m_logger(ERROR, BRIGHT_RED) << "Failed to process transaction " << common::podToHex(txHash) << ": the same multisignature output key is present more than once";
-            return std::error_code();
-          }
-          temp_keys.push_back(key);
+        if (it != transactions_hash_seen.end()) {
+          continue;
         }
+
+        std::unordered_set<crypto::PublicKey>::iterator key_it = public_keys_seen.find(key);
+        if (key_it != public_keys_seen.end()) {
+          // m_logger(ERROR, BRIGHT_RED) << "Failed to process transaction " << common::podToHex(txHash) << ": duplicate multisignature output key is found";
+          return std::error_code();
+        }
+        if (std::find(temp_keys.begin(), temp_keys.end(), key) != temp_keys.end()) {
+        //  m_logger(ERROR, BRIGHT_RED) << "Failed to process transaction " << common::podToHex(txHash) << ": the same multisignature output key is present more than once";
+          return std::error_code();
+        }
+        temp_keys.push_back(key);
       }
       info.amount = amount;
       info.requiredSignatures = out.requiredSignatureCount;

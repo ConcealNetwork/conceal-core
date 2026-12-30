@@ -1,4 +1,5 @@
 // Copyright (c) 2012-2016, The CryptoNote developers, The Bytecoin developers
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // This file is part of Bytecoin.
 //
@@ -27,6 +28,29 @@
 #include <unistd.h>
 
 namespace platform_system {
+
+namespace {
+
+// Arms epoll for the operations that still wait. One that was woken or interrupted is already
+// queued to resume, so its direction stays off.
+bool armWaitingOperations(int epoll, int connection, ContextPair& contextPair) {
+  epoll_event connectionEvent;
+  connectionEvent.events = EPOLLONESHOT;
+  connectionEvent.data.ptr = nullptr;
+  if (contextPair.readContext != nullptr && contextPair.readContext->isWaiting()) {
+    connectionEvent.events |= EPOLLIN;
+    connectionEvent.data.ptr = &contextPair;
+  }
+
+  if (contextPair.writeContext != nullptr && contextPair.writeContext->isWaiting()) {
+    connectionEvent.events |= EPOLLOUT;
+    connectionEvent.data.ptr = &contextPair;
+  }
+
+  return epoll_ctl(epoll, EPOLL_CTL_MOD, connection, &connectionEvent) != -1;
+}
+
+} // namespace
 
 TcpConnection::TcpConnection() : dispatcher(nullptr) {
 }
@@ -78,81 +102,61 @@ size_t TcpConnection::read(uint8_t* data, size_t size) {
     throw InterruptedException();
   }
 
-  std::string message;
   ssize_t transferred = ::recv(connection, (void *)data, size, 0);
-  if (transferred == -1) {
-    if (errno != EAGAIN) {
-      message = "recv failed, " + lastErrorMessage();
-    } else {
-      epoll_event connectionEvent;
-      OperationContext operationContext;
-      operationContext.interrupted = false;
-      operationContext.context = dispatcher->getCurrentContext();
-      contextPair.readContext = &operationContext;
-      connectionEvent.data.ptr = &contextPair;
+  if (transferred != -1) {
+    assert(transferred <= static_cast<ssize_t>(size));
+    return transferred;
+  }
 
-      if(contextPair.writeContext != nullptr) {
-        connectionEvent.events = EPOLLIN | EPOLLOUT | EPOLLONESHOT;
-      } else {
-        connectionEvent.events = EPOLLIN | EPOLLONESHOT;
-      }
+  if (errno != EAGAIN) {
+    throw std::runtime_error("TcpConnection::read, recv failed, " + lastErrorMessage());
+  }
 
-      if (epoll_ctl(dispatcher->getEpoll(), EPOLL_CTL_MOD, connection, &connectionEvent) == -1) {
-        message = "epoll_ctl failed, " + lastErrorMessage();
-      } else {
-        dispatcher->getCurrentContext()->interruptProcedure = [&]() {
-            assert(dispatcher != nullptr);
-            assert(contextPair.readContext != nullptr);
-            epoll_event connectionEvent;
-            connectionEvent.events = 0;
-            connectionEvent.data.ptr = nullptr;
+  OperationContext operationContext;
+  operationContext.interrupted = false;
+  operationContext.context = dispatcher->getCurrentContext();
+  contextPair.readContext = &operationContext;
+  if (!armWaitingOperations(dispatcher->getEpoll(), connection, contextPair)) {
+    const std::string message = "epoll_ctl failed, " + lastErrorMessage();
+    contextPair.readContext = nullptr;
+    throw std::runtime_error("TcpConnection::read, " + message);
+  }
 
-            if (epoll_ctl(dispatcher->getEpoll(), EPOLL_CTL_MOD, connection, &connectionEvent) == -1) {
-              throw std::runtime_error("TcpConnection::stop, epoll_ctl failed, " + lastErrorMessage());
-            }
-
-            contextPair.readContext->interrupted = true;
-            dispatcher->pushContext(contextPair.readContext->context);
-        };
-
-        dispatcher->dispatch();
-        dispatcher->getCurrentContext()->interruptProcedure = nullptr;
-        assert(dispatcher != nullptr);
-        assert(operationContext.context == dispatcher->getCurrentContext());
-        assert(contextPair.readContext == &operationContext);
-
-        if (operationContext.interrupted) {
-          contextPair.readContext = nullptr;
-          throw InterruptedException();
-        }
-
-        contextPair.readContext = nullptr;
-        if(contextPair.writeContext != nullptr) { //write is presented, rearm
-          epoll_event connectionEvent;
-          connectionEvent.events = EPOLLOUT | EPOLLONESHOT;
-          connectionEvent.data.ptr = &contextPair;
-
-          if (epoll_ctl(dispatcher->getEpoll(), EPOLL_CTL_MOD, connection, &connectionEvent) == -1) {
-            message = "epoll_ctl failed, " + lastErrorMessage();
-            throw std::runtime_error("TcpConnection::read");
-          }
-        }
-
-        if((operationContext.events & (EPOLLERR | EPOLLHUP)) != 0) {
-          throw std::runtime_error("TcpConnection::read");
-        }
-
-        ssize_t transferred = ::recv(connection, (void *)data, size, 0);
-        if (transferred == -1) {
-          message = "recv failed, " + lastErrorMessage();
-        } else {
-          assert(transferred <= static_cast<ssize_t>(size));
-          return transferred;
-        }
-      }
+  dispatcher->getCurrentContext()->interruptProcedure = [&]() {
+    assert(dispatcher != nullptr);
+    assert(contextPair.readContext != nullptr);
+    contextPair.readContext->interrupted = true;
+    if (!armWaitingOperations(dispatcher->getEpoll(), connection, contextPair)) {
+      throw std::runtime_error("TcpConnection::stop, epoll_ctl failed, " + lastErrorMessage());
     }
 
-    throw std::runtime_error("TcpConnection::read, "+ message);
+    dispatcher->pushContext(contextPair.readContext->context);
+  };
+
+  dispatcher->dispatch();
+  dispatcher->getCurrentContext()->interruptProcedure = nullptr;
+  assert(dispatcher != nullptr);
+  assert(operationContext.context == dispatcher->getCurrentContext());
+  assert(contextPair.readContext == &operationContext);
+  contextPair.readContext = nullptr;
+
+  if (operationContext.interrupted) {
+    throw InterruptedException();
+  }
+
+  // A write is waiting too, so arm epoll for it again.
+  if (contextPair.writeContext != nullptr &&
+      !armWaitingOperations(dispatcher->getEpoll(), connection, contextPair)) {
+    throw std::runtime_error("TcpConnection::read");
+  }
+
+  if ((operationContext.events & (EPOLLERR | EPOLLHUP)) != 0) {
+    throw std::runtime_error("TcpConnection::read");
+  }
+
+  transferred = ::recv(connection, (void*)data, size, 0);
+  if (transferred == -1) {
+    throw std::runtime_error("TcpConnection::read, recv failed, " + lastErrorMessage());
   }
 
   assert(transferred <= static_cast<ssize_t>(size));
@@ -180,34 +184,22 @@ std::size_t TcpConnection::write(const uint8_t* data, size_t size) {
     if (errno != EAGAIN) {
       message = "send failed, " + lastErrorMessage();
     } else {
-      epoll_event connectionEvent;
       OperationContext operationContext;
       operationContext.interrupted = false;
       operationContext.context = dispatcher->getCurrentContext();
       contextPair.writeContext = &operationContext;
-      connectionEvent.data.ptr = &contextPair;
-
-      if(contextPair.readContext != nullptr) {
-        connectionEvent.events = EPOLLIN | EPOLLOUT | EPOLLONESHOT;
-      } else {
-        connectionEvent.events = EPOLLOUT | EPOLLONESHOT;
-      }
-
-      if (epoll_ctl(dispatcher->getEpoll(), EPOLL_CTL_MOD, connection, &connectionEvent) == -1) {
+      if (!armWaitingOperations(dispatcher->getEpoll(), connection, contextPair)) {
         message = "epoll_ctl failed, " + lastErrorMessage();
+        contextPair.writeContext = nullptr;
       } else {
         dispatcher->getCurrentContext()->interruptProcedure = [&]() {
             assert(dispatcher != nullptr);
             assert(contextPair.writeContext != nullptr);
-            epoll_event connectionEvent;
-            connectionEvent.events = 0;
-            connectionEvent.data.ptr = nullptr;
-
-            if (epoll_ctl(dispatcher->getEpoll(), EPOLL_CTL_MOD, connection, &connectionEvent) == -1) {
+            contextPair.writeContext->interrupted = true;
+            if (!armWaitingOperations(dispatcher->getEpoll(), connection, contextPair)) {
               throw std::runtime_error("TcpConnection::stop, epoll_ctl failed, " + lastErrorMessage());
             }
 
-            contextPair.writeContext->interrupted = true;
             dispatcher->pushContext(contextPair.writeContext->context);
         };
 
@@ -224,11 +216,7 @@ std::size_t TcpConnection::write(const uint8_t* data, size_t size) {
 
         contextPair.writeContext = nullptr;
         if(contextPair.readContext != nullptr) { //read is presented, rearm
-          epoll_event connectionEvent;
-          connectionEvent.events = EPOLLIN | EPOLLONESHOT;
-          connectionEvent.data.ptr = &contextPair;
-
-          if (epoll_ctl(dispatcher->getEpoll(), EPOLL_CTL_MOD, connection, &connectionEvent) == -1) {
+          if (!armWaitingOperations(dispatcher->getEpoll(), connection, contextPair)) {
             message = "epoll_ctl failed, " + lastErrorMessage();
             throw std::runtime_error("TcpConnection::write, " + message);
           }

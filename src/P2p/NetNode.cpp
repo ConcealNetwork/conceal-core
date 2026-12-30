@@ -2,7 +2,7 @@
 // Copyright (c) 2017-2018 The Circle Foundation & Conceal Devs
 // Copyright (c) 2018-2019 The TurtleCoin developers
 // Copyright (c) 2016-2020 The Karbo developers
-// Copyright (c) 2018-2023 Conceal Network & Conceal Devs
+// Copyright (c) 2018-2027 Conceal Network & Conceal Devs
 //
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -1743,12 +1743,10 @@ namespace cn
           }
           const bool handshakePending =
             ctx.m_isIncoming && ctx.m_state == CryptoNoteConnectionContext::stateBeforeHandshake;
-          if (handshakePending) {
-            if (ctx.connectedDuration(now) > m_handshakeTimeoutMs) {
-              logger(DEBUGGING) << ctx << "handshake timed out, stopping connection";
-              safeInterrupt(ctx);
-            }
-          } else if (ctx.readIdleDuration(now) > m_readIdleTimeoutMs) {
+          if (handshakePending && ctx.connectedDuration(now) > m_handshakeTimeoutMs) {
+            logger(DEBUGGING) << ctx << "handshake timed out, stopping connection";
+            safeInterrupt(ctx);
+          } else if (!handshakePending && ctx.readIdleDuration(now) > m_readIdleTimeoutMs) {
             logger(DEBUGGING) << ctx << "read idle timed out, stopping connection";
             safeInterrupt(ctx);
           }

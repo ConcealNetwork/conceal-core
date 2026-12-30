@@ -49,6 +49,9 @@ public:
   virtual void save(std::ostream& os) override;
   virtual void load(std::istream& in) override;
 
+  // Same as load(in), which keeps the default string limit, but accepts strings up to maxStringSize.
+  void load(std::istream& in, uint64_t maxStringSize);
+
 private:
   logging::LoggerRef m_logger;
 

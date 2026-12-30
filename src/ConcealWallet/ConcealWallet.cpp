@@ -65,6 +65,17 @@ using common::JsonValue;
 
 namespace {
 
+/* Block height of the deposit's creating transaction. A deposit of a deleted address has no
+   creating transaction in the list (slice 5.06), so its own height is used instead. */
+uint32_t depositCreationHeight(const cn::IWallet &wallet, const cn::Deposit &deposit)
+{
+  if (deposit.creatingTransactionId < wallet.getTransactionCount())
+  {
+    return wallet.getTransaction(deposit.creatingTransactionId).blockHeight;
+  }
+  return static_cast<uint32_t>(deposit.height);
+}
+
 inline std::string interpret_rpc_response(bool ok, const std::string& status) {
   std::string err;
   if (ok) {
@@ -1605,8 +1616,8 @@ bool conceal_wallet::save_all_txs_to_file(const std::vector<std::string> &args)
       Deposit deposit = m_wallet->getDeposit(id);
       cn::WalletTransaction txInfo;
 
-      /* get deposit info and use its transaction in the chain */
-      txInfo = m_wallet->getTransaction(deposit.creatingTransactionId);
+      /* only the creation height of the deposit is listed */
+      txInfo.blockHeight = depositCreationHeight(*m_wallet, deposit);
 
       /* grab deposit info */
       std::string formatted_item_d = m_chelper.list_deposit_item(txInfo, deposit, listed_deposit, id, m_currency);
@@ -1643,9 +1654,7 @@ bool conceal_wallet::list_deposits(const std::vector<std::string> &)
   {
     /* get deposit info from id and store it to deposit */
     Deposit deposit = m_wallet->getDeposit(id);
-    cn::WalletTransaction txInfo = m_wallet->getTransaction(deposit.creatingTransactionId);
-
-    logger(INFO) << m_chelper.get_deposit_info(deposit, id, m_currency, txInfo.blockHeight);
+    logger(INFO) << m_chelper.get_deposit_info(deposit, id, m_currency, depositCreationHeight(*m_wallet, deposit));
   }
 
   return true;
@@ -1778,9 +1787,7 @@ bool conceal_wallet::deposit_info(const std::vector<std::string> &args)
     logger(ERROR, BRIGHT_RED) << "Error: " << e.what();
     return false;
   }
-  cn::WalletTransaction txInfo = m_wallet->getTransaction(deposit.creatingTransactionId);
-
-  logger(INFO) << m_chelper.get_full_deposit_info(deposit, deposit_id, m_currency, txInfo.blockHeight);
+  logger(INFO) << m_chelper.get_full_deposit_info(deposit, deposit_id, m_currency, depositCreationHeight(*m_wallet, deposit));
 
   return true;
 }
