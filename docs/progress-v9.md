@@ -384,3 +384,33 @@ Automatic repair of classic `blocks.dat` / `blockindexes.dat` at `SwappedVector`
 ### Next
 
 - Windows missing-index and read-only cases on CI artifact, then upstream merge.
+
+## 2026-12-30 — Prepare 6.8.1 (classic storage repair patch)
+
+Patch release after slice 5.07. `VERSION_BUILD_NO` stays `Bandua` (CMake codename unchanged from 6.8.0).
+
+### Version catalog (6.8.0 → 6.8.1)
+
+| Path | Change |
+| --- | --- |
+| `CMakeLists.txt` | `set(VERSION "6.8.1")` — source of truth for binaries and CI packaging |
+| `src/version.h.in` | (generated) `PROJECT_VERSION` from CMake |
+| `SECURITY.md` | Supported Versions: add `6.8.1` row; keep `6.8.0` supported |
+| `package/arch/PKGBUILD` | `pkgver=6.8.1` |
+| `package/arch/README.md` | Example `pkgver`, tag, and commit messages |
+| `package/deb/changelog` | New top entry `conceal-core (6.8.1-1)`; prior `6.8.0-1` kept |
+| `docs/packaging.md` | Version examples in tables and PPA notes |
+| `docs/README.md` | RPC doc version string |
+| `docs/rpc/openapi/*.yaml` | 20 files: `info.version` |
+| `docs/rpc/*.html` | 20 files: Redoc embedded `version` (must match YAML) |
+
+Not bumped (historical / unrelated): slice progress notes that cite a `6.8.0` test binary, `docs/progress-v9.md` section “Prepare 6.8.0”, `DECISIONS.md` wallet-cache sentence referencing 6.8.0. CI workflows read `VERSION` from `CMakeLists.txt` at build time.
+
+### Checks
+
+- Rebuild and confirm `conceal-daemon --version` shows `6.8.1` after reconfigure.
+- Tag `6.8.1` or `v6.8.1` must match CMake `VERSION` for packaging revision `1` ([packaging.md](packaging.md)).
+
+### Next
+
+- Commit version bump, tag when ready, push and run release packaging workflows.
