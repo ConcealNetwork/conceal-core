@@ -1190,7 +1190,7 @@ conceal-wallet only. No consensus, P2P, daemon RPC, or wallet file change. conce
 - Date: 2026-12-29
 - Status: Proposed for the next regular release, not a 6.8.1 hotfix. Not released.
 - Owners: Conceal contributors
-- Related work: [PR #373](https://github.com/concealnetwork/conceal-core/pull/373) by MoneroOcean, plus follow-up commits on the same branch. Not part of a roadmap slice. Related: [DEC-0020](#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop).
+- Related work: [PR #373](https://github.com/concealnetwork/conceal-core/pull/373) by MoneroOcean, plus follow-up commits on the same branch. Not part of a roadmap slice. Related: [DEC-0020](#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop), [slice 5.06](slices/5.06/slice.md).
 - Supersedes: none
 - Superseded by: none
 
@@ -1238,22 +1238,23 @@ Wallet files stay readable in both directions. Binaries without this change, inc
 #### Open questions
 
 - Peak memory while loading a cache with a large synchronizer state has not been measured on its own. That state is copied more than once while it is read, so the peak may be above the figure under Consequences.
-- `SAVE_KEYS_AND_TRANSACTIONS` leaves deposit records inconsistent after a rescan; to be fixed separately before it can serve as a fallback. This is older than PR #373 and affects an existing caller: `WalletGreen::createAddressList` with `reset`, which walletd exposes over RPC, saves at this level and reloads.
-- A normal `SAVE_ALL` has the same index problem, also older than PR #373: after `deleteAddress` drops a transaction that came before a deposit, the reloaded deposit has a wrong `creatingTransactionId` and cannot be withdrawn. No rescan follows, so nothing corrects it. To be fixed together with the item above.
+- `SAVE_KEYS_AND_TRANSACTIONS` leaves deposit records inconsistent after a rescan; to be fixed in [slice 5.06](slices/5.06/slice.md) ([DEC-0020](#dec-0020-deposit-records-are-reconciled-by-identity-not-by-index-after-a-rescan-or-a-transaction-drop)) before it can serve as a fallback. This is older than PR #373 and affects an existing caller: `WalletGreen::createAddressList` with `reset`, which walletd exposes over RPC, saves at this level and reloads.
+- A normal `SAVE_ALL` has the same index problem, also older than PR #373: after `deleteAddress` drops a transaction that came before a deposit, the reloaded deposit has a wrong `creatingTransactionId` and cannot be withdrawn. No rescan follows, so nothing corrects it. To be fixed together with the item above, in [slice 5.06](slices/5.06/slice.md).
 
 #### Documentation impact
 
 - [progress-v9.md](progress-v9.md) — pointer to this entry.
-- This entry. Last updated 2026-12-29 because PR #373 gave the wallet cache its own limit, a synchronizer state above 128 MiB inside the cache now loads, `SAVE_KEYS_AND_TRANSACTIONS` was evaluated and rejected as a save fallback, and `changePassword` now drops any unreadable cache instead of failing, including one that is truncated or shorter than its IV.
+- [slices/5.06/slice.md](slices/5.06/slice.md) — deposit follow-up.
+- This entry. Last updated 2026-12-29 because PR #373 gave the wallet cache its own limit, a synchronizer state above 128 MiB inside the cache now loads, `SAVE_KEYS_AND_TRANSACTIONS` was evaluated and rejected as a save fallback, and `changePassword` now drops any unreadable cache instead of failing, including one that is truncated or shorter than its IV. Last updated later the same day because the deposit follow-up is slice 5.06.
 
 ---
 
 ### DEC-0020: Deposit records are reconciled by identity, not by index, after a rescan or a transaction drop
 
 - Date: 2026-12-29
-- Status: Proposed. Follow-up PR on a separate branch after PR #373. Not part of a roadmap slice. Not decided, not released.
+- Status: Proposed. Roadmap [slice 5.06](slices/5.06/slice.md). Follow-up after PR #373. Not decided, not released.
 - Owners: Conceal contributors
-- Related work: [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load), where the problem was found while evaluating a save fallback.
+- Related work: [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load), where the problem was found while evaluating a save fallback. Slice: [slices/5.06/slice.md](slices/5.06/slice.md).
 - Supersedes: none
 - Superseded by: none
 
@@ -1284,7 +1285,7 @@ A transaction hash identifies a deposit in the wallet's own index and does not c
 
 #### Consequences
 
-- Once this is fixed, `SAVE_KEYS_AND_TRANSACTIONS` can be reconsidered as a save fallback in [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
+- Once this is fixed in [slice 5.06](slices/5.06/slice.md), `SAVE_KEYS_AND_TRANSACTIONS` can be reconsidered as a save fallback in [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load).
 - Until then, a wallet with a blocked withdrawal needs a reset, which loses the details that a rescan cannot recover, such as the destination addresses of sent transfers.
 
 #### Compatibility impact
@@ -1304,6 +1305,7 @@ None expected: the proposed direction changes no file format, consensus, P2P, or
 #### Documentation impact
 
 - [DEC-0019](#dec-0019-the-wallet-cache-has-its-own-512-mib-limit-checked-on-save-and-load) links here.
-- This entry. Last updated 2026-12-29 because the deposit problem found during PR #373 is recorded for a separate fix.
+- [slices/5.06/slice.md](slices/5.06/slice.md), [slices/5.06/progress.md](slices/5.06/progress.md), [roadmap.md](roadmap.md).
+- This entry. Last updated 2026-12-29 because the deposit problem found during PR #373 is recorded for a separate fix. Last updated later the same day because that fix is roadmap slice 5.06.
 
 ---
