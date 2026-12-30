@@ -1,7 +1,7 @@
 # Slice 5.07 — Recover corrupt local blockchain storage
 
-- **Status:** done 2026-12-30. Opened 2026-12-29. Windows missing-index and read-only cases pending (owner run on the CI Windows artifact); upstream contribution waits for that run.
-- **Last updated:** 2026-12-30, because the slice closed in the roadmap and [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open) is accepted with Windows verification noted as gating upstream ([progress.md](progress.md)). Earlier the same day: V9-era unit tests replaced the copied-testnet Done-when item; owner mainnet validation; Chaingen temp-dir cleanup.
+- **Status:** done 2026-12-30. Opened 2026-12-29. Upstream gate: owner verified truncated `blocks.dat` and truncated `blockindexes.dat` on Windows 10 Home with CI artifact 6.8.1 affbf707 ([progress.md](progress.md)).
+- **Last updated:** 2026-12-30, because Windows truncated-file repair was verified on the CI artifact ([progress.md](progress.md)). Earlier the same day: slice closed in the roadmap; [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open) accepted; V9-era unit tests; owner mainnet validation; Chaingen temp-dir cleanup.
 - **Fork:** no. Recovery only reads and repairs the local `SwappedVector` files at startup. Block validity, consensus, P2P, and RPC are unchanged, and blocks dropped by recovery come back through the normal sync path.
 - **Decision:** [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open) (accepted). Policy detail: [Decisions](#decisions) below.
 
@@ -173,7 +173,7 @@ copied from a testnet chain. The storage code in that build matches `4c3141e6`.
    - Missing and truncated index on a chain with V9-era blocks (height-only upgrade, major version 8): all blocks are kept.
 4. Run `UnitTests` and `CoreTests`.
 5. Repeat the manual cases above on a copy of a real chain, and record the time taken by the index rebuild and `rebuildCache`.
-6. TODO (upstream gate, not slice gate): repeat the missing-index and read-only cases on Windows on the CI Windows artifact before upstream contribution.
+6. Upstream gate (owner 2026-12-30): truncated `blocks.dat` and truncated `blockindexes.dat` on Windows 10 Home, CI artifact 6.8.1 affbf707 — done ([progress.md](progress.md)). Missing-index and read-only `conceal-chain-audit` on Windows: not run; owner accepted truncated cases for upstream.
 
 ```text
 cmake -S . -B build -DBUILD_TESTS=ON
@@ -233,7 +233,7 @@ Owner decisions (2026-12-29) — full text: [DEC-0021](../../DECISIONS.md#dec-00
 - [x] The file format is unchanged, and a recovered store opens in a daemon built before this change.
 - [x] The four record checks accept every record on a copied **mainnet** chain (owner manual run, 2026-12-30; [progress.md](progress.md)).
 - [x] The four record checks accept **V9-era blocks** (height-only upgrade, major version 8): unit tests `BlockchainStorageRecoveryV9.V9BlocksSurviveMissingIndex` and `BlockchainStorageRecoveryV9.V9BlocksSurviveTruncatedIndex`. Replaces the copied-testnet item (owner, 2026-12-30; [progress.md](progress.md)).
-- [ ] **Upstream gate:** the missing-index, truncated-index, and read-only cases pass in a manual run on **Windows** (pending; does not block slice close).
+- [x] **Upstream gate:** truncated `blocks.dat` and truncated `blockindexes.dat` on **Windows** (owner 2026-12-30, CI artifact 6.8.1 affbf707; [progress.md](progress.md)). Missing-index and read-only audit on Windows: deferred by owner.
 - [x] **Lint and format:** clang-format and clang-tidy are clean on every new and changed line in this slice (run on touched files only for tidy).
 - [x] `UnitTests` and `CoreTests` results and the manual mainnet recovery run are recorded in [progress.md](progress.md).
 - [x] The roadmap Status row is ticked.

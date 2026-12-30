@@ -280,3 +280,20 @@ Checks:
 Live result: owner mainnet validation table in the entry **Manual mainnet validation (owner)** above.
 
 Next: upstream contribution after Windows verification on the CI Windows artifact.
+
+## 2026-12-30 — Windows manual run (upstream gate, owner)
+
+Environment: Windows 10 Home. GitHub Actions Windows artifact, `conceal-daemon` **6.8.1 affbf707**.
+Isolated data dir (copy of mainnet `%APPDATA%\conceal`; live folder not used). Tip before damage:
+**2225005** blocks after a full sync on the copy.
+
+| Case | Damage | Outcome |
+| --- | --- | --- |
+| Truncated `blocks.dat` | Last 50 bytes removed | WARNING: `blocks.dat` shorter than index expects; tail moved to `blocks.dat.tail-*`; `blockindexes.dat.corrupt-*`; dropped 1 incomplete at height 2225004; **kept 2225004** records; cache rebuild; node started and resynced |
+| Truncated `blockindexes.dat` | Last 6 bytes removed | WARNING: recovered 2 records past the index; `blockindexes.dat.corrupt-*`; dropped 2 incomplete index entries; **kept 2225005** records; node started (`loading block index`) |
+
+Checks: owner visual review of startup logs; sync allowed to continue after repair.
+
+Live result: both cases match [DEC-0021](../../DECISIONS.md#dec-0021-classic-blockchain-storage-is-repaired-automatically-at-swappedvector-open) automatic repair at open on Windows. Missing-index and read-only `conceal-chain-audit` cases were not re-run on Windows (owner: truncated cases sufficient for upstream).
+
+Next: open upstream PR with storage-repair commits.

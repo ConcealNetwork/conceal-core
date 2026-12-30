@@ -1313,7 +1313,7 @@ None: no file format, consensus, P2P, or RPC field name or type change. walletd 
 ### DEC-0021: Classic blockchain storage is repaired automatically at `SwappedVector` open
 
 - Date: 2026-12-29
-- Status: Accepted — implemented and slice [5.07](slices/5.07/slice.md) closed 2026-12-30. Windows missing-index and read-only verification is pending before upstream contribution; it does not block acceptance of this decision.
+- Status: Accepted — implemented and slice [5.07](slices/5.07/slice.md) closed 2026-12-30. Owner verified truncated `blocks.dat` and truncated `blockindexes.dat` repair on Windows 10 Home (CI artifact 6.8.1 affbf707, 2026-12-30; [progress.md](slices/5.07/progress.md)). Missing-index and read-only audit on Windows were not run; owner accepted truncated cases for upstream.
 - Owners: Conceal contributors
 - Related work: [slice 5.07](slices/5.07/slice.md), [slice 5.1](roadmap.md) (MDBX migration reads the same classic files). Desktop embed: `conceal-desktop/src/CryptoNoteWrapper.cpp` constructs `cn::core` with explorer indexes and autosave both off (`false`, `false`), same pattern as walletd.
 - Supersedes: none

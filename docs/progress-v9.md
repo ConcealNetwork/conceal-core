@@ -383,7 +383,7 @@ Automatic repair of classic `blocks.dat` / `blockindexes.dat` at `SwappedVector`
 
 ### Next
 
-- Windows missing-index and read-only cases on CI artifact, then upstream merge.
+- Upstream PR after owner Windows run (2026-12-30; [slices/5.07/progress.md](slices/5.07/progress.md)).
 
 ## 2026-12-30 — Prepare 6.8.1 (classic storage repair patch)
 
